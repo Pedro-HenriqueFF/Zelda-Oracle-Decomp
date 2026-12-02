@@ -1,0 +1,11 @@
+[package]
+name = "oracle-world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+oracle-rom = { path = "../oracle-rom" }

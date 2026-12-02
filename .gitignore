@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Never commit copyrighted Game Boy Color ROMs or save dumps
+*.gbc
+*.gb
+*.sav
+*.srm
+
+# Local debug dumps & temporary renders
+/dumps/
+*.tmp
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

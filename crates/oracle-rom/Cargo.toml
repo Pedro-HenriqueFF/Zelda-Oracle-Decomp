@@ -1,0 +1,12 @@
+[package]
+name = "oracle-rom"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "oracle-inspect"
+path = "src/bin/oracle_inspect.rs"
