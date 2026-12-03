@@ -31,6 +31,67 @@ pub struct RomTableSpec {
     pub base_palette_header: u8,
     /// Standard BG palette 1 header loaded for gameplay areas.
     pub base_bg1_palette_header: u8,
+    /// Bank 3F enemy descriptor table (`0x80` × 4-byte entries).
+    pub enemy_data_table: BankAddr,
+    /// Bank 3F enemy stat table (`[ry, rx, neg_damage, health]` × 4-byte entries).
+    pub enemy_stat_table: BankAddr,
+    /// Number of valid entries in `enemy_stat_table`.
+    pub enemy_stat_count: u8,
+    /// Bank 3F part descriptor table (`8`-byte entries).
+    pub part_data_table: BankAddr,
+    /// Number of valid entries in `part_data_table`, `part_anim_table`, and `part_oam_table`.
+    pub part_count: u8,
+    /// Bank 3F interaction descriptor table (`3`-byte entries).
+    pub interaction_data_table: BankAddr,
+    /// Number of valid entries in `interaction_data_table`, `interaction_anim_table`, and `interaction_oam_table`.
+    pub interaction_count: u8,
+    /// Bank 3F enemy/tile drop lookup table (`0x00..=0x7F` enemies, `0x80..=0x8F` tiles).
+    pub treasure_object_drop_table: BankAddr,
+    /// Bank 3F table of 8 pointers to 8-byte (64-bit) drop probability masks.
+    pub drop_prob_masks_table: BankAddr,
+    /// Bank 3F table of 16 pointers to 32-byte item drop pools.
+    pub drop_pools_table: BankAddr,
+    /// `Part 0x01` pickup reward table (`4` bytes per subid).
+    pub part01_pickup_table: BankAddr,
+    /// `Part 0x01` visual offset & OAM palette table (`2` bytes per subid).
+    pub part01_visual_table: BankAddr,
+    /// Bank 00 BCD rupee value table (`2` bytes LE per rupee index).
+    pub rupee_values_table: BankAddr,
+    /// Bank 06 per-collision-group breakable tile list pointer table (`6` entries).
+    pub breakable_tile_group_table: BankAddr,
+    /// Bank 06 5-byte breakable tile action rule table.
+    pub breakable_action_table: BankAddr,
+    /// Number of valid 5-byte entries in `breakable_action_table`.
+    pub breakable_action_count: u8,
+    /// Bank 07 sword swing hitbox table (`4` bytes `[ry, rx, dy, dx]` per pose).
+    pub sword_hitbox_table: BankAddr,
+    /// Full 36-entry `0x90`-byte hitbox block (`07:5e79..5f09` S / `07:60fa..618a` A):
+    /// primary swing/jab poses `0..=27` plus extended poses `28..=35` before SM83 code.
+    pub sword_hitbox_count: u8,
+    /// Bank 07 sword tile-probe offset table (`8` × `(dy, dx)` entries).
+    pub sword_tile_probe_table: BankAddr,
+    /// Bank 3F OBJ GFX header table (`3` bytes `[bank_mode, src_hi, src_lo]` per `gfx_id`).
+    pub object_gfx_header_table: BankAddr,
+    /// Number of valid entries in `object_gfx_header_table`.
+    pub object_gfx_header_count: u8,
+    /// Enemy animation pointer table (`2` bytes LE per enemy ID).
+    pub enemy_anim_table: BankAddr,
+    /// Enemy OAM metasprite pointer table (`2` bytes LE per enemy ID).
+    pub enemy_oam_table: BankAddr,
+    /// Base ROM bank for enemy OAM metasprite piece lists.
+    pub enemy_oam_bank_base: u8,
+    /// Part animation pointer table (`2` bytes LE per part ID).
+    pub part_anim_table: BankAddr,
+    /// Part OAM metasprite pointer table (`2` bytes LE per part ID).
+    pub part_oam_table: BankAddr,
+    /// Base ROM bank for part OAM metasprite piece lists.
+    pub part_oam_bank_base: u8,
+    /// Interaction animation pointer table (`2` bytes LE per interaction ID).
+    pub interaction_anim_table: BankAddr,
+    /// Interaction OAM metasprite pointer table (`2` bytes LE per interaction ID).
+    pub interaction_oam_table: BankAddr,
+    /// Base ROM bank for interaction OAM metasprite piece lists.
+    pub interaction_oam_bank_base: u8,
 }
 
 pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
@@ -54,6 +115,36 @@ pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
     object_data_bank: 0x11,
     base_palette_header: 0x0F,
     base_bg1_palette_header: 0x0E,
+    enemy_data_table: BankAddr::new(0x3F, 0x5D71),
+    enemy_stat_table: BankAddr::new(0x3F, 0x5FF3),
+    enemy_stat_count: 68,
+    part_data_table: BankAddr::new(0x3F, 0x6103),
+    part_count: 0x54,
+    interaction_data_table: BankAddr::new(0x3F, 0x6424),
+    interaction_count: 0xE8,
+    treasure_object_drop_table: BankAddr::new(0x3F, 0x4A75),
+    drop_prob_masks_table: BankAddr::new(0x3F, 0x481D),
+    drop_pools_table: BankAddr::new(0x3F, 0x47DD),
+    part01_pickup_table: BankAddr::new(0x10, 0x425B),
+    part01_visual_table: BankAddr::new(0x10, 0x42B0),
+    rupee_values_table: BankAddr::new(0x00, 0x176A),
+    breakable_tile_group_table: BankAddr::new(0x06, 0x75C0),
+    breakable_action_table: BankAddr::new(0x06, 0x76E4),
+    breakable_action_count: 48,
+    sword_hitbox_table: BankAddr::new(0x07, 0x5E79),
+    sword_hitbox_count: 36,
+    sword_tile_probe_table: BankAddr::new(0x07, 0x5F79),
+    object_gfx_header_table: BankAddr::new(0x3F, 0x5AFB),
+    object_gfx_header_count: 0xD2,
+    enemy_anim_table: BankAddr::new(0x0C, 0x6DF7),
+    enemy_oam_table: BankAddr::new(0x0C, 0x6EF7),
+    enemy_oam_bank_base: 0x12,
+    part_anim_table: BankAddr::new(0x15, 0x718F),
+    part_oam_table: BankAddr::new(0x15, 0x7237),
+    part_oam_bank_base: 0x13,
+    interaction_anim_table: BankAddr::new(0x14, 0x5325),
+    interaction_oam_table: BankAddr::new(0x14, 0x54F5),
+    interaction_oam_bank_base: 0x13,
 };
 
 pub const AGES_TABLES: RomTableSpec = RomTableSpec {
@@ -77,6 +168,36 @@ pub const AGES_TABLES: RomTableSpec = RomTableSpec {
     object_data_bank: 0x12,
     base_palette_header: 0x0F,
     base_bg1_palette_header: 0x0E,
+    enemy_data_table: BankAddr::new(0x3F, 0x5D4B),
+    enemy_stat_table: BankAddr::new(0x3F, 0x5FB9),
+    enemy_stat_count: 69,
+    part_data_table: BankAddr::new(0x3F, 0x60CD),
+    part_count: 0x5B,
+    interaction_data_table: BankAddr::new(0x3F, 0x6426),
+    interaction_count: 0xE7,
+    treasure_object_drop_table: BankAddr::new(0x3F, 0x4A46),
+    drop_prob_masks_table: BankAddr::new(0x3F, 0x47FE),
+    drop_pools_table: BankAddr::new(0x3F, 0x47BE),
+    part01_pickup_table: BankAddr::new(0x11, 0x424E),
+    part01_visual_table: BankAddr::new(0x11, 0x42A3),
+    rupee_values_table: BankAddr::new(0x00, 0x1791),
+    breakable_tile_group_table: BankAddr::new(0x06, 0x7818),
+    breakable_action_table: BankAddr::new(0x06, 0x78DD),
+    breakable_action_count: 51,
+    sword_hitbox_table: BankAddr::new(0x07, 0x60FA),
+    sword_hitbox_count: 36,
+    sword_tile_probe_table: BankAddr::new(0x07, 0x61FA),
+    object_gfx_header_table: BankAddr::new(0x3F, 0x5A8A),
+    object_gfx_header_count: 0xEB,
+    enemy_anim_table: BankAddr::new(0x0D, 0x6D5C),
+    enemy_oam_table: BankAddr::new(0x0D, 0x6E5C),
+    enemy_oam_bank_base: 0x13,
+    part_anim_table: BankAddr::new(0x16, 0x7668),
+    part_oam_table: BankAddr::new(0x16, 0x771E),
+    part_oam_bank_base: 0x14,
+    interaction_anim_table: BankAddr::new(0x16, 0x5855),
+    interaction_oam_table: BankAddr::new(0x16, 0x5A23),
+    interaction_oam_bank_base: 0x14,
 };
 
 pub const fn tables_for(game: GameId) -> &'static RomTableSpec {
