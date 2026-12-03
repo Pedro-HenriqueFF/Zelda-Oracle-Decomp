@@ -1568,6 +1568,7 @@ dependencies = [
  "egui-winit",
  "oracle-render",
  "oracle-rom",
+ "oracle-sim",
  "oracle-world",
  "pollster",
  "wgpu",
@@ -1584,6 +1585,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "oracle-rom",
+ "oracle-sim",
  "oracle-world",
  "wgpu",
 ]
@@ -1596,6 +1598,7 @@ version = "0.1.0"
 name = "oracle-sim"
 version = "0.1.0"
 dependencies = [
+ "oracle-rom",
  "oracle-world",
 ]
 
