@@ -6,11 +6,13 @@
 
 use std::collections::HashMap;
 
+use oracle_rom::enemies::EnemyStatEntry;
 use oracle_rom::objects::{EnemySpawnFlags, ObjectKind};
 use oracle_rom::sprites::Facing;
 use oracle_rom::GameId;
 use oracle_world::{RoomCoord, WorldRegion};
 
+use crate::tile_world::SimDataProvider;
 use crate::{CollisionWorld, LinkState, WorldPos};
 
 /// Monotonic handle identifying a live entity inside `WorldSim`.
@@ -165,6 +167,8 @@ pub struct Entity {
     pub facing: Facing,
     pub hp: i16,
     pub max_hp: i16,
+    /// Contact damage dealt to Link in quarter-hearts (populated from Bank `3F` `enemyStatTable`).
+    pub contact_damage: u8,
     pub invuln_timer: u8,
     pub knockback_timer: u8,
     pub state: u8,
@@ -208,6 +212,11 @@ impl Entity {
             facing: req.facing,
             hp: default_hp,
             max_hp: default_hp,
+            contact_damage: if matches!(req.kind, EntityKind::Enemy | EntityKind::Projectile) {
+                2
+            } else {
+                0
+            },
             invuln_timer: 0,
             knockback_timer: 0,
             state: 0,
@@ -237,9 +246,30 @@ impl Entity {
         RoomCoord::new(col, row)
     }
 
+    /// Applies decoded Bank `3F` `EnemyStatEntry` values (HP, contact damage, collision radius)
+    /// directly onto this entity.
+    pub fn apply_enemy_stats(&mut self, stats: EnemyStatEntry) {
+        let hp = i16::from(stats.health.max(1));
+        self.hp = hp;
+        self.max_hp = hp;
+        self.contact_damage = stats.contact_damage_quarter_hearts;
+        let rx = i32::from(stats.collision_radius_x).max(3);
+        let ry = i32::from(stats.collision_radius_y).max(3);
+        self.hitbox = Hitbox::centered(rx, ry);
+    }
+
     /// Returns true if this entity is a combat-targetable enemy (excluding `0x59` item-drop spawners).
     pub const fn is_damageable_enemy(&self) -> bool {
         matches!(self.kind, EntityKind::Enemy) && self.rom_id != 0x59 && self.has_position
+    }
+
+    /// Returns true if touching this entity should deal contact damage to Link.
+    pub const fn deals_contact_damage(&self) -> bool {
+        self.alive
+            && self.has_position
+            && self.contact_damage > 0
+            && matches!(self.kind, EntityKind::Enemy | EntityKind::Projectile)
+            && self.rom_id != 0x59
     }
 
     /// Standard Capcom-style damage helper: applies HP loss, invulnerability frames, and knockback.
@@ -268,6 +298,7 @@ pub struct SimContext<'a> {
     pub region: WorldRegion,
     pub link: &'a LinkState,
     pub world: &'a dyn CollisionWorld,
+    pub data: &'a dyn SimDataProvider,
 }
 
 /// Behavior hook implemented by individual enemy AI, NPCs, parts, pickups, and projectiles.
@@ -290,6 +321,24 @@ struct DefaultBehavior;
 impl EntityBehavior for DefaultBehavior {
     fn step(&self, entity: &mut Entity, ctx: &SimContext<'_>, _events: &mut Vec<SimEvent>) {
         entity.timer = entity.timer.wrapping_add(1);
+
+        // Any transient particle (`Interaction 0x00` leaves, rocks, grass, sparks, etc.) without a
+        // bespoke handler animates briefly in a small vertical arc and expires cleanly.
+        if entity.kind == EntityKind::Particle {
+            entity.anim_frame = (entity.timer / 6) as u8;
+            if entity.timer == 1 && entity.vel_z == 0 {
+                entity.vel_z = 192;
+            }
+            if entity.z_subpx > 0 || entity.vel_z > 0 {
+                entity.z_subpx = (entity.z_subpx + entity.vel_z).max(0);
+                entity.vel_z -= 24;
+            }
+            if entity.timer >= 24 {
+                entity.alive = false;
+            }
+            return;
+        }
+
         entity.anim_frame = ((entity.timer / 16) & 1) as u8;
 
         if entity.knockback_timer > 0 {

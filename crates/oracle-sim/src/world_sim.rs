@@ -1,6 +1,7 @@
 //! Multi-room widescreen world simulation (`WorldSim`): streams active ROM room objects across
-//! the visible widescreen room window, steps Link and all live entities deterministically at 60 Hz,
-//! resolves combat hitboxes, and processes `SimEvent` commands.
+//! the visible widescreen room window, applies Bank `3F` enemy stats, steps Link and all live
+//! entities deterministically at 60 Hz, resolves Wooden Sword tile cutting & enemy/projectile
+//! combat, rolls authentic ROM item drops, and processes `SimEvent` commands.
 
 use std::collections::HashSet;
 
@@ -9,10 +10,14 @@ use oracle_rom::sprites::Facing;
 use oracle_rom::GameId;
 use oracle_world::{is_quadrant_solid, RoomCoord, WorldRegion};
 
+use crate::behaviors::{
+    register_core_behaviors, INTERACTION_BUSH_LEAVES, PART_PICKUP,
+};
 use crate::entity::{
     BehaviorRegistry, DamageEvent, DamageSource, Entity, EntityId, EntityKind, EntitySpawnRequest,
     SimContext, SimEvent,
 };
+use crate::tile_world::{DefaultSimProvider, SimDataProvider, TileWorld};
 use crate::{CollisionWorld, LinkState, PlayerInput, WorldPos};
 
 /// Read-only provider supplying parsed `RoomObjectList` data for rooms entering the active window.
@@ -30,7 +35,9 @@ pub trait RoomObjectProvider {
 pub struct WorldSim {
     pub tick: u64,
     next_entity_id: u32,
+    drop_rng: u64,
     active_rooms: HashSet<RoomCoord>,
+    cut_tiles_this_swing: HashSet<(RoomCoord, u8, u8)>,
     entities: Vec<Entity>,
     pub registry: BehaviorRegistry,
 }
@@ -43,23 +50,37 @@ impl Default for WorldSim {
 
 impl WorldSim {
     pub fn new() -> Self {
+        let mut registry = BehaviorRegistry::new();
+        register_core_behaviors(&mut registry);
         Self {
             tick: 0,
             next_entity_id: 1,
+            drop_rng: splitmix_seed(0x00A2_7E8E),
             active_rooms: HashSet::new(),
+            cut_tiles_this_swing: HashSet::new(),
             entities: Vec::new(),
-            registry: BehaviorRegistry::new(),
+            registry,
         }
+    }
+
+    /// Sets the deterministic RNG seed used for item drop rolls (useful in headless tests).
+    pub fn set_drop_rng_seed(&mut self, seed: u64) {
+        self.drop_rng = splitmix_seed(seed);
     }
 
     /// Clears all streamed rooms and live entities (called when switching games, groups, or seasons).
     pub fn reset(&mut self) {
         self.active_rooms.clear();
+        self.cut_tiles_this_swing.clear();
         self.entities.clear();
     }
 
     pub fn entities(&self) -> &[Entity] {
         &self.entities
+    }
+
+    pub fn entities_mut(&mut self) -> &mut [Entity] {
+        &mut self.entities
     }
 
     pub fn active_room_count(&self) -> usize {
@@ -73,11 +94,7 @@ impl WorldSim {
             .count()
     }
 
-    /// Synchronizes the live entity set with the current widescreen streaming window (`desired_rooms`).
-    ///
-    /// - Newly visible rooms spawn their active ROM objects (`RoomObjectList::active_spawns`).
-    /// - Entities leave simulation only once BOTH their `home_room` AND their `current_room` are
-    ///   outside `desired_rooms`, allowing enemies/projectiles to seamlessly cross room borders!
+    /// Synchronizes the live entity set with `desired_rooms` using `DefaultSimProvider`.
     pub fn sync_active_rooms(
         &mut self,
         region: WorldRegion,
@@ -86,6 +103,34 @@ impl WorldSim {
         link: &LinkState,
         provider: &impl RoomObjectProvider,
         world: &impl CollisionWorld,
+    ) {
+        self.sync_active_rooms_with_data(
+            region,
+            desired_rooms,
+            room_state,
+            link,
+            provider,
+            world,
+            &DefaultSimProvider,
+        );
+    }
+
+    /// Synchronizes the live entity set with the current widescreen streaming window (`desired_rooms`),
+    /// applying Bank `3F` ROM enemy stats via `data`.
+    ///
+    /// - Newly visible rooms spawn their active ROM objects (`RoomObjectList::active_spawns`).
+    /// - Entities leave simulation only once BOTH their `home_room` AND their `current_room` are
+    ///   outside `desired_rooms`, allowing enemies/projectiles to seamlessly cross room borders!
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_active_rooms_with_data(
+        &mut self,
+        region: WorldRegion,
+        desired_rooms: &[RoomCoord],
+        room_state: u8,
+        link: &LinkState,
+        provider: &impl RoomObjectProvider,
+        world: &impl CollisionWorld,
+        data: &dyn SimDataProvider,
     ) {
         let desired_set: HashSet<RoomCoord> = desired_rooms.iter().copied().collect();
 
@@ -138,6 +183,7 @@ impl WorldSim {
                     &mut rng,
                     link,
                     world,
+                    data,
                 );
             }
         }
@@ -155,6 +201,7 @@ impl WorldSim {
         rng: &mut u64,
         link: &LinkState,
         world: &impl CollisionWorld,
+        data: &dyn SimDataProvider,
     ) {
         let kind = EntityKind::from(spawn.kind);
         match spawn.position {
@@ -170,7 +217,7 @@ impl WorldSim {
                     facing: Facing::Down,
                     flags: spawn.flags,
                 };
-                self.spawn_entity_internal(req, false, region, link, world);
+                self.spawn_entity_internal(req, false, region, link, world, data);
             }
             ObjectPosition::Exact { x, y } => {
                 let req = EntitySpawnRequest {
@@ -184,7 +231,7 @@ impl WorldSim {
                     facing: Facing::Down,
                     flags: spawn.flags,
                 };
-                self.spawn_entity_internal(req, true, region, link, world);
+                self.spawn_entity_internal(req, true, region, link, world, data);
             }
             ObjectPosition::Random { count } => {
                 let (rw, rh) = region.room_pixel_size();
@@ -217,7 +264,7 @@ impl WorldSim {
                             facing: Facing::Down,
                             flags: spawn.flags,
                         };
-                        self.spawn_entity_internal(req, true, region, link, world);
+                        self.spawn_entity_internal(req, true, region, link, world, data);
                     }
                 }
             }
@@ -231,15 +278,22 @@ impl WorldSim {
         region: WorldRegion,
         link: &LinkState,
         world: &impl CollisionWorld,
+        data: &dyn SimDataProvider,
     ) -> EntityId {
         let id = EntityId(self.next_entity_id);
         self.next_entity_id = self.next_entity_id.wrapping_add(1).max(1);
         let mut entity = Entity::new(id, req, has_position);
+        if matches!(entity.kind, EntityKind::Enemy) && entity.rom_id != 0x59 {
+            if let Some(stats) = data.enemy_stats(entity.rom_id, entity.subid) {
+                entity.apply_enemy_stats(stats);
+            }
+        }
         let ctx = SimContext {
             tick: self.tick,
             region,
             link,
             world,
+            data,
         };
         let behavior = self.registry.resolve(&entity);
         behavior.on_spawn(&mut entity, &ctx);
@@ -247,7 +301,7 @@ impl WorldSim {
         id
     }
 
-    /// Spawns a runtime entity directly (e.g., from tests or host events).
+    /// Spawns a runtime entity directly using `DefaultSimProvider`.
     pub fn spawn_entity(
         &mut self,
         req: EntitySpawnRequest,
@@ -255,11 +309,23 @@ impl WorldSim {
         link: &LinkState,
         world: &impl CollisionWorld,
     ) -> EntityId {
-        self.spawn_entity_internal(req, true, region, link, world)
+        self.spawn_entity_with_data(req, region, link, world, &DefaultSimProvider)
     }
 
-    /// Advances Link and ALL active multi-room entities by one deterministic 60 Hz tick.
-    /// Returns any host-facing `SimEvent`s (`ReplaceTile`, `PlaySfx`, etc.) emitted during the tick.
+    /// Spawns a runtime entity directly with ROM-backed stats via `data`.
+    pub fn spawn_entity_with_data(
+        &mut self,
+        req: EntitySpawnRequest,
+        region: WorldRegion,
+        link: &LinkState,
+        world: &impl CollisionWorld,
+        data: &dyn SimDataProvider,
+    ) -> EntityId {
+        self.spawn_entity_internal(req, true, region, link, world, data)
+    }
+
+    /// Advances Link and ALL active multi-room entities by one deterministic 60 Hz tick using
+    /// collision-only world queries and `DefaultSimProvider`.
     pub fn step(
         &mut self,
         link: &mut LinkState,
@@ -267,19 +333,115 @@ impl WorldSim {
         region: WorldRegion,
         world: &impl CollisionWorld,
     ) -> Vec<SimEvent> {
+        let wrapper = CollisionOnlyWorld(world);
+        self.step_with_world(link, input, region, &wrapper, &DefaultSimProvider)
+    }
+
+    /// Full Milestone M2 simulation tick: advances Link, cuts breakable tiles (`ReplaceTile` +
+    /// leaf particles + authentic ROM drops), steps all active multi-room entities, resolves
+    /// Wooden Sword vs enemy hits (with death drops + poof), resolves enemy/projectile contact
+    /// damage on Link, and collects pickups.
+    pub fn step_with_world(
+        &mut self,
+        link: &mut LinkState,
+        input: PlayerInput,
+        region: WorldRegion,
+        world: &impl TileWorld,
+        data: &dyn SimDataProvider,
+    ) -> Vec<SimEvent> {
         self.tick = self.tick.wrapping_add(1);
 
         // 1. Step Link physics & timers.
         link.step(input, world);
+        if link.sword_timer == 0 {
+            self.cut_tiles_this_swing.clear();
+        }
 
-        // 2. Step all live entities across the active widescreen window.
         let mut emitted: Vec<SimEvent> = Vec::new();
+        let active_game = region.game();
+
+        // 2. Wooden Sword breakable-tile cutting (bushes, grass, flowers) via ROM probe & action tables.
+        if let Some(swing_phase) = link.sword_swing_phase() {
+            let (weapon_mask, probes) = data.sword_tile_probes(link.facing, swing_phase);
+            let col_group = world.collision_group();
+            let (rw, rh) = region.room_pixel_size();
+
+            for probe in probes {
+                let px = link.pos.pixel_x() + i32::from(probe.offset_x);
+                let py = link.pos.pixel_y() + i32::from(probe.offset_y);
+                let Some((room, col, row, tile_id)) = world.tile_at_world_px(px, py) else {
+                    continue;
+                };
+                if self.cut_tiles_this_swing.contains(&(room, col, row)) {
+                    continue;
+                }
+                let Some(rule) = data.breakable_tile(col_group, tile_id) else {
+                    continue;
+                };
+                if (rule.weapon_mask & weapon_mask) == 0 {
+                    continue;
+                }
+
+                self.cut_tiles_this_swing.insert((room, col, row));
+                emitted.push(SimEvent::ReplaceTile {
+                    room,
+                    col,
+                    row,
+                    new_tile_id: rule.replacement_tile_id,
+                });
+                if let Some(sfx) = rule.sfx_id {
+                    emitted.push(SimEvent::PlaySfx(sfx));
+                }
+
+                let tile_pos = WorldPos::from_pixels(
+                    i32::from(room.col) * rw + i32::from(col) * 16 + 8,
+                    i32::from(room.row) * rh + i32::from(row) * 16 + 8,
+                );
+
+                // Spawn cut-bush leaf burst particle (`Interaction 0x00` or rule's particle ID).
+                if let Some(particle_id) = rule.particle_interaction_id {
+                    emitted.push(SimEvent::SpawnEntity(EntitySpawnRequest {
+                        kind: EntityKind::Particle,
+                        game: active_game,
+                        rom_id: particle_id,
+                        subid: rule.particle_subid,
+                        var03: 0,
+                        home_room: room,
+                        pos: tile_pos,
+                        facing: Facing::Down,
+                        flags: Default::default(),
+                    }));
+                }
+
+                // Roll authentic ROM tile drop (Heart / Rupee / Seeds).
+                if let Some(spec) = data.tile_drop_spec(rule.drop_category) {
+                    let r0 = (next_u32(&mut self.drop_rng) & 0x3F) as u8;
+                    let r1 = (next_u32(&mut self.drop_rng) & 0x1F) as u8;
+                    if let Some(pickup_subid) = spec.resolve_roll(r0, r1) {
+                        emitted.push(SimEvent::SpawnEntity(EntitySpawnRequest {
+                            kind: EntityKind::Pickup,
+                            game: active_game,
+                            rom_id: PART_PICKUP,
+                            subid: pickup_subid,
+                            var03: 0,
+                            home_room: room,
+                            pos: tile_pos,
+                            facing: Facing::Down,
+                            flags: Default::default(),
+                        }));
+                    }
+                }
+            }
+        }
+
+        // 3. Step all live entities across the active widescreen window.
         {
             let ctx = SimContext {
                 tick: self.tick,
                 region,
                 link,
                 world,
+                data,
             };
             for entity in &mut self.entities {
                 if !entity.alive {
@@ -294,7 +456,7 @@ impl WorldSim {
             }
         }
 
-        // 3. Resolve Link's active Wooden Sword hitbox against damageable enemies.
+        // 4. Resolve Link's active Wooden Sword hitbox against damageable enemies.
         if let Some((sword_pos, sword_box)) = link.sword_hitbox() {
             let (kb_vx, kb_vy) = match link.facing {
                 Facing::Up => (0, -384),
@@ -308,6 +470,7 @@ impl WorldSim {
                 knockback_vy: kb_vy,
                 source: DamageSource::PlayerSword,
             };
+            let mut killed_enemies: Vec<(GameId, u8, RoomCoord, WorldPos)> = Vec::new();
             for entity in &mut self.entities {
                 if !entity.alive || !entity.is_damageable_enemy() || entity.invuln_timer > 0 {
                     continue;
@@ -315,16 +478,80 @@ impl WorldSim {
                 if sword_box.overlaps(sword_pos, entity.hitbox, entity.pos) {
                     let behavior = self.registry.resolve(entity);
                     behavior.on_damaged(entity, dmg, &mut emitted);
+                    if !entity.alive {
+                        killed_enemies.push((
+                            entity.game,
+                            entity.rom_id,
+                            entity.home_room,
+                            entity.pos,
+                        ));
+                    }
+                }
+            }
+
+            // Spawn enemy death poof + roll authentic ROM enemy drop for every slain enemy.
+            for (game, enemy_id, home_room, pos) in killed_enemies {
+                emitted.push(SimEvent::SpawnEntity(EntitySpawnRequest {
+                    kind: EntityKind::Particle,
+                    game,
+                    rom_id: INTERACTION_BUSH_LEAVES,
+                    subid: 2,
+                    var03: 0,
+                    home_room,
+                    pos,
+                    facing: Facing::Down,
+                    flags: Default::default(),
+                }));
+                if let Some(spec) = data.enemy_drop_spec(enemy_id) {
+                    let r0 = (next_u32(&mut self.drop_rng) & 0x3F) as u8;
+                    let r1 = (next_u32(&mut self.drop_rng) & 0x1F) as u8;
+                    if let Some(pickup_subid) = spec.resolve_roll(r0, r1) {
+                        emitted.push(SimEvent::SpawnEntity(EntitySpawnRequest {
+                            kind: EntityKind::Pickup,
+                            game,
+                            rom_id: PART_PICKUP,
+                            subid: pickup_subid,
+                            var03: 0,
+                            home_room,
+                            pos,
+                            facing: Facing::Down,
+                            flags: Default::default(),
+                        }));
+                    }
                 }
             }
         }
 
-        // 4. Process internal SimEvents and forward host-facing events (ReplaceTile, PlaySfx).
+        // 5. Resolve Enemy / Projectile contact damage against Link.
+        if link.invuln_timer == 0 {
+            let link_box = link.body_hitbox();
+            for entity in &mut self.entities {
+                if !entity.deals_contact_damage() {
+                    continue;
+                }
+                if entity.hitbox.overlaps(entity.pos, link_box, link.pos) {
+                    let dx = link.pos.pixel_x() - entity.pos.pixel_x();
+                    let dy = link.pos.pixel_y() - entity.pos.pixel_y();
+                    let (kb_vx, kb_vy) = if dx.abs() >= dy.abs() {
+                        (if dx < 0 { -384 } else { 384 }, 0)
+                    } else {
+                        (0, if dy < 0 { -384 } else { 384 })
+                    };
+                    link.apply_damage(entity.contact_damage, kb_vx, kb_vy);
+                    if entity.kind == EntityKind::Projectile {
+                        entity.alive = false;
+                    }
+                    break;
+                }
+            }
+        }
+
+        // 6. Process internal SimEvents and forward host-facing events (ReplaceTile, PlaySfx).
         let mut host_events = Vec::new();
         for ev in emitted {
             match ev {
                 SimEvent::SpawnEntity(req) => {
-                    self.spawn_entity_internal(req, true, region, link, world);
+                    self.spawn_entity_internal(req, true, region, link, world, data);
                 }
                 SimEvent::DamageLink {
                     quarter_hearts,
@@ -351,10 +578,24 @@ impl WorldSim {
             }
         }
 
-        // 5. Reap dead entities.
+        // 7. Reap dead entities.
         self.entities.retain(|e| e.alive);
 
         host_events
+    }
+}
+
+struct CollisionOnlyWorld<'a, W: CollisionWorld>(&'a W);
+
+impl<W: CollisionWorld> CollisionWorld for CollisionOnlyWorld<'_, W> {
+    fn collision_at_world_px(&self, wx: i32, wy: i32) -> u8 {
+        self.0.collision_at_world_px(wx, wy)
+    }
+}
+
+impl<W: CollisionWorld> TileWorld for CollisionOnlyWorld<'_, W> {
+    fn tile_at_world_px(&self, _wx: i32, _wy: i32) -> Option<(RoomCoord, u8, u8, u8)> {
+        None
     }
 }
 

@@ -3,13 +3,17 @@
 //! framed cave/house overlay sessions, multi-room `Entity` / `WorldSim` simulation, and the
 //! day/night ambient clock.
 
+pub mod behaviors;
 pub mod entity;
+pub mod tile_world;
 pub mod world_sim;
 
+pub use behaviors::register_core_behaviors;
 pub use entity::{
     BehaviorRegistry, DamageEvent, DamageSource, Entity, EntityBehavior, EntityId, EntityKind,
     EntitySpawnRequest, Hitbox, SimContext, SimEvent,
 };
+pub use tile_world::{DefaultSimProvider, RomSimProvider, SimDataProvider, TileWorld};
 pub use world_sim::{RoomObjectProvider, WorldSim};
 
 use oracle_rom::sprites::Facing;
@@ -144,6 +148,27 @@ impl LinkState {
         let lx = self.pos.pixel_x().rem_euclid(rw);
         let ly = self.pos.pixel_y().rem_euclid(rh);
         ((lx / 16) as u8, (ly / 16) as u8)
+    }
+
+    /// Link's 10x10 body hitbox used for enemy/projectile contact damage and pickup collection.
+    pub const fn body_hitbox(&self) -> Hitbox {
+        Hitbox {
+            offset_x: 0,
+            offset_y: 1,
+            half_w: 5,
+            half_h: 5,
+        }
+    }
+
+    /// Maps `sword_timer` (`14` down to `1`) onto the 3-phase 90-degree sweep (`0` = windup,
+    /// `1` = diagonal, `2` = thrust), matching `wooden_sword_tile_probes`.
+    pub const fn sword_swing_phase(&self) -> Option<u8> {
+        match self.sword_timer {
+            11..=14 => Some(0),
+            7..=10 => Some(1),
+            3..=6 => Some(2),
+            _ => None,
+        }
     }
 
     /// Returns Link's active Wooden Sword hitbox during the swing window (`sword_timer` in `3..=12`),
