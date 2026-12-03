@@ -10,5 +10,6 @@ workspace = true
 [dependencies]
 bytemuck.workspace = true
 oracle-rom = { path = "../oracle-rom" }
+oracle-sim = { path = "../oracle-sim" }
 oracle-world = { path = "../oracle-world" }
 wgpu.workspace = true

@@ -13,6 +13,7 @@ egui-wgpu.workspace = true
 egui-winit.workspace = true
 oracle-render = { path = "../oracle-render" }
 oracle-rom = { path = "../oracle-rom" }
+oracle-sim = { path = "../oracle-sim" }
 oracle-world = { path = "../oracle-world" }
 pollster.workspace = true
 wgpu.workspace = true

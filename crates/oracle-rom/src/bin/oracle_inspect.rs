@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use oracle_rom::{sm83, world_data};
+use oracle_rom::{sm83, ui_assets, world_data};
 use oracle_rom::{BankAddr, GameId, OracleRom, RomSet, BANK_SIZE};
 
 fn print_usage() {
@@ -302,6 +302,41 @@ fn cmd_dump_map(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_dump_ui(args: &[String]) -> Result<(), String> {
+    let rom = load_game(args)?;
+    let out_dir = PathBuf::from(get_flag(args, "--out").unwrap_or_else(|| "dumps".to_string()));
+    let tag = rom.game_id().short_name();
+
+    let map0 = ui_assets::load_ingame_minimap(&rom, false).map_err(|e| e.to_string())?;
+    write_png_rgba(
+        &out_dir.join(format!("minimap_{tag}_0.png")),
+        map0.width,
+        map0.height,
+        &map0.rgba,
+    )?;
+    let map1 = ui_assets::load_ingame_minimap(&rom, true).map_err(|e| e.to_string())?;
+    write_png_rgba(
+        &out_dir.join(format!("minimap_{tag}_1.png")),
+        map1.width,
+        map1.height,
+        &map1.rgba,
+    )?;
+    let (w, h, sheet8) =
+        ui_assets::render_vram0_sheet(&rom, 0x08, 0xFF, 0).map_err(|e| e.to_string())?;
+    write_png_rgba(&out_dir.join(format!("gfx08_{tag}.png")), w, h, &sheet8)?;
+
+    let (wb0, hb0, sheetb0) =
+        ui_assets::render_vram0_sheet(&rom, 0xB0, 0xFF, 0).map_err(|e| e.to_string())?;
+    write_png_rgba(&out_dir.join(format!("gfxb0_{tag}.png")), wb0, hb0, &sheetb0)?;
+
+    let (wa0, ha0, sheeta0) =
+        ui_assets::render_vram0_sheet(&rom, 0xA0, 0xFF, 0).map_err(|e| e.to_string())?;
+    write_png_rgba(&out_dir.join(format!("gfxa0_{tag}.png")), wa0, ha0, &sheeta0)?;
+
+    println!("Dumped UI sheets & minimaps for {tag} into {}", out_dir.display());
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let Some(cmd) = args.get(1).map(String::as_str) else {
@@ -316,6 +351,7 @@ fn main() -> ExitCode {
         "disasm" => cmd_disasm(&args[2..]),
         "ptrs" => cmd_ptrs(&args[2..]),
         "dump-map" => cmd_dump_map(&args[2..]),
+        "dump-ui" => cmd_dump_ui(&args[2..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())

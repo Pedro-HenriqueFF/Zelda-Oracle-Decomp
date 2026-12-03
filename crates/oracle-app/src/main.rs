@@ -1,19 +1,35 @@
-//! Native PC True-Widescreen World Explorer for The Legend of Zelda: Oracle of Seasons & Ages.
-//! Phase 1 Milestone: renders Holodrum (all 4 seasons), Subrosia, Labrynna (Present & Past),
-//! indoors, and dungeons live from your two .gbc ROMs with per-room palette/tileset isolation,
-//! live 60 Hz GBC tile animations, and a toggleable F1 egui Dev Inspector.
+//! Unified Zelda Oracle Engine — Native PC Application (Phase 2 Polished).
+//! Hosts both Oracle of Seasons (AZ7E) and Oracle of Ages (AZ8E) with separate authentic campaigns,
+//! playable Link with authentic ROM walk/sword-swing/Wooden Sword sprites, quadrant collision &
+//! corner-nudging, living neighboring rooms, true widescreen, real ROM-tile border expansion,
+//! authentic ROM-asset 4-corner HUD & in-game minimap, framed cave/house & menu overlays,
+//! deep Day/Night dynamic lighting, shoreline-mirrored water reflections, cumulus cloud shadows,
+//! dark Fog-of-War, and an optional CRT TV filter.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
-use egui::{Color32, FontId, Pos2, Rect, Stroke, StrokeKind};
-use oracle_render::{region_for_group, FrameStats, WidescreenCamera, WorldRenderer};
-use oracle_rom::{GameId, RomSet};
-use oracle_world::{active_rooms_for_rect, RoomCoord};
+use egui::{
+    Align2, Color32, ColorImage, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind,
+    TextureHandle, TextureOptions,
+};
+use oracle_render::{
+    region_for_group, FrameStats, LinkDrawInfo, PointLightGpu, SceneCompositor, VisualSettings,
+    WidescreenCamera, WorldRenderer, MAX_POINT_LIGHTS,
+};
+use oracle_rom::sprites::Facing;
+use oracle_rom::ui_assets::{load_ingame_minimap, HudAssets};
+use oracle_rom::warps::WarpTrigger;
+use oracle_rom::{GameId, OracleRom, RomSet};
+use oracle_sim::{
+    check_warp_trigger, CaveOverlayState, DayNightClock, LinkState, PlayerInput, SimulationClock,
+    WorldPos,
+};
+use oracle_world::{active_rooms_for_rect, FogOfWar, RoomCoord, WorldRegion};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -26,22 +42,82 @@ struct Landmark {
     game: GameId,
     group: u8,
     room: u8,
+    tile_col: i32,
+    tile_row: i32,
 }
 
 const LANDMARKS: &[Landmark] = &[
-    Landmark { name: "Horon Village (Maku Gate)", game: GameId::Seasons, group: 0, room: 0xD9 },
-    Landmark { name: "Horon Village Square", game: GameId::Seasons, group: 0, room: 0xE8 },
-    Landmark { name: "Sunken City", game: GameId::Seasons, group: 0, room: 0x4E },
-    Landmark { name: "Temple Remains", game: GameId::Seasons, group: 0, room: 0x24 },
-    Landmark { name: "Samasa Desert", game: GameId::Seasons, group: 0, room: 0xDF },
-    Landmark { name: "Subrosia Market", game: GameId::Seasons, group: 1, room: 0x35 },
-    Landmark { name: "Gnarled Root (D1)", game: GameId::Seasons, group: 4, room: 0x09 },
-    Landmark { name: "Lynna City (Maku Tree)", game: GameId::Ages, group: 0, room: 0x78 },
-    Landmark { name: "Crescent Island", game: GameId::Ages, group: 0, room: 0xBA },
-    Landmark { name: "Symmetry City (Present)", game: GameId::Ages, group: 0, room: 0x13 },
-    Landmark { name: "Queen Ambi's Palace (Past)", game: GameId::Ages, group: 1, room: 0x16 },
-    Landmark { name: "Spirit's Grave (D1)", game: GameId::Ages, group: 4, room: 0x1E },
+    Landmark { name: "Horon Village Square", game: GameId::Seasons, group: 0, room: 0xE8, tile_col: 5, tile_row: 5 },
+    Landmark { name: "Horon Village (Maku Gate)", game: GameId::Seasons, group: 0, room: 0xD9, tile_col: 4, tile_row: 6 },
+    Landmark { name: "Sunken City", game: GameId::Seasons, group: 0, room: 0x4E, tile_col: 4, tile_row: 4 },
+    Landmark { name: "Temple Remains", game: GameId::Seasons, group: 0, room: 0x24, tile_col: 5, tile_row: 4 },
+    Landmark { name: "Samasa Desert", game: GameId::Seasons, group: 0, room: 0xDF, tile_col: 4, tile_row: 4 },
+    Landmark { name: "Subrosia Market", game: GameId::Seasons, group: 1, room: 0x35, tile_col: 5, tile_row: 5 },
+    Landmark { name: "Gnarled Root (D1)", game: GameId::Seasons, group: 4, room: 0x09, tile_col: 7, tile_row: 5 },
+    Landmark { name: "Lynna City (Maku Tree)", game: GameId::Ages, group: 0, room: 0x78, tile_col: 5, tile_row: 6 },
+    Landmark { name: "Lynna Village Square", game: GameId::Ages, group: 0, room: 0x77, tile_col: 5, tile_row: 4 },
+    Landmark { name: "Crescent Island", game: GameId::Ages, group: 0, room: 0xBA, tile_col: 5, tile_row: 4 },
+    Landmark { name: "Queen Ambi's Palace (Past)", game: GameId::Ages, group: 1, room: 0x16, tile_col: 5, tile_row: 5 },
+    Landmark { name: "Spirit's Grave (D1)", game: GameId::Ages, group: 4, room: 0x1E, tile_col: 7, tile_row: 5 },
 ];
+
+/// Crisp nearest-neighbor ROM HUD & in-game Minimap textures cached per game for the 4-corner HUD.
+struct HudGpuKit {
+    hearts: [TextureHandle; 5],
+    digits: [TextureHandle; 10],
+    rupee: TextureHandle,
+    key: TextureHandle,
+    items: [TextureHandle; 4],
+    minimap_main: TextureHandle,
+    minimap_alt: TextureHandle,
+    minimap_cols: u8,
+    minimap_rows: u8,
+}
+
+impl HudGpuKit {
+    fn load(ctx: &egui::Context, rom: &OracleRom) -> Option<Self> {
+        let hud = HudAssets::load_from_rom(rom).ok()?;
+        let map0 = load_ingame_minimap(rom, false).ok()?;
+        let map1 = load_ingame_minimap(rom, true).ok()?;
+        let tag = rom.game_id().short_name();
+
+        let upload = |name: String, w: usize, h: usize, rgba: &[u8]| -> TextureHandle {
+            let img = ColorImage::from_rgba_unmultiplied([w, h], rgba);
+            ctx.load_texture(name, img, TextureOptions::NEAREST)
+        };
+
+        let hearts = std::array::from_fn(|i| upload(format!("{tag}_heart_{i}"), 8, 8, &hud.hearts[i]));
+        let digits = std::array::from_fn(|i| upload(format!("{tag}_digit_{i}"), 8, 8, &hud.digits[i]));
+        let rupee = upload(format!("{tag}_rupee"), 8, 8, &hud.rupee_icon);
+        let key = upload(format!("{tag}_key"), 8, 8, &hud.key_icon);
+        let items =
+            std::array::from_fn(|i| upload(format!("{tag}_item_{i}"), 16, 16, &hud.item_icons[i]));
+        let minimap_main = upload(
+            format!("{tag}_minimap_0"),
+            map0.width as usize,
+            map0.height as usize,
+            &map0.rgba,
+        );
+        let minimap_alt = upload(
+            format!("{tag}_minimap_1"),
+            map1.width as usize,
+            map1.height as usize,
+            &map1.rgba,
+        );
+
+        Some(Self {
+            hearts,
+            digits,
+            rupee,
+            key,
+            items,
+            minimap_main,
+            minimap_alt,
+            minimap_cols: map0.cols,
+            minimap_rows: map0.rows,
+        })
+    }
+}
 
 struct GpuState {
     window: Arc<Window>,
@@ -50,18 +126,29 @@ struct GpuState {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     world_renderer: WorldRenderer,
+    compositor: SceneCompositor,
     egui_ctx: egui::Context,
     egui_state: egui_winit::State,
     egui_renderer: egui_wgpu::Renderer,
+    hud_kits: HashMap<GameId, HudGpuKit>,
 }
 
-struct ExplorerApp {
+struct OracleApp {
     roms: RomSet,
     gpu: Option<GpuState>,
     active_game: GameId,
     active_group: u8,
     active_season: u8,
+    playable_mode: bool,
+    link: LinkState,
+    cave_overlay: Option<CaveOverlayState>,
+    menu_open: bool,
+    sim_clock: SimulationClock,
+    day_night: DayNightClock,
+    fog: FogOfWar,
+    visuals: VisualSettings,
     camera: WidescreenCamera,
+    show_hud: bool,
     show_inspector: bool,
     show_room_grid: bool,
     show_collisions: bool,
@@ -70,12 +157,13 @@ struct ExplorerApp {
     held_keys: HashSet<KeyCode>,
     dragging: bool,
     last_cursor: Option<(f32, f32)>,
+    start_instant: Instant,
     last_frame: Instant,
     anim_accum_secs: f64,
     last_stats: FrameStats,
 }
 
-impl ExplorerApp {
+impl OracleApp {
     fn new(roms: RomSet) -> Self {
         let active_game = if roms.seasons.is_some() {
             GameId::Seasons
@@ -88,12 +176,21 @@ impl ExplorerApp {
             active_game,
             active_group: 0,
             active_season: 0,
+            playable_mode: true,
+            link: LinkState::spawn_at(WorldPos::from_pixels(0, 0)),
+            cave_overlay: None,
+            menu_open: false,
+            sim_clock: SimulationClock::new(),
+            day_night: DayNightClock::default(),
+            fog: FogOfWar::new(),
+            visuals: VisualSettings::default(),
             camera: WidescreenCamera {
                 center_x: 0.0,
                 center_y: 0.0,
-                zoom: 0.65,
+                zoom: 0.90,
             },
-            show_inspector: true,
+            show_hud: true,
+            show_inspector: false,
             show_room_grid: false,
             show_collisions: false,
             show_gbc_guide: false,
@@ -101,24 +198,56 @@ impl ExplorerApp {
             held_keys: HashSet::new(),
             dragging: false,
             last_cursor: None,
+            start_instant: Instant::now(),
             last_frame: Instant::now(),
             anim_accum_secs: 0.0,
             last_stats: FrameStats::default(),
         };
         if active_game == GameId::Seasons {
-            app.focus_room(0xD9);
+            app.spawn_link_in_room(0xE8, 5, 5);
         } else {
-            app.focus_room(0x78);
+            app.spawn_link_in_room(0x78, 5, 6);
         }
         app
     }
 
-    fn focus_room(&mut self, room_id: u8) {
+    fn spawn_link_in_room(&mut self, room_id: u8, tile_col: i32, tile_row: i32) {
         let region = region_for_group(self.active_game, self.active_group, self.active_season);
         let (rw, rh) = region.room_pixel_size();
         let coord = RoomCoord::from_room_index(room_id);
-        self.camera.center_x = (i32::from(coord.col) * rw) as f32 + rw as f32 * 0.5;
-        self.camera.center_y = (i32::from(coord.row) * rh) as f32 + rh as f32 * 0.5;
+        let wx = i32::from(coord.col) * rw + tile_col * 16 + 8;
+        let wy = i32::from(coord.row) * rh + tile_row * 16 + 8;
+        self.link = LinkState::spawn_at(WorldPos::from_pixels(wx, wy));
+        self.camera.center_x = wx as f32;
+        self.camera.center_y = wy as f32;
+        self.cave_overlay = None;
+        self.fog
+            .reveal_instant(self.active_game, self.active_group, room_id);
+        for (dc, dr) in [(-1i32, 0), (1, 0), (0, -1), (0, 1)] {
+            let nc = i32::from(coord.col) + dc;
+            let nr = i32::from(coord.row) + dr;
+            if (0..16).contains(&nc) && (0..16).contains(&nr) {
+                self.fog.discover_room(
+                    self.active_game,
+                    self.active_group,
+                    RoomCoord::new(nc as u8, nr as u8).to_room_index(),
+                );
+            }
+        }
+    }
+
+    fn sample_input(&self) -> PlayerInput {
+        PlayerInput {
+            up: self.held_keys.contains(&KeyCode::KeyW) || self.held_keys.contains(&KeyCode::ArrowUp),
+            down: self.held_keys.contains(&KeyCode::KeyS) || self.held_keys.contains(&KeyCode::ArrowDown),
+            left: self.held_keys.contains(&KeyCode::KeyA) || self.held_keys.contains(&KeyCode::ArrowLeft),
+            right: self.held_keys.contains(&KeyCode::KeyD) || self.held_keys.contains(&KeyCode::ArrowRight),
+            action_a: self.held_keys.contains(&KeyCode::Space)
+                || self.held_keys.contains(&KeyCode::KeyZ)
+                || self.held_keys.contains(&KeyCode::KeyJ),
+            action_b: self.held_keys.contains(&KeyCode::KeyX)
+                || self.held_keys.contains(&KeyCode::KeyK),
+        }
     }
 
     fn group_label(game: GameId, group: u8) -> &'static str {
@@ -148,25 +277,203 @@ impl ExplorerApp {
         }
     }
 
+    fn build_dynamic_lights(
+        &self,
+        gpu: &GpuState,
+        region: WorldRegion,
+        visible_rooms: &[RoomCoord],
+        link_pos: (f32, f32),
+        darkness: f32,
+    ) -> Vec<PointLightGpu> {
+        let mut lights = Vec::with_capacity(MAX_POINT_LIGHTS);
+
+        // 1. Link's warm flickering lantern glow at night/dusk or indoors/dungeons
+        let link_light_strength = if !region.is_outdoor_overworld() {
+            0.75
+        } else {
+            (darkness * 1.35).clamp(0.0, 1.25)
+        };
+        if self.playable_mode && (link_light_strength > 0.05 || self.link.sword_timer > 0) {
+            let sword_boost = if self.link.sword_timer > 0 { 0.35 } else { 0.0 };
+            lights.push(PointLightGpu {
+                pos_radius_intensity: [
+                    link_pos.0,
+                    link_pos.1,
+                    84.0 + sword_boost * 18.0,
+                    link_light_strength + sword_boost,
+                ],
+                color_phase: [1.30, 0.94, 0.50, 0.0],
+            });
+        }
+
+        // 2. Warm cozy amber lights on house doorways / cave entrances at dusk & night
+        let door_strength = if !region.is_outdoor_overworld() {
+            0.85
+        } else {
+            (darkness * 1.45).clamp(0.0, 1.30)
+        };
+        if door_strength > 0.08 {
+            let (rw, rh) = region.room_pixel_size();
+            for coord in visible_rooms {
+                if lights.len() >= MAX_POINT_LIGHTS {
+                    break;
+                }
+                let rid = coord.to_room_index();
+                let Some(chunk) = gpu.world_renderer.get_chunk(
+                    self.active_game,
+                    self.active_group,
+                    self.active_season,
+                    rid,
+                ) else {
+                    continue;
+                };
+                let ox = (i32::from(coord.col) * rw) as f32;
+                let oy = (i32::from(coord.row) * rh) as f32;
+                for (wi, warp) in chunk.warps.iter().enumerate() {
+                    if lights.len() >= MAX_POINT_LIGHTS {
+                        break;
+                    }
+                    if let WarpTrigger::Tile { col, row } = warp.trigger {
+                        lights.push(PointLightGpu {
+                            pos_radius_intensity: [
+                                ox + f32::from(col) * 16.0 + 8.0,
+                                oy + f32::from(row) * 16.0 + 8.0,
+                                58.0,
+                                door_strength,
+                            ],
+                            color_phase: [1.35, 0.80, 0.34, (rid as f32) * 0.7 + wi as f32],
+                        });
+                    }
+                }
+            }
+        }
+
+        lights
+    }
+
     fn update_and_render(&mut self) {
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f64().clamp(0.0, 0.1);
         self.last_frame = now;
+        let elapsed_secs = now.duration_since(self.start_instant).as_secs_f32();
 
-        // Smooth keyboard panning (scaled by inverse zoom so screen-space speed feels constant).
-        let pan_speed = (220.0 / self.camera.zoom.max(0.1)) * dt as f32;
-        if self.held_keys.contains(&KeyCode::KeyW) || self.held_keys.contains(&KeyCode::ArrowUp) {
-            self.camera.center_y -= pan_speed;
-        }
-        if self.held_keys.contains(&KeyCode::KeyS) || self.held_keys.contains(&KeyCode::ArrowDown) {
-            self.camera.center_y += pan_speed;
-        }
-        if self.held_keys.contains(&KeyCode::KeyA) || self.held_keys.contains(&KeyCode::ArrowLeft) {
-            self.camera.center_x -= pan_speed;
-        }
-        if self.held_keys.contains(&KeyCode::KeyD) || self.held_keys.contains(&KeyCode::ArrowRight)
-        {
-            self.camera.center_x += pan_speed;
+        self.day_night.advance(dt as f32);
+        self.fog.update(dt as f32);
+
+        let region = region_for_group(self.active_game, self.active_group, self.active_season);
+        let input = self.sample_input();
+
+        let mut render_alpha = 1.0f32;
+        if !self.playable_mode {
+            let pan_speed = (220.0 / self.camera.zoom.max(0.1)) * dt as f32;
+            if input.up {
+                self.camera.center_y -= pan_speed;
+            }
+            if input.down {
+                self.camera.center_y += pan_speed;
+            }
+            if input.left {
+                self.camera.center_x -= pan_speed;
+            }
+            if input.right {
+                self.camera.center_x += pan_speed;
+            }
+        } else if !self.menu_open {
+            let active_game = self.active_game;
+            let active_group = self.active_group;
+            let active_season = self.active_season;
+
+            if let Some(gpu) = self.gpu.as_ref() {
+                let mut entered_cave: Option<CaveOverlayState> = None;
+                let mut exit_cave_pos: Option<WorldPos> = None;
+                let mut full_warp_target: Option<(u8, u8, i32, i32)> = None;
+
+                render_alpha = self.sim_clock.advance(dt, |_| {
+                    if let Some(cave) = self.cave_overlay.as_mut() {
+                        let cave_region = region_for_group(active_game, cave.group, 0);
+                        let col_view = gpu.world_renderer.collision_view(
+                            active_game,
+                            cave.group,
+                            0,
+                            Some(cave.room_id),
+                        );
+                        cave.link.step(input, &col_view);
+                        if let Some(chunk) =
+                            gpu.world_renderer
+                                .get_chunk(active_game, cave.group, 0, cave.room_id)
+                        {
+                            if check_warp_trigger(&cave.link, cave_region, &chunk.warps).is_some() {
+                                exit_cave_pos = Some(cave.return_pos);
+                            }
+                        }
+                        if cave.link.warp_cooldown == 0 && cave.link.pos.pixel_y() >= 118 {
+                            exit_cave_pos = Some(cave.return_pos);
+                        }
+                    } else {
+                        let col_view = gpu.world_renderer.collision_view(
+                            active_game,
+                            active_group,
+                            active_season,
+                            None,
+                        );
+                        self.link.step(input, &col_view);
+
+                        let room = self.link.current_room(region);
+                        let rid = room.to_room_index();
+                        self.fog.discover_room(active_game, active_group, rid);
+
+                        if let Some(chunk) = gpu.world_renderer.get_chunk(
+                            active_game,
+                            active_group,
+                            active_season,
+                            rid,
+                        ) {
+                            if let Some(warp) = check_warp_trigger(&self.link, region, &chunk.warps)
+                            {
+                                if region.is_outdoor_overworld() && warp.is_indoor_cave() {
+                                    let spawn_x = i32::from(warp.dest_col) * 16 + 8;
+                                    let spawn_y = i32::from(warp.dest_row) * 16 + 8;
+                                    let ret_x = self.link.pos.pixel_x();
+                                    let ret_y = self.link.pos.pixel_y() + 14;
+                                    entered_cave = Some(CaveOverlayState {
+                                        group: warp.dest_group,
+                                        room_id: warp.dest_room,
+                                        link: LinkState::spawn_at(WorldPos::from_pixels(
+                                            spawn_x, spawn_y,
+                                        )),
+                                        return_pos: WorldPos::from_pixels(ret_x, ret_y),
+                                    });
+                                } else {
+                                    full_warp_target = Some((
+                                        warp.dest_group,
+                                        warp.dest_room,
+                                        i32::from(warp.dest_col),
+                                        i32::from(warp.dest_row),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                });
+
+                if let Some(ret) = exit_cave_pos {
+                    self.cave_overlay = None;
+                    self.link.pos = ret;
+                    self.link.prev_pos = ret;
+                    self.link.warp_cooldown = 28;
+                    self.link.facing = Facing::Down;
+                } else if let Some(cave) = entered_cave {
+                    self.cave_overlay = Some(cave);
+                } else if let Some((dg, dr, dc, drow)) = full_warp_target {
+                    self.active_group = dg;
+                    self.spawn_link_in_room(dr, dc, drow);
+                }
+            }
+
+            let (lx, ly) = self.link.interpolated_pos(render_alpha);
+            let follow = (1.0 - (-10.0 * dt as f32).exp()).clamp(0.0, 1.0);
+            self.camera.center_x += (lx - self.camera.center_x) * follow;
+            self.camera.center_y += (ly - self.camera.center_y) * follow;
         }
 
         let animate_ticks = if self.animate_tiles {
@@ -185,9 +492,79 @@ impl ExplorerApp {
         let Some(rom) = self.roms.get(self.active_game).cloned() else {
             return;
         };
+
+        let (ambient_rgb, darkness) = if region.is_outdoor_overworld() {
+            self.day_night.lighting_params()
+        } else {
+            match region {
+                WorldRegion::Subrosia => ([0.92, 0.64, 0.52], 0.45),
+                _ => ([0.52, 0.56, 0.72], 0.65),
+            }
+        };
+        let (play_c, play_r) = region.playable_grid_bounds();
+        let (room_w, room_h) = region.room_pixel_size();
+        self.visuals.ambient_rgb = ambient_rgb;
+        self.visuals.darkness = darkness;
+        self.visuals.time_secs = elapsed_secs;
+        self.visuals.is_outdoor = region.is_outdoor_overworld();
+        self.visuals.season = self.active_season;
+        self.visuals.game_kind = u8::from(self.active_game == GameId::Ages);
+        self.visuals.playable_cols = play_c as f32;
+        self.visuals.playable_rows = play_r as f32;
+        self.visuals.room_w = room_w as f32;
+        self.visuals.room_h = room_h as f32;
+        self.visuals.overworld_dim = if self.cave_overlay.is_some() || self.menu_open {
+            1.0
+        } else {
+            0.0
+        };
+
+        let mut fog_rooms = [0.0f32; 256];
+        for r in 0..16u8 {
+            for c in 0..16u8 {
+                let rid = RoomCoord::new(c, r).to_room_index();
+                fog_rooms[usize::from(r) * 16 + usize::from(c)] =
+                    self.fog.fog_opacity(self.active_game, self.active_group, rid);
+            }
+        }
+
+        let link_interp = self.link.interpolated_pos(render_alpha);
+        let link_draw = if self.playable_mode {
+            Some(LinkDrawInfo {
+                x: link_interp.0,
+                y: link_interp.1,
+                facing: self.link.facing,
+                walk_step: self.link.walk_frame(),
+                sword_timer: self.link.sword_timer,
+            })
+        } else {
+            None
+        };
+
+        let visible_rooms_for_lights = if let Some(gpu) = self.gpu.as_ref() {
+            let rect = self
+                .camera
+                .visible_world_rect(gpu.config.width, gpu.config.height);
+            active_rooms_for_rect(region, rect, 0)
+        } else {
+            Vec::new()
+        };
+        let lights = if let Some(gpu) = self.gpu.as_ref() {
+            self.build_dynamic_lights(gpu, region, &visible_rooms_for_lights, link_interp, darkness)
+        } else {
+            Vec::new()
+        };
+
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
+
+        // Ensure ROM-extracted HUD & real in-game Minimap textures are uploaded for the active game.
+        if !gpu.hud_kits.contains_key(&self.active_game) {
+            if let Some(kit) = HudGpuKit::load(&gpu.egui_ctx, &rom) {
+                gpu.hud_kits.insert(self.active_game, kit);
+            }
+        }
 
         let frame = match gpu.surface.get_current_texture() {
             Ok(f) => f,
@@ -201,7 +578,7 @@ impl ExplorerApp {
             }
         };
 
-        let view = frame
+        let swap_view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = gpu
@@ -210,11 +587,12 @@ impl ExplorerApp {
                 label: Some("oracle-frame-encoder"),
             });
 
-        self.last_stats = gpu.world_renderer.render_world(
+        // PASS 1: Real ROM Playable Rooms + Real ROM Border-Extension Chunks + Link & Wooden Sword -> Offscreen Scene
+        self.last_stats = gpu.world_renderer.render_world_scene(
             &gpu.device,
             &gpu.queue,
             &mut encoder,
-            &view,
+            gpu.compositor.scene_view(),
             &rom,
             self.active_group,
             self.active_season,
@@ -222,16 +600,63 @@ impl ExplorerApp {
             gpu.config.width,
             gpu.config.height,
             animate_ticks,
+            self.visuals.expand_world_borders,
+            link_draw,
         );
 
-        // Run egui overlays (world-space debug guides + F1 Dev Inspector).
-        let raw_input = gpu.egui_state.take_egui_input(&gpu.window);
+        // PASS 2: Shoreline-Mirrored Water Reflections, Cumulus Cloud Shadows, Deep Day/Night Lighting,
+        //         Dark Feathered Fog-of-War, Overworld Dimming, & Optional CRT TV Filter -> Swapchain
+        gpu.compositor.composite_to_target(
+            &gpu.queue,
+            &mut encoder,
+            &swap_view,
+            &self.camera,
+            &self.visuals,
+            &lights,
+            &fog_rooms,
+        );
+
+        // PASS 3A: Framed Cave / House Picture-in-Picture Overlay directly over the live dimmed overworld
         let ppp = gpu.window.scale_factor() as f32;
         let screen_w = gpu.config.width as f32 / ppp;
         let screen_h = gpu.config.height as f32 / ppp;
+        let mut cave_frame_logical: Option<Rect> = None;
+        if let Some(cave) = self.cave_overlay.as_ref() {
+            let scale = ((screen_h * 0.62) / 128.0)
+                .min((screen_w * 0.68) / 160.0)
+                .max(1.5);
+            let box_w = 160.0 * scale;
+            let box_h = 128.0 * scale;
+            let bx = (screen_w - box_w) * 0.5;
+            let by = (screen_h - box_h) * 0.5;
+            cave_frame_logical = Some(Rect::from_min_size(
+                Pos2::new(bx, by),
+                egui::vec2(box_w, box_h),
+            ));
 
-        let region = region_for_group(self.active_game, self.active_group, self.active_season);
-        let (room_w, room_h) = region.room_pixel_size();
+            let (clx, cly) = cave.link.interpolated_pos(render_alpha);
+            gpu.world_renderer.render_framed_cave_overlay(
+                &gpu.device,
+                &gpu.queue,
+                &mut encoder,
+                &swap_view,
+                &rom,
+                cave.group,
+                cave.room_id,
+                [bx * ppp, by * ppp, box_w * ppp, box_h * ppp],
+                LinkDrawInfo {
+                    x: clx,
+                    y: cly,
+                    facing: cave.link.facing,
+                    walk_step: cave.link.walk_frame(),
+                    sword_timer: cave.link.sword_timer,
+                },
+                animate_ticks,
+            );
+        }
+
+        // PASS 3B: Authentic ROM-Asset 4-Corner HUD, Framed Cave Border, Framed Pause Menu, & F1 Inspector
+        let raw_input = gpu.egui_state.take_egui_input(&gpu.window);
         let hovered_room: Option<RoomCoord> = self.last_cursor.and_then(|(cx, cy)| {
             let (wx, wy) = self.camera.screen_to_world(cx, cy, screen_w, screen_h);
             let col = (wx.floor() as i32).div_euclid(room_w);
@@ -243,8 +668,14 @@ impl ExplorerApp {
             }
         });
 
-        let mut pending_warp: Option<(GameId, u8, u8)> = None;
+        let mut pending_warp: Option<(GameId, u8, u8, i32, i32)> = None;
         let mut clear_cache = false;
+        let mut reveal_all_fog = false;
+        let mut reset_fog = false;
+        let mut close_cave = false;
+
+        let hud_kit_ref = gpu.hud_kits.get(&self.active_game);
+        let blink_on = ((elapsed_secs * 4.0) as u32).is_multiple_of(2);
 
         let full_output = gpu.egui_ctx.run(raw_input, |ctx| {
             let painter = ctx.layer_painter(egui::LayerId::background());
@@ -318,7 +749,7 @@ impl ExplorerApp {
                     if rect.width() > 36.0 {
                         painter.text(
                             Pos2::new(x0 + 4.0, y0 + 3.0),
-                            egui::Align2::LEFT_TOP,
+                            Align2::LEFT_TOP,
                             format!("{:02X}", coord.to_room_index()),
                             FontId::monospace(11.0),
                             Color32::from_rgba_unmultiplied(255, 255, 180, 210),
@@ -346,20 +777,269 @@ impl ExplorerApp {
                     Stroke::new(2.0_f32, Color32::from_rgb(80, 220, 255)),
                     StrokeKind::Outside,
                 );
-                painter.text(
-                    Pos2::new(x0 + 4.0, y0 - 15.0),
-                    egui::Align2::LEFT_TOP,
-                    "Original GBC 160x144 Viewport",
-                    FontId::monospace(11.0),
-                    Color32::from_rgb(80, 220, 255),
+            }
+
+            // Gilded frame around Framed Cave / House Overlay
+            if let Some(cave_rect) = cave_frame_logical {
+                let outer = cave_rect.expand(5.0);
+                painter.rect_stroke(
+                    outer,
+                    CornerRadius::same(4),
+                    Stroke::new(4.0_f32, Color32::from_rgb(232, 196, 92)),
+                    StrokeKind::Outside,
+                );
+                painter.rect_stroke(
+                    cave_rect.expand(1.5),
+                    CornerRadius::same(2),
+                    Stroke::new(2.0_f32, Color32::from_rgb(24, 18, 12)),
+                    StrokeKind::Outside,
                 );
             }
 
+            // =========================================================================
+            // AUTHENTIC ROM-ASSET 4-CORNER HUD
+            // - Top-Left:     ROM Heart Sprites ONLY (no time-of-day)
+            // - Top-Right:    4 Equippable Item Slots with actual ROM item sprites
+            // - Bottom-Left:  Actual in-game ROM Overworld/Subrosia/Past Minimap
+            // - Bottom-Right: Actual ROM Rupee & Small Key icons + ROM HUD digits ONLY
+            // =========================================================================
+            if self.show_hud {
+                if let Some(kit) = hud_kit_ref {
+                    let uv_full = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                    let panel_bg = Color32::from_rgba_unmultiplied(16, 14, 12, 200);
+                    let panel_border = Stroke::new(2.0_f32, Color32::from_rgb(228, 196, 104));
+
+                    // --- TOP-LEFT: Authentic ROM Heart Sprites (no time of day) ---
+                    let total_hearts = usize::from((self.link.max_hearts_quarter / 4).max(3));
+                    let heart_px = 24.0f32; // crisp 3x scale of 8x8 ROM heart tile
+                    let hearts_w = total_hearts as f32 * (heart_px + 2.0) + 12.0;
+                    let tl_rect =
+                        Rect::from_min_size(Pos2::new(14.0, 14.0), egui::vec2(hearts_w, heart_px + 12.0));
+                    painter.rect_filled(tl_rect, CornerRadius::same(4), panel_bg);
+                    painter.rect_stroke(tl_rect, CornerRadius::same(4), panel_border, StrokeKind::Inside);
+                    for h in 0..total_hearts {
+                        let q_start = (h as u8) * 4;
+                        let quarters = self.link.hearts_quarter.saturating_sub(q_start).min(4) as usize;
+                        let hr = Rect::from_min_size(
+                            Pos2::new(tl_rect.left() + 7.0 + h as f32 * (heart_px + 2.0), tl_rect.top() + 6.0),
+                            egui::vec2(heart_px, heart_px),
+                        );
+                        painter.image(kit.hearts[quarters].id(), hr, uv_full, Color32::WHITE);
+                    }
+
+                    // --- TOP-RIGHT: 4 Equippable Item Slots (actual ROM item sprites!) ---
+                    let slot_w = 48.0f32;
+                    let slot_h = 48.0f32;
+                    let slot_gap = 6.0f32;
+                    let tr_w = 4.0 * slot_w + 3.0 * slot_gap + 14.0;
+                    let tr_rect = Rect::from_min_size(
+                        Pos2::new(screen_w - tr_w - 14.0, 14.0),
+                        egui::vec2(tr_w, slot_h + 14.0),
+                    );
+                    painter.rect_filled(tr_rect, CornerRadius::same(4), panel_bg);
+                    painter.rect_stroke(tr_rect, CornerRadius::same(4), panel_border, StrokeKind::Inside);
+                    let slot_keys = ["Z", "X", "C", "V"];
+                    for (i, key_lbl) in slot_keys.iter().enumerate() {
+                        let sr = Rect::from_min_size(
+                            Pos2::new(
+                                tr_rect.left() + 7.0 + i as f32 * (slot_w + slot_gap),
+                                tr_rect.top() + 7.0,
+                            ),
+                            egui::vec2(slot_w, slot_h),
+                        );
+                        painter.rect_filled(sr, CornerRadius::same(3), Color32::from_rgb(28, 26, 24));
+                        painter.rect_stroke(
+                            sr,
+                            CornerRadius::same(3),
+                            Stroke::new(1.5_f32, Color32::from_rgb(176, 148, 78)),
+                            StrokeKind::Inside,
+                        );
+                        let icon_r = Rect::from_center_size(sr.center(), egui::vec2(36.0, 36.0));
+                        painter.image(kit.items[i].id(), icon_r, uv_full, Color32::WHITE);
+                        painter.text(
+                            Pos2::new(sr.left() + 3.0, sr.top() + 2.0),
+                            Align2::LEFT_TOP,
+                            *key_lbl,
+                            FontId::monospace(10.0),
+                            Color32::from_rgb(248, 224, 128),
+                        );
+                    }
+
+                    // --- BOTTOM-LEFT: Actual In-Game ROM Minimap ---
+                    let map_tex = if self.active_group == 1 {
+                        &kit.minimap_alt
+                    } else {
+                        &kit.minimap_main
+                    };
+                    let map_scale = 1.5f32;
+                    let map_w = f32::from(kit.minimap_cols) * 8.0 * map_scale;
+                    let map_h = f32::from(kit.minimap_rows) * 8.0 * map_scale;
+                    let bl_rect = Rect::from_min_size(
+                        Pos2::new(14.0, screen_h - map_h - 24.0),
+                        egui::vec2(map_w + 10.0, map_h + 10.0),
+                    );
+                    painter.rect_filled(bl_rect, CornerRadius::same(4), panel_bg);
+                    painter.rect_stroke(bl_rect, CornerRadius::same(4), panel_border, StrokeKind::Inside);
+
+                    let img_rect = Rect::from_min_size(
+                        Pos2::new(bl_rect.left() + 5.0, bl_rect.top() + 5.0),
+                        egui::vec2(map_w, map_h),
+                    );
+                    painter.image(map_tex.id(), img_rect, uv_full, Color32::WHITE);
+
+                    // Overlay dark Fog-of-War squares on unexplored minimap cells + Link's live marker
+                    let cell_px = 8.0 * map_scale;
+                    if self.visuals.fog_of_war {
+                        for r in 0..kit.minimap_rows {
+                            for c in 0..kit.minimap_cols {
+                                let rid = RoomCoord::new(c, r).to_room_index();
+                                let opacity = self.fog.fog_opacity(self.active_game, self.active_group, rid);
+                                if opacity > 0.05 {
+                                    let cr = Rect::from_min_size(
+                                        Pos2::new(
+                                            img_rect.left() + f32::from(c) * cell_px,
+                                            img_rect.top() + f32::from(r) * cell_px,
+                                        ),
+                                        egui::vec2(cell_px, cell_px),
+                                    );
+                                    let a = (opacity * 238.0).clamp(0.0, 245.0) as u8;
+                                    painter.rect_filled(cr, 0.0, Color32::from_rgba_unmultiplied(8, 10, 16, a));
+                                }
+                            }
+                        }
+                    }
+                    if self.playable_mode {
+                        let lr = self.link.current_room(region);
+                        if lr.col < kit.minimap_cols && lr.row < kit.minimap_rows {
+                            let mr = Rect::from_min_size(
+                                Pos2::new(
+                                    img_rect.left() + f32::from(lr.col) * cell_px + 1.0,
+                                    img_rect.top() + f32::from(lr.row) * cell_px + 1.0,
+                                ),
+                                egui::vec2(cell_px - 2.0, cell_px - 2.0),
+                            );
+                            let marker_col = if blink_on {
+                                Color32::from_rgb(248, 56, 56)
+                            } else {
+                                Color32::from_rgb(252, 232, 88)
+                            };
+                            painter.rect_stroke(mr, 0.0, Stroke::new(2.0_f32, marker_col), StrokeKind::Inside);
+                        }
+                    }
+
+                    // --- BOTTOM-RIGHT: Authentic ROM Rupee & Small Key Icons + ROM Digits ONLY ---
+                    let px = 20.0f32; // crisp 2.5x scale of 8x8 ROM icons & digits
+                    let br_w = 196.0f32;
+                    let br_h = px + 14.0;
+                    let br_rect = Rect::from_min_size(
+                        Pos2::new(screen_w - br_w - 14.0, screen_h - br_h - 14.0),
+                        egui::vec2(br_w, br_h),
+                    );
+                    painter.rect_filled(br_rect, CornerRadius::same(4), panel_bg);
+                    painter.rect_stroke(br_rect, CornerRadius::same(4), panel_border, StrokeKind::Inside);
+
+                    let mut cur_x = br_rect.left() + 10.0;
+                    let cur_y = br_rect.top() + 7.0;
+                    // Rupee icon + 3 authentic ROM digits
+                    painter.image(
+                        kit.rupee.id(),
+                        Rect::from_min_size(Pos2::new(cur_x, cur_y), egui::vec2(px, px)),
+                        uv_full,
+                        Color32::WHITE,
+                    );
+                    cur_x += px + 4.0;
+                    let r_val = self.link.rupees.min(999);
+                    let r_digs = [(r_val / 100) as usize, ((r_val / 10) % 10) as usize, (r_val % 10) as usize];
+                    for d in r_digs {
+                        painter.image(
+                            kit.digits[d].id(),
+                            Rect::from_min_size(Pos2::new(cur_x, cur_y), egui::vec2(px * 0.85, px)),
+                            uv_full,
+                            Color32::WHITE,
+                        );
+                        cur_x += px * 0.85;
+                    }
+
+                    cur_x += 14.0;
+                    // Small Key icon + 2 authentic ROM digits
+                    painter.image(
+                        kit.key.id(),
+                        Rect::from_min_size(Pos2::new(cur_x, cur_y), egui::vec2(px, px)),
+                        uv_full,
+                        Color32::WHITE,
+                    );
+                    cur_x += px + 4.0;
+                    let k_val = self.link.keys.min(99);
+                    let k_digs = [(k_val / 10) as usize, (k_val % 10) as usize];
+                    for d in k_digs {
+                        painter.image(
+                            kit.digits[d].id(),
+                            Rect::from_min_size(Pos2::new(cur_x, cur_y), egui::vec2(px * 0.85, px)),
+                            uv_full,
+                            Color32::WHITE,
+                        );
+                        cur_x += px * 0.85;
+                    }
+                }
+            }
+
+            // FRAMED PAUSE / MENU OVERLAY (rendered in a framed box over the dimmed live overworld)
+            if self.menu_open {
+                egui::Window::new(format!("{} — Menu (Esc / M)", self.active_game.display_name()))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                    .collapsible(false)
+                    .resizable(false)
+                    .fixed_size(egui::vec2(420.0, 270.0))
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Game:");
+                            if self.roms.seasons.is_some()
+                                && ui
+                                    .selectable_label(
+                                        self.active_game == GameId::Seasons,
+                                        "Oracle of Seasons",
+                                    )
+                                    .clicked()
+                            {
+                                pending_warp = Some((GameId::Seasons, 0, 0xE8, 5, 5));
+                            }
+                            if self.roms.ages.is_some()
+                                && ui
+                                    .selectable_label(
+                                        self.active_game == GameId::Ages,
+                                        "Oracle of Ages",
+                                    )
+                                    .clicked()
+                            {
+                                pending_warp = Some((GameId::Ages, 0, 0x78, 5, 6));
+                            }
+                        });
+                        ui.separator();
+                        ui.checkbox(&mut self.visuals.dynamic_lighting, "Dynamic Day/Night Lighting");
+                        ui.checkbox(&mut self.visuals.water_reflections, "Water Reflections");
+                        ui.checkbox(&mut self.visuals.cloud_shadows, "Drifting Cloud Shadows");
+                        ui.checkbox(&mut self.visuals.fog_of_war, "Fog-of-War");
+                        ui.checkbox(&mut self.visuals.expand_world_borders, "Expand World Past Borders");
+                        ui.checkbox(&mut self.visuals.crt_filter, "CRT TV Filter");
+                        ui.separator();
+                        if ui.button("Resume").clicked() {
+                            self.menu_open = false;
+                        }
+                    });
+            }
+
+            // F1 DEV INSPECTOR
             if self.show_inspector {
                 egui::Window::new("Oracle Engine Inspector (F1)")
-                    .default_pos(Pos2::new(12.0, 12.0))
-                    .default_width(305.0)
+                    .default_pos(Pos2::new(14.0, 66.0))
+                    .default_width(320.0)
                     .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Mode:");
+                            ui.selectable_value(&mut self.playable_mode, true, "Playable Link");
+                            ui.selectable_value(&mut self.playable_mode, false, "Free-Cam Explorer");
+                        });
+
                         ui.horizontal(|ui| {
                             ui.label("Game:");
                             if self.roms.seasons.is_some()
@@ -370,7 +1050,7 @@ impl ExplorerApp {
                                     )
                                     .clicked()
                             {
-                                self.active_game = GameId::Seasons;
+                                pending_warp = Some((GameId::Seasons, 0, 0xE8, 5, 5));
                             }
                             if self.roms.ages.is_some()
                                 && ui
@@ -380,7 +1060,7 @@ impl ExplorerApp {
                                     )
                                     .clicked()
                             {
-                                self.active_game = GameId::Ages;
+                                pending_warp = Some((GameId::Ages, 0, 0x78, 5, 6));
                             }
                         });
 
@@ -410,16 +1090,50 @@ impl ExplorerApp {
                         }
 
                         ui.add(
-                            egui::Slider::new(&mut self.camera.zoom, 0.12..=3.0)
+                            egui::Slider::new(&mut self.camera.zoom, 0.14..=3.0)
                                 .logarithmic(true)
                                 .text("Zoom"),
                         );
 
                         ui.separator();
-                        ui.checkbox(&mut self.animate_tiles, "Live GBC Tile Animations (60 Hz)");
+                        ui.collapsing("Visual Effects", |ui| {
+                            ui.checkbox(&mut self.visuals.dynamic_lighting, "Dynamic Day/Night Lighting");
+                            ui.add(
+                                egui::Slider::new(&mut self.day_night.time_hours, 0.0..=23.99)
+                                    .text("Hour"),
+                            );
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Dawn").clicked() { self.day_night.time_hours = 6.4; }
+                                if ui.small_button("Noon").clicked() { self.day_night.time_hours = 12.0; }
+                                if ui.small_button("Sunset").clicked() { self.day_night.time_hours = 18.5; }
+                                if ui.small_button("Night").clicked() { self.day_night.time_hours = 23.5; }
+                                ui.checkbox(&mut self.day_night.auto_cycle, "Auto");
+                            });
+                            ui.checkbox(&mut self.visuals.water_reflections, "Water Reflections");
+                            ui.checkbox(&mut self.visuals.cloud_shadows, "Drifting Cloud Shadows");
+                            ui.checkbox(&mut self.visuals.fog_of_war, "Fog-of-War");
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Reveal All").clicked() {
+                                    reveal_all_fog = true;
+                                }
+                                if ui.small_button("Reset Fog").clicked() {
+                                    reset_fog = true;
+                                }
+                            });
+                            ui.checkbox(&mut self.visuals.expand_world_borders, "Expand World Past Borders (ROM Tiles)");
+                            ui.checkbox(&mut self.visuals.crt_filter, "CRT TV Filter");
+                            ui.checkbox(&mut self.show_hud, "Corner HUD");
+                            ui.checkbox(&mut self.animate_tiles, "Live 60 Hz Tile Animations");
+                        });
+
+                        ui.separator();
                         ui.checkbox(&mut self.show_room_grid, "Room Grid & 0xRC IDs");
                         ui.checkbox(&mut self.show_collisions, "Collision Mask Overlay ($DB00)");
                         ui.checkbox(&mut self.show_gbc_guide, "Original 160x144 GBC Frame Guide");
+
+                        if self.cave_overlay.is_some() && ui.button("Exit Framed Cave Overlay").clicked() {
+                            close_cave = true;
+                        }
 
                         ui.separator();
                         ui.collapsing("Quick Landmarks", |ui| {
@@ -427,15 +1141,18 @@ impl ExplorerApp {
                                 if self.roms.get(lm.game).is_some()
                                     && ui.button(lm.name).clicked()
                                 {
-                                    pending_warp = Some((lm.game, lm.group, lm.room));
+                                    pending_warp =
+                                        Some((lm.game, lm.group, lm.room, lm.tile_col, lm.tile_row));
                                 }
                             }
                         });
 
                         ui.separator();
                         ui.label(format!(
-                            "Active Chunks: {} | Cached: {}",
-                            self.last_stats.active_rooms, self.last_stats.cached_chunks
+                            "Active Chunks: {} | Cached: {} | Lights: {}",
+                            self.last_stats.active_rooms,
+                            self.last_stats.cached_chunks,
+                            lights.len()
                         ));
 
                         if let Some(coord) = hovered_room {
@@ -448,38 +1165,15 @@ impl ExplorerApp {
                             ) {
                                 let h = chunk.tileset.header;
                                 ui.label(format!(
-                                    "Hover Room 0x{rid:02X} ({}, {}) | TS=0x{:02X}",
-                                    coord.col, coord.row, h.raw_id
+                                    "Hover Room 0x{rid:02X} ({}, {}) | TS=0x{:02X} | Warps={}",
+                                    coord.col,
+                                    coord.row,
+                                    h.raw_id,
+                                    chunk.warps.len()
                                 ));
-                                ui.label(format!(
-                                    "  GFX=0x{:02X} Uniq=0x{:02X} Pal=0x{:02X} Lay=0x{:02X} LG={}",
-                                    h.main_gfx,
-                                    h.unique_gfx,
-                                    h.palette_header,
-                                    h.layout_index,
-                                    h.layout_group
-                                ));
-                                ui.horizontal_wrapped(|ui| {
-                                    for pal in &chunk.tileset.palettes.bg {
-                                        for c in pal {
-                                            let (r, _) = ui.allocate_exact_size(
-                                                egui::vec2(7.0, 10.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            ui.painter().rect_filled(
-                                                r,
-                                                0.0,
-                                                Color32::from_rgb(c[0], c[1], c[2]),
-                                            );
-                                        }
-                                        ui.add_space(2.0);
-                                    }
-                                });
                             }
                         }
 
-                        ui.separator();
-                        ui.small("Controls: WASD/Arrows or Drag to pan | Scroll to zoom | 1-4 Season | Tab Switch Game | F1 Inspector");
                         if ui.small_button("Clear GPU Chunk Cache").clicked() {
                             clear_cache = true;
                         }
@@ -513,7 +1207,7 @@ impl ExplorerApp {
             let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("oracle-egui-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: &swap_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Load,
@@ -535,21 +1229,40 @@ impl ExplorerApp {
         gpu.queue.submit(Some(encoder.finish()));
         frame.present();
 
-        if let Some((game, group, room)) = pending_warp {
+        if let Some((game, group, room, tc, tr)) = pending_warp {
             self.active_game = game;
             self.active_group = group;
-            self.focus_room(room);
+            self.menu_open = false;
+            self.spawn_link_in_room(room, tc, tr);
+        }
+        if close_cave {
+            if let Some(cave) = self.cave_overlay.take() {
+                self.link.pos = cave.return_pos;
+                self.link.prev_pos = cave.return_pos;
+                self.link.warp_cooldown = 28;
+            }
+        }
+        if reveal_all_fog {
+            for r in 0..=255u8 {
+                self.fog.reveal_instant(self.active_game, self.active_group, r);
+            }
+        }
+        if reset_fog {
+            self.fog.reset();
+            let cur_room = self.link.current_room(region).to_room_index();
+            self.fog
+                .reveal_instant(self.active_game, self.active_group, cur_room);
         }
     }
 }
 
-impl ApplicationHandler for ExplorerApp {
+impl ApplicationHandler for OracleApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gpu.is_some() {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("Unified Zelda Oracle Engine — Widescreen World Explorer (Phase 1)")
+            .with_title("Unified Zelda Oracle Engine — Native PC Port (Phase 2)")
             .with_inner_size(LogicalSize::new(1280.0, 720.0));
         let window = Arc::new(
             event_loop
@@ -594,6 +1307,7 @@ impl ApplicationHandler for ExplorerApp {
         surface.configure(&device, &config);
 
         let world_renderer = WorldRenderer::new(&device, format);
+        let compositor = SceneCompositor::new(&device, config.width, config.height, format);
         let egui_ctx = egui::Context::default();
         let egui_state = egui_winit::State::new(
             egui_ctx.clone(),
@@ -612,9 +1326,11 @@ impl ApplicationHandler for ExplorerApp {
             queue,
             config,
             world_renderer,
+            compositor,
             egui_ctx,
             egui_state,
             egui_renderer,
+            hud_kits: HashMap::new(),
         });
     }
 
@@ -638,6 +1354,8 @@ impl ApplicationHandler for ExplorerApp {
                         gpu.config.width = new_size.width;
                         gpu.config.height = new_size.height;
                         gpu.surface.configure(&gpu.device, &gpu.config);
+                        gpu.compositor
+                            .resize(&gpu.device, new_size.width, new_size.height);
                     }
                 }
             }
@@ -647,6 +1365,18 @@ impl ApplicationHandler for ExplorerApp {
                         ElementState::Pressed => {
                             if code == KeyCode::F1 && !event.repeat {
                                 self.show_inspector = !self.show_inspector;
+                            } else if code == KeyCode::F2 && !event.repeat {
+                                self.playable_mode = !self.playable_mode;
+                            } else if (code == KeyCode::Escape || code == KeyCode::KeyM)
+                                && !event.repeat
+                            {
+                                if let Some(cave) = self.cave_overlay.take() {
+                                    self.link.pos = cave.return_pos;
+                                    self.link.prev_pos = cave.return_pos;
+                                    self.link.warp_cooldown = 28;
+                                } else {
+                                    self.menu_open = !self.menu_open;
+                                }
                             } else if !consumed_by_egui {
                                 self.held_keys.insert(code);
                                 if !event.repeat {
@@ -656,16 +1386,23 @@ impl ApplicationHandler for ExplorerApp {
                                         KeyCode::Digit3 => self.active_season = 2,
                                         KeyCode::Digit4 => self.active_season = 3,
                                         KeyCode::Tab if self.roms.has_both() => {
-                                            self.active_game = match self.active_game {
-                                                GameId::Seasons => GameId::Ages,
-                                                GameId::Ages => GameId::Seasons,
-                                            };
+                                            if self.active_game == GameId::Seasons {
+                                                self.active_game = GameId::Ages;
+                                                self.active_group = 0;
+                                                self.spawn_link_in_room(0x78, 5, 6);
+                                            } else {
+                                                self.active_game = GameId::Seasons;
+                                                self.active_group = 0;
+                                                self.spawn_link_in_room(0xE8, 5, 5);
+                                            }
                                         }
                                         KeyCode::Equal | KeyCode::NumpadAdd => {
-                                            self.camera.zoom = (self.camera.zoom * 1.25).clamp(0.12, 3.0);
+                                            self.camera.zoom =
+                                                (self.camera.zoom * 1.25).clamp(0.14, 3.0);
                                         }
                                         KeyCode::Minus | KeyCode::NumpadSubtract => {
-                                            self.camera.zoom = (self.camera.zoom / 1.25).clamp(0.12, 3.0);
+                                            self.camera.zoom =
+                                                (self.camera.zoom / 1.25).clamp(0.14, 3.0);
                                         }
                                         _ => {}
                                     }
@@ -683,7 +1420,7 @@ impl ApplicationHandler for ExplorerApp {
                 button: MouseButton::Left,
                 ..
             } => {
-                if !consumed_by_egui {
+                if !consumed_by_egui && !self.playable_mode {
                     self.dragging = state == ElementState::Pressed;
                 } else if state == ElementState::Released {
                     self.dragging = false;
@@ -695,7 +1432,7 @@ impl ApplicationHandler for ExplorerApp {
                     .as_ref()
                     .map_or(1.0, |g| g.window.scale_factor() as f32);
                 let cur = (position.x as f32 / ppp, position.y as f32 / ppp);
-                if self.dragging && !consumed_by_egui {
+                if self.dragging && !consumed_by_egui && !self.playable_mode {
                     if let (Some(prev), Some(gpu)) = (self.last_cursor, self.gpu.as_ref()) {
                         let screen_w = gpu.config.width as f32 / ppp;
                         let screen_h = gpu.config.height as f32 / ppp;
@@ -715,7 +1452,7 @@ impl ApplicationHandler for ExplorerApp {
                     MouseScrollDelta::PixelDelta(p) => (p.y as f32) / 40.0,
                 };
                 let factor = 1.12f32.powf(scroll);
-                self.camera.zoom = (self.camera.zoom * factor).clamp(0.12, 3.0);
+                self.camera.zoom = (self.camera.zoom * factor).clamp(0.14, 3.0);
             }
             WindowEvent::RedrawRequested => {
                 self.update_and_render();
@@ -747,7 +1484,7 @@ fn main() -> ExitCode {
 
     let event_loop = EventLoop::new().expect("failed to create event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
-    let mut app = ExplorerApp::new(roms);
+    let mut app = OracleApp::new(roms);
     if let Err(err) = event_loop.run_app(&mut app) {
         eprintln!("Window loop error: {err}");
         return ExitCode::FAILURE;

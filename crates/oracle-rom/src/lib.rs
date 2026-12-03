@@ -7,7 +7,10 @@ pub mod graphics;
 pub mod rom;
 pub mod sha256;
 pub mod sm83;
+pub mod sprites;
 pub mod tables;
+pub mod ui_assets;
+pub mod warps;
 pub mod world_data;
 
 pub use rom::{
@@ -119,6 +122,55 @@ mod integration_tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn loads_link_sprites_and_room_warps_from_both_roms() {
+        let root = workspace_root();
+        let Ok(roms) = RomSet::discover(&root) else {
+            return;
+        };
+
+        for rom in roms.iter() {
+            let link = sprites::LinkSprites::load_from_rom(rom, 0).expect("load Link sprites");
+            // Verify non-empty alpha pixels in every directional frame.
+            for facing in [
+                sprites::Facing::Up,
+                sprites::Facing::Right,
+                sprites::Facing::Down,
+                sprites::Facing::Left,
+            ] {
+                let frame = link.frame_rgba(facing, 0);
+                let opaque = frame.as_chunks::<4>().0.iter().filter(|px| px[3] > 0).count();
+                assert!(opaque > 60, "expected visible Link pixels for {facing:?}");
+            }
+
+            // Verify warp parsing across all overworld rooms (group 0) without errors.
+            let mut total_warps = 0usize;
+            for room_id in 0..=255u8 {
+                let w = warps::load_room_warps(rom, 0, room_id).expect("parse warps");
+                total_warps += w.len();
+            }
+            assert!(
+                total_warps > 40,
+                "expected dozens of overworld warps in {}, got {total_warps}",
+                rom.game_id()
+            );
+
+            // Verify authentic ROM HUD assets & in-game minimaps decode cleanly for both games.
+            let hud = ui_assets::HudAssets::load_from_rom(rom).expect("load HUD assets");
+            let full_heart_opaque = hud.hearts[4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[3] > 0)
+                .count();
+            assert!(full_heart_opaque > 20, "expected visible ROM heart pixels");
+            for alt in [false, true] {
+                let mm = ui_assets::load_ingame_minimap(rom, alt).expect("load in-game minimap");
+                assert!(mm.width >= 112 && mm.height >= 112);
             }
         }
     }

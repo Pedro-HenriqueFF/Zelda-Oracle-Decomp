@@ -8,4 +8,5 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+oracle-rom = { path = "../oracle-rom" }
 oracle-world = { path = "../oracle-world" }

@@ -1,16 +1,19 @@
-//! Per-room isolated wgpu world renderer supporting true widescreen (arbitrary aspect ratio),
-//! live 60 Hz GBC tile animations, and zero GBC VRAM palette clashing across adjacent rooms.
+//! Per-room isolated wgpu world renderer + real ROM-asset border expansion chunks +
+//! Link walk/sword-swing/Wooden Sword blade sprite renderer + framed cave overlay renderer.
 
 use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 use oracle_rom::graphics::apply_animation_gfx;
+use oracle_rom::sprites::{Facing, LinkSprites};
+use oracle_rom::warps::{load_room_warps, ResolvedWarp};
 use oracle_rom::world_data::{
     load_room_layout, load_room_tileset_id, load_tileset, render_room_rgba, LoadedTileset,
     RoomLayout,
 };
 use oracle_rom::{GameId, OracleRom, RomError};
-use oracle_world::{active_rooms_for_rect, RoomCoord, Season, WorldRegion};
+use oracle_sim::CollisionWorld;
+use oracle_world::{border_biome_for, BorderBiome, RoomCoord, Season, WorldRegion};
 
 use crate::WidescreenCamera;
 
@@ -20,6 +23,7 @@ struct Uniforms {
     cam_size: vec2<f32>,
     room_origin: vec2<f32>,
     room_size: vec2<f32>,
+    tint: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -58,17 +62,19 @@ fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    return textureSample(room_tex, room_sampler, in.uv);
+    let c = textureSample(room_tex, room_sampler, in.uv);
+    return vec4<f32>(c.rgb * u.tint.rgb, c.a * u.tint.a);
 }
 "#;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
-struct RoomUniforms {
+struct QuadUniforms {
     cam_min: [f32; 2],
     cam_size: [f32; 2],
     room_origin: [f32; 2],
     room_size: [f32; 2],
+    tint: [f32; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -79,16 +85,25 @@ struct ChunkKey {
     room_id: u8,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct BorderKey {
+    game: GameId,
+    group: u8,
+    season: u8,
+    biome: u8,
+}
+
 #[derive(Debug, Clone)]
 struct ChannelPlayback {
     frame_idx: usize,
     countdown: u8,
 }
 
-/// GPU-resident room chunk with its own isolated tileset, palettes, animation state, and texture.
+/// GPU-resident room chunk with its own isolated tileset, palettes, warps, animation state, and texture.
 pub struct GpuRoomChunk {
     pub tileset: LoadedTileset,
     pub layout: RoomLayout,
+    pub warps: Vec<ResolvedWarp>,
     pub width_px: u32,
     pub height_px: u32,
     texture: wgpu::Texture,
@@ -98,6 +113,25 @@ pub struct GpuRoomChunk {
     anim_state: Vec<ChannelPlayback>,
 }
 
+/// Reusable animated border-tile chunk built directly from real ROM tilesets & metatiles!
+struct BorderTileChunk {
+    tileset: LoadedTileset,
+    layout: RoomLayout,
+    texture: wgpu::Texture,
+    tex_bind_group: wgpu::BindGroup,
+    anim_state: Vec<ChannelPlayback>,
+}
+
+/// Draw descriptor for Link (body + active Wooden Sword swing sprite).
+#[derive(Debug, Clone, Copy)]
+pub struct LinkDrawInfo {
+    pub x: f32,
+    pub y: f32,
+    pub facing: Facing,
+    pub walk_step: usize,
+    pub sword_timer: u8,
+}
+
 /// Summary of the currently visible chunk window for the F1 Dev Inspector.
 #[derive(Debug, Clone, Default)]
 pub struct FrameStats {
@@ -105,14 +139,34 @@ pub struct FrameStats {
     pub cached_chunks: usize,
 }
 
-/// Manages per-room GPU textures and draws all rooms intersecting a widescreen camera frustum.
+/// Link's GPU sprite textures (walk frames, sword-swing body poses, and 8 Wooden Sword orientations).
+struct LinkGpuSprites {
+    _textures: Vec<wgpu::Texture>,
+    walk_bgs: [[wgpu::BindGroup; 2]; 4],
+    swing_bgs: [wgpu::BindGroup; 4],
+    sword_bgs: [wgpu::BindGroup; 8],
+    body_ubuf: wgpu::Buffer,
+    body_ubg: wgpu::BindGroup,
+    sword_ubuf: wgpu::Buffer,
+    sword_ubg: wgpu::BindGroup,
+    cave_body_ubuf: wgpu::Buffer,
+    cave_body_ubg: wgpu::BindGroup,
+    cave_sword_ubuf: wgpu::Buffer,
+    cave_sword_ubg: wgpu::BindGroup,
+}
+
+/// Manages per-room GPU textures, real ROM border chunks, Link/sword sprites, warps, and collisions.
 pub struct WorldRenderer {
-    pipeline: wgpu::RenderPipeline,
+    opaque_pipeline: wgpu::RenderPipeline,
+    alpha_pipeline: wgpu::RenderPipeline,
     uniform_bgl: wgpu::BindGroupLayout,
     texture_bgl: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     chunks: HashMap<ChunkKey, GpuRoomChunk>,
+    border_chunks: HashMap<BorderKey, BorderTileChunk>,
+    border_quad_pool: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     tileset_cache: HashMap<(GameId, u8, u8), LoadedTileset>,
+    link_sprites: HashMap<GameId, LinkGpuSprites>,
 }
 
 impl WorldRenderer {
@@ -126,7 +180,7 @@ impl WorldRenderer {
             label: Some("oracle-room-uniform-bgl"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -164,8 +218,8 @@ impl WorldRenderer {
             push_constant_ranges: &[],
         });
 
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("oracle-world-pipeline"),
+        let opaque_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("oracle-world-opaque-pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -190,6 +244,32 @@ impl WorldRenderer {
             cache: None,
         });
 
+        let alpha_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("oracle-world-alpha-pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("oracle-pixel-nearest-sampler"),
             mag_filter: wgpu::FilterMode::Nearest,
@@ -199,21 +279,25 @@ impl WorldRenderer {
         });
 
         Self {
-            pipeline,
+            opaque_pipeline,
+            alpha_pipeline,
             uniform_bgl,
             texture_bgl,
             sampler,
             chunks: HashMap::new(),
+            border_chunks: HashMap::new(),
+            border_quad_pool: Vec::new(),
             tileset_cache: HashMap::new(),
+            link_sprites: HashMap::new(),
         }
     }
 
     pub fn clear_cache(&mut self) {
         self.chunks.clear();
+        self.border_chunks.clear();
         self.tileset_cache.clear();
     }
 
-    /// Returns metadata for an already-loaded room chunk (used by the F1 inspector).
     pub fn get_chunk(
         &self,
         game: GameId,
@@ -229,7 +313,300 @@ impl WorldRenderer {
         })
     }
 
-    fn ensure_chunk(
+    pub fn collision_view(
+        &self,
+        game: GameId,
+        group: u8,
+        season: u8,
+        single_room_clamp: Option<u8>,
+    ) -> LoadedCollisionView<'_> {
+        LoadedCollisionView {
+            renderer: self,
+            game,
+            group,
+            season,
+            region: region_for_group(game, group, season),
+            single_room_clamp,
+        }
+    }
+
+    fn upload_sprite_tex(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        rgba: &[u8; 16 * 16 * 4],
+    ) -> (wgpu::Texture, wgpu::BindGroup) {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("oracle-sprite-16x16-tex"),
+            size: wgpu::Extent3d {
+                width: 16,
+                height: 16,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(16 * 4),
+                rows_per_image: Some(16),
+            },
+            wgpu::Extent3d {
+                width: 16,
+                height: 16,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oracle-sprite-16x16-bg"),
+            layout: &self.texture_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        (tex, bg)
+    }
+
+    fn make_quad_ubuf(&self, device: &wgpu::Device) -> (wgpu::Buffer, wgpu::BindGroup) {
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("oracle-quad-uniform-buf"),
+            size: std::mem::size_of::<QuadUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oracle-quad-uniform-bg"),
+            layout: &self.uniform_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: buf.as_entire_binding(),
+            }],
+        });
+        (buf, bg)
+    }
+
+    fn ensure_link_sprites(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        rom: &OracleRom,
+    ) -> Result<(), RomError> {
+        if self.link_sprites.contains_key(&rom.game_id()) {
+            return Ok(());
+        }
+        let decoded = LinkSprites::load_from_rom(rom, 0)?;
+        let mut textures = Vec::with_capacity(20);
+
+        let mut walk_vec = Vec::with_capacity(4);
+        for dir_frames in &decoded.walk {
+            let mut pair = Vec::with_capacity(2);
+            for rgba in dir_frames {
+                let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+                textures.push(tex);
+                pair.push(bg);
+            }
+            let arr: [wgpu::BindGroup; 2] = pair.try_into().ok().unwrap();
+            walk_vec.push(arr);
+        }
+        let walk_bgs: [[wgpu::BindGroup; 2]; 4] = walk_vec.try_into().ok().unwrap();
+
+        let mut swing_vec = Vec::with_capacity(4);
+        for rgba in &decoded.swing_pose {
+            let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+            textures.push(tex);
+            swing_vec.push(bg);
+        }
+        let swing_bgs: [wgpu::BindGroup; 4] = swing_vec.try_into().ok().unwrap();
+
+        let mut sword_vec = Vec::with_capacity(8);
+        for rgba in &decoded.sword_blades {
+            let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+            textures.push(tex);
+            sword_vec.push(bg);
+        }
+        let sword_bgs: [wgpu::BindGroup; 8] = sword_vec.try_into().ok().unwrap();
+
+        let (body_ubuf, body_ubg) = self.make_quad_ubuf(device);
+        let (sword_ubuf, sword_ubg) = self.make_quad_ubuf(device);
+        let (cave_body_ubuf, cave_body_ubg) = self.make_quad_ubuf(device);
+        let (cave_sword_ubuf, cave_sword_ubg) = self.make_quad_ubuf(device);
+
+        self.link_sprites.insert(
+            rom.game_id(),
+            LinkGpuSprites {
+                _textures: textures,
+                walk_bgs,
+                swing_bgs,
+                sword_bgs,
+                body_ubuf,
+                body_ubg,
+                sword_ubuf,
+                sword_ubg,
+                cave_body_ubuf,
+                cave_body_ubg,
+                cave_sword_ubuf,
+                cave_sword_ubg,
+            },
+        );
+        Ok(())
+    }
+
+    fn biome_id(biome: BorderBiome) -> u8 {
+        match biome {
+            BorderBiome::Ocean => 0,
+            BorderBiome::Desert => 1,
+            BorderBiome::Forest => 2,
+            BorderBiome::Mountains | BorderBiome::SkyClouds => 3,
+        }
+    }
+
+    /// Synthesizes a 160x128 seamless border chunk using **actual ROM tilesets & metatiles**
+    /// (including live animated ocean waves and seasonal snow/autumn trees & mountains!).
+    fn ensure_border_chunk(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        rom: &OracleRom,
+        group: u8,
+        season: u8,
+        biome: BorderBiome,
+    ) -> Result<(), RomError> {
+        let key = BorderKey {
+            game: rom.game_id(),
+            group,
+            season,
+            biome: Self::biome_id(biome),
+        };
+        if self.border_chunks.contains_key(&key) {
+            return Ok(());
+        }
+
+        // Sample an actual authentic ROM room + metatile coordinate for each biome!
+        let (sample_room, sample_col, sample_row) = match (rom.game_id(), group, biome) {
+            (GameId::Seasons, 0, BorderBiome::Ocean) => (0xF0u8, 0usize, 7usize),
+            (GameId::Seasons, 0, BorderBiome::Desert) => (0xEFu8, 5usize, 4usize),
+            (GameId::Seasons, 0, BorderBiome::Forest) => (0xD0u8, 0usize, 0usize),
+            (GameId::Seasons, 0, _) => (0x04u8, 5usize, 0usize),
+            (GameId::Ages, 0, BorderBiome::Ocean) => (0xD7u8, 5usize, 7usize),
+            (GameId::Ages, 1, BorderBiome::Ocean) => (0xD7u8, 5usize, 7usize),
+            (GameId::Ages, _, BorderBiome::Forest) => (0x70u8, 0usize, 0usize),
+            (GameId::Ages, _, _) => (0x08u8, 5usize, 0usize),
+            (_, _, _) => (0x00u8, 0usize, 0usize),
+        };
+
+        let raw_ts = load_room_tileset_id(rom, group, sample_room)?;
+        let ts_key = (rom.game_id(), raw_ts, season);
+        let base_ts = if let Some(cached) = self.tileset_cache.get(&ts_key) {
+            cached.clone()
+        } else {
+            let loaded = load_tileset(rom, raw_ts, season)?;
+            self.tileset_cache.insert(ts_key, loaded.clone());
+            loaded
+        };
+        let src_layout = load_room_layout(rom, base_ts.header.layout_group, sample_room)?;
+        let fill_mt = src_layout.get(
+            sample_col.min(src_layout.width.saturating_sub(1)),
+            sample_row.min(src_layout.height.saturating_sub(1)),
+        );
+
+        let layout = RoomLayout {
+            width: 10,
+            height: 8,
+            tiles: vec![fill_mt; 80],
+        };
+        let (width_px, height_px, rgba) = render_room_rgba(&base_ts, &layout);
+
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("oracle-rom-border-chunk-tex"),
+            size: wgpu::Extent3d {
+                width: width_px,
+                height: height_px,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width_px * 4),
+                rows_per_image: Some(height_px),
+            },
+            wgpu::Extent3d {
+                width: width_px,
+                height: height_px,
+                depth_or_array_layers: 1,
+            },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let tex_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("oracle-rom-border-tex-bg"),
+            layout: &self.texture_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        let anim_state = base_ts
+            .animations
+            .iter()
+            .map(|ch| ChannelPlayback {
+                frame_idx: 0,
+                countdown: ch.frames.first().map_or(1, |f| f.duration.max(1)),
+            })
+            .collect();
+
+        self.border_chunks.insert(
+            key,
+            BorderTileChunk {
+                tileset: base_ts,
+                layout,
+                texture,
+                tex_bind_group,
+                anim_state,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn ensure_chunk(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -259,6 +636,7 @@ impl WorldRenderer {
         };
 
         let layout = load_room_layout(rom, base_ts.header.layout_group, room_id)?;
+        let warps = load_room_warps(rom, group, room_id).unwrap_or_default();
         let (width_px, height_px, rgba) = render_room_rgba(&base_ts, &layout);
 
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -312,21 +690,7 @@ impl WorldRenderer {
             ],
         });
 
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("oracle-room-uniform-buf"),
-            size: std::mem::size_of::<RoomUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("oracle-room-uniform-bg"),
-            layout: &self.uniform_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            }],
-        });
+        let (uniform_buffer, uniform_bind_group) = self.make_quad_ubuf(device);
 
         let anim_state = base_ts
             .animations
@@ -342,6 +706,7 @@ impl WorldRenderer {
             GpuRoomChunk {
                 tileset: base_ts,
                 layout,
+                warps,
                 width_px,
                 height_px,
                 texture,
@@ -355,8 +720,6 @@ impl WorldRenderer {
         Ok(())
     }
 
-    /// Advances GBC tile animations by `ticks` (at 60 Hz) for all visible rooms, re-uploading
-    /// only chunks whose animation frame changed.
     pub fn tick_visible_animations(
         &mut self,
         queue: &wgpu::Queue,
@@ -379,58 +742,32 @@ impl WorldRenderer {
             let Some(chunk) = self.chunks.get_mut(&key) else {
                 continue;
             };
-            if chunk.tileset.animations.is_empty() {
-                continue;
-            }
+            tick_chunk_anim(queue, rom, &mut chunk.tileset, &chunk.layout, &chunk.texture, &mut chunk.anim_state, ticks);
+        }
 
-            let mut dirty = false;
-            for _ in 0..ticks {
-                for (ch_idx, ch) in chunk.tileset.animations.iter().enumerate() {
-                    if ch.frames.len() <= 1 {
-                        continue;
-                    }
-                    let pb = &mut chunk.anim_state[ch_idx];
-                    if pb.countdown > 1 {
-                        pb.countdown -= 1;
-                    } else {
-                        pb.frame_idx = (pb.frame_idx + 1) % ch.frames.len();
-                        let frame = ch.frames[pb.frame_idx];
-                        pb.countdown = frame.duration.max(1);
-                        let _ = apply_animation_gfx(rom, frame.gfx_index, &mut chunk.tileset.vram);
-                        dirty = true;
-                    }
-                }
-            }
-
-            if dirty {
-                let (w, h, rgba) = render_room_rgba(&chunk.tileset, &chunk.layout);
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &chunk.texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    &rgba,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(w * 4),
-                        rows_per_image: Some(h),
-                    },
-                    wgpu::Extent3d {
-                        width: w,
-                        height: h,
-                        depth_or_array_layers: 1,
-                    },
-                );
+        // Also animate real ROM border ocean wave chunks!
+        for biome in [
+            BorderBiome::Ocean,
+            BorderBiome::Desert,
+            BorderBiome::Forest,
+            BorderBiome::Mountains,
+        ] {
+            let bkey = BorderKey {
+                game: rom.game_id(),
+                group,
+                season,
+                biome: Self::biome_id(biome),
+            };
+            if let Some(bc) = self.border_chunks.get_mut(&bkey) {
+                tick_chunk_anim(queue, rom, &mut bc.tileset, &bc.layout, &bc.texture, &mut bc.anim_state, ticks);
             }
         }
     }
 
-    /// Streams visible rooms for the active widescreen frustum, updates per-room uniforms,
-    /// and renders them in a single `wgpu::RenderPass`.
+    /// Streams visible playable rooms + real ROM border-extension chunks + Link & Wooden Sword
+    /// sprites directly into `target_view`.
     #[allow(clippy::too_many_arguments)]
-    pub fn render_world(
+    pub fn render_world_scene(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -443,18 +780,49 @@ impl WorldRenderer {
         viewport_w: u32,
         viewport_h: u32,
         animate_ticks: u32,
+        expand_borders: bool,
+        link_draw: Option<LinkDrawInfo>,
     ) -> FrameStats {
         let region = region_for_group(rom.game_id(), group, season);
         let (room_w, room_h) = region.room_pixel_size();
         let view_rect = camera.visible_world_rect(viewport_w, viewport_h);
-        let visible_rooms = active_rooms_for_rect(region, view_rect, 0);
 
-        for coord in &visible_rooms {
+        let min_col = (view_rect.min_x.floor() as i32).div_euclid(room_w);
+        let max_col = (view_rect.max_x.ceil() as i32 - 1).div_euclid(room_w);
+        let min_row = (view_rect.min_y.floor() as i32).div_euclid(room_h);
+        let max_row = (view_rect.max_y.ceil() as i32 - 1).div_euclid(room_h);
+
+        let mut playable_visible = Vec::new();
+        let mut border_slots: Vec<(i32, i32, BorderBiome)> = Vec::new();
+
+        for row in min_row..=max_row {
+            for col in min_col..=max_col {
+                let is_placeholder = region.is_placeholder_room(col, row);
+                if (0..16).contains(&col) && (0..16).contains(&row) && (!is_placeholder || !expand_borders || !region.is_outdoor_overworld()) {
+                    playable_visible.push(RoomCoord::new(col as u8, row as u8));
+                } else if expand_borders && region.is_outdoor_overworld() {
+                    let biome = border_biome_for(region, col, row);
+                    border_slots.push((col, row, biome));
+                }
+            }
+        }
+
+        for coord in &playable_visible {
             let _ = self.ensure_chunk(device, queue, rom, group, season, coord.to_room_index());
+        }
+        for &(_, _, biome) in &border_slots {
+            let _ = self.ensure_border_chunk(device, queue, rom, group, season, biome);
+        }
+        while self.border_quad_pool.len() < border_slots.len() {
+            let pair = self.make_quad_ubuf(device);
+            self.border_quad_pool.push(pair);
+        }
+        if link_draw.is_some() {
+            let _ = self.ensure_link_sprites(device, queue, rom);
         }
 
         if animate_ticks > 0 {
-            self.tick_visible_animations(queue, rom, group, season, &visible_rooms, animate_ticks);
+            self.tick_visible_animations(queue, rom, group, season, &playable_visible, animate_ticks);
         }
 
         let cam_size = [
@@ -462,7 +830,18 @@ impl WorldRenderer {
             (view_rect.max_y - view_rect.min_y).max(1.0),
         ];
 
-        for coord in &visible_rooms {
+        for (idx, &(col, row, _)) in border_slots.iter().enumerate() {
+            let uniforms = QuadUniforms {
+                cam_min: [view_rect.min_x, view_rect.min_y],
+                cam_size,
+                room_origin: [(col * room_w) as f32, (row * room_h) as f32],
+                room_size: [room_w as f32, room_h as f32],
+                tint: [1.0, 1.0, 1.0, 1.0],
+            };
+            queue.write_buffer(&self.border_quad_pool[idx].0, 0, bytemuck::bytes_of(&uniforms));
+        }
+
+        for coord in &playable_visible {
             let key = ChunkKey {
                 game: rom.game_id(),
                 group,
@@ -470,7 +849,7 @@ impl WorldRenderer {
                 room_id: coord.to_room_index(),
             };
             if let Some(chunk) = self.chunks.get(&key) {
-                let uniforms = RoomUniforms {
+                let uniforms = QuadUniforms {
                     cam_min: [view_rect.min_x, view_rect.min_y],
                     cam_size,
                     room_origin: [
@@ -478,22 +857,50 @@ impl WorldRenderer {
                         (i32::from(coord.row) * room_h) as f32,
                     ],
                     room_size: [chunk.width_px as f32, chunk.height_px as f32],
+                    tint: [1.0, 1.0, 1.0, 1.0],
                 };
                 queue.write_buffer(&chunk.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
             }
         }
 
+        let sword_draw = link_draw.and_then(|ld| {
+            LinkSprites::sword_swing_frame(ld.facing, ld.sword_timer)
+                .map(|(blade_idx, ox, oy)| (blade_idx, ld.x + ox, ld.y + oy))
+        });
+
+        if let (Some(ld), Some(link_gpu)) = (link_draw, self.link_sprites.get(&rom.game_id())) {
+            let body_u = QuadUniforms {
+                cam_min: [view_rect.min_x, view_rect.min_y],
+                cam_size,
+                room_origin: [ld.x - 8.0, ld.y - 8.0],
+                room_size: [16.0, 16.0],
+                tint: [1.0, 1.0, 1.0, 1.0],
+            };
+            queue.write_buffer(&link_gpu.body_ubuf, 0, bytemuck::bytes_of(&body_u));
+
+            if let Some((_, sx, sy)) = sword_draw {
+                let sword_u = QuadUniforms {
+                    cam_min: [view_rect.min_x, view_rect.min_y],
+                    cam_size,
+                    room_origin: [sx - 8.0, sy - 8.0],
+                    room_size: [16.0, 16.0],
+                    tint: [1.0, 1.0, 1.0, 1.0],
+                };
+                queue.write_buffer(&link_gpu.sword_ubuf, 0, bytemuck::bytes_of(&sword_u));
+            }
+        }
+
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("oracle-world-render-pass"),
+                label: Some("oracle-world-rooms-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: target_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.03,
-                            g: 0.04,
-                            b: 0.06,
+                            r: 0.02,
+                            g: 0.03,
+                            b: 0.05,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Store,
@@ -504,8 +911,25 @@ impl WorldRenderer {
                 timestamp_writes: None,
             });
 
-            pass.set_pipeline(&self.pipeline);
-            for coord in &visible_rooms {
+            pass.set_pipeline(&self.opaque_pipeline);
+
+            // 1. Draw real ROM border-extension chunks first
+            for (idx, &(_, _, biome)) in border_slots.iter().enumerate() {
+                let bkey = BorderKey {
+                    game: rom.game_id(),
+                    group,
+                    season,
+                    biome: Self::biome_id(biome),
+                };
+                if let Some(bc) = self.border_chunks.get(&bkey) {
+                    pass.set_bind_group(0, &self.border_quad_pool[idx].1, &[]);
+                    pass.set_bind_group(1, &bc.tex_bind_group, &[]);
+                    pass.draw(0..6, 0..1);
+                }
+            }
+
+            // 2. Draw playable ROM room chunks
+            for coord in &playable_visible {
                 let key = ChunkKey {
                     game: rom.game_id(),
                     group,
@@ -518,12 +942,269 @@ impl WorldRenderer {
                     pass.draw(0..6, 0..1);
                 }
             }
+
+            // 3. Draw Link + Wooden Sword sprite (drawn with proper Z-order: sword behind Link when swinging Up!)
+            if let (Some(ld), Some(link_gpu)) = (link_draw, self.link_sprites.get(&rom.game_id())) {
+                pass.set_pipeline(&self.alpha_pipeline);
+                let dir_idx = ld.facing.index();
+                let body_tex_bg = if ld.sword_timer > 0 {
+                    &link_gpu.swing_bgs[dir_idx]
+                } else {
+                    &link_gpu.walk_bgs[dir_idx][ld.walk_step & 1]
+                };
+
+                let sword_behind = ld.facing == Facing::Up;
+                if sword_behind {
+                    if let Some((blade_idx, _, _)) = sword_draw {
+                        pass.set_bind_group(0, &link_gpu.sword_ubg, &[]);
+                        pass.set_bind_group(1, &link_gpu.sword_bgs[blade_idx], &[]);
+                        pass.draw(0..6, 0..1);
+                    }
+                }
+
+                pass.set_bind_group(0, &link_gpu.body_ubg, &[]);
+                pass.set_bind_group(1, body_tex_bg, &[]);
+                pass.draw(0..6, 0..1);
+
+                if !sword_behind {
+                    if let Some((blade_idx, _, _)) = sword_draw {
+                        pass.set_bind_group(0, &link_gpu.sword_ubg, &[]);
+                        pass.set_bind_group(1, &link_gpu.sword_bgs[blade_idx], &[]);
+                        pass.draw(0..6, 0..1);
+                    }
+                }
+            }
         }
 
         FrameStats {
-            active_rooms: visible_rooms.len(),
+            active_rooms: playable_visible.len(),
             cached_chunks: self.chunks.len(),
         }
+    }
+
+    /// Renders a single cave/house interior room + Link + Wooden Sword inside a framed
+    /// picture-in-picture sub-viewport (`box_px = [x, y, w, h]` in physical pixels).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_framed_cave_overlay(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        rom: &OracleRom,
+        group: u8,
+        room_id: u8,
+        box_px: [f32; 4],
+        link_local: LinkDrawInfo,
+        animate_ticks: u32,
+    ) {
+        let _ = self.ensure_chunk(device, queue, rom, group, 0, room_id);
+        let _ = self.ensure_link_sprites(device, queue, rom);
+        let coord = RoomCoord::from_room_index(room_id);
+        if animate_ticks > 0 {
+            self.tick_visible_animations(queue, rom, group, 0, &[coord], animate_ticks);
+        }
+
+        let key = ChunkKey {
+            game: rom.game_id(),
+            group,
+            season: 0,
+            room_id,
+        };
+        let Some(chunk) = self.chunks.get(&key) else {
+            return;
+        };
+
+        let rw = chunk.width_px as f32;
+        let rh = chunk.height_px as f32;
+        let room_u = QuadUniforms {
+            cam_min: [0.0, 0.0],
+            cam_size: [rw, rh],
+            room_origin: [0.0, 0.0],
+            room_size: [rw, rh],
+            tint: [1.0, 1.0, 1.0, 1.0],
+        };
+        queue.write_buffer(&chunk.uniform_buffer, 0, bytemuck::bytes_of(&room_u));
+
+        let sword_draw = LinkSprites::sword_swing_frame(link_local.facing, link_local.sword_timer)
+            .map(|(blade_idx, ox, oy)| (blade_idx, link_local.x + ox, link_local.y + oy));
+
+        if let Some(link_gpu) = self.link_sprites.get(&rom.game_id()) {
+            let body_u = QuadUniforms {
+                cam_min: [0.0, 0.0],
+                cam_size: [rw, rh],
+                room_origin: [link_local.x - 8.0, link_local.y - 8.0],
+                room_size: [16.0, 16.0],
+                tint: [1.0, 1.0, 1.0, 1.0],
+            };
+            queue.write_buffer(&link_gpu.cave_body_ubuf, 0, bytemuck::bytes_of(&body_u));
+            if let Some((_, sx, sy)) = sword_draw {
+                let sword_u = QuadUniforms {
+                    cam_min: [0.0, 0.0],
+                    cam_size: [rw, rh],
+                    room_origin: [sx - 8.0, sy - 8.0],
+                    room_size: [16.0, 16.0],
+                    tint: [1.0, 1.0, 1.0, 1.0],
+                };
+                queue.write_buffer(&link_gpu.cave_sword_ubuf, 0, bytemuck::bytes_of(&sword_u));
+            }
+        }
+
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("oracle-framed-cave-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            occlusion_query_set: None,
+            timestamp_writes: None,
+        });
+        pass.set_viewport(
+            box_px[0],
+            box_px[1],
+            box_px[2].max(1.0),
+            box_px[3].max(1.0),
+            0.0,
+            1.0,
+        );
+        pass.set_pipeline(&self.opaque_pipeline);
+        pass.set_bind_group(0, &chunk.uniform_bind_group, &[]);
+        pass.set_bind_group(1, &chunk.tex_bind_group, &[]);
+        pass.draw(0..6, 0..1);
+
+        if let Some(link_gpu) = self.link_sprites.get(&rom.game_id()) {
+            pass.set_pipeline(&self.alpha_pipeline);
+            let dir_idx = link_local.facing.index();
+            let body_bg = if link_local.sword_timer > 0 {
+                &link_gpu.swing_bgs[dir_idx]
+            } else {
+                &link_gpu.walk_bgs[dir_idx][link_local.walk_step & 1]
+            };
+            pass.set_bind_group(0, &link_gpu.cave_body_ubg, &[]);
+            pass.set_bind_group(1, body_bg, &[]);
+            pass.draw(0..6, 0..1);
+
+            if let Some((blade_idx, _, _)) = sword_draw {
+                pass.set_bind_group(0, &link_gpu.cave_sword_ubg, &[]);
+                pass.set_bind_group(1, &link_gpu.sword_bgs[blade_idx], &[]);
+                pass.draw(0..6, 0..1);
+            }
+        }
+    }
+}
+
+fn tick_chunk_anim(
+    queue: &wgpu::Queue,
+    rom: &OracleRom,
+    tileset: &mut LoadedTileset,
+    layout: &RoomLayout,
+    texture: &wgpu::Texture,
+    anim_state: &mut [ChannelPlayback],
+    ticks: u32,
+) {
+    if tileset.animations.is_empty() {
+        return;
+    }
+    let mut dirty = false;
+    for _ in 0..ticks {
+        for (ch_idx, ch) in tileset.animations.iter().enumerate() {
+            if ch.frames.len() <= 1 {
+                continue;
+            }
+            let pb = &mut anim_state[ch_idx];
+            if pb.countdown > 1 {
+                pb.countdown -= 1;
+            } else {
+                pb.frame_idx = (pb.frame_idx + 1) % ch.frames.len();
+                let frame = ch.frames[pb.frame_idx];
+                pb.countdown = frame.duration.max(1);
+                let _ = apply_animation_gfx(rom, frame.gfx_index, &mut tileset.vram);
+                dirty = true;
+            }
+        }
+    }
+    if dirty {
+        let (w, h, rgba) = render_room_rgba(tileset, layout);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
+/// Zero-copy `CollisionWorld` adapter querying `$DB00` tile collisions across loaded room chunks.
+pub struct LoadedCollisionView<'a> {
+    renderer: &'a WorldRenderer,
+    game: GameId,
+    group: u8,
+    season: u8,
+    region: WorldRegion,
+    single_room_clamp: Option<u8>,
+}
+
+impl CollisionWorld for LoadedCollisionView<'_> {
+    fn collision_at_world_px(&self, wx: i32, wy: i32) -> u8 {
+        let (rw, rh) = self.region.room_pixel_size();
+        if let Some(fixed_room) = self.single_room_clamp {
+            if wx < 0 || wy < 0 || wx >= rw || wy >= rh {
+                return 0x0F;
+            }
+            let Some(chunk) = self
+                .renderer
+                .get_chunk(self.game, self.group, self.season, fixed_room)
+            else {
+                return 0x00;
+            };
+            let tc = (wx / 16) as usize;
+            let tr = (wy / 16) as usize;
+            if tc >= chunk.layout.width || tr >= chunk.layout.height {
+                return 0x0F;
+            }
+            let mt = chunk.layout.get(tc, tr);
+            return chunk.tileset.metatiles[usize::from(mt)].collision;
+        }
+
+        let col = wx.div_euclid(rw);
+        let row = wy.div_euclid(rh);
+        if self.region.is_placeholder_room(col, row) {
+            return 0x0F;
+        }
+        let room_id = RoomCoord::new(col as u8, row as u8).to_room_index();
+        let Some(chunk) = self
+            .renderer
+            .get_chunk(self.game, self.group, self.season, room_id)
+        else {
+            return 0x00;
+        };
+        let lx = wx.rem_euclid(rw);
+        let ly = wy.rem_euclid(rh);
+        let tc = (lx / 16) as usize;
+        let tr = (ly / 16) as usize;
+        if tc >= chunk.layout.width || tr >= chunk.layout.height {
+            return 0x0F;
+        }
+        let mt = chunk.layout.get(tc, tr);
+        chunk.tileset.metatiles[usize::from(mt)].collision
     }
 }
 

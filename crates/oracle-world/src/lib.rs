@@ -1,5 +1,8 @@
 //! Unified world & chunk-streaming model supporting both Oracle of Seasons and Oracle of Ages
-//! with independent campaigns, native save-linking, and living neighboring rooms.
+//! with independent campaigns, native save-linking, living neighboring rooms, Fog-of-War,
+//! quadrant collision helpers, and seamless border extension past playable map edges.
+
+use std::collections::HashMap;
 
 use oracle_rom::GameId;
 
@@ -53,6 +56,82 @@ impl WorldRegion {
             Self::Dungeon { .. } => (DUNGEON_ROOM_WIDTH_PX, DUNGEON_ROOM_HEIGHT_PX),
             _ => (OVERWORLD_ROOM_WIDTH_PX, OVERWORLD_ROOM_HEIGHT_PX),
         }
+    }
+
+    /// Returns true if this region is an outdoor overworld (receives day/night cycle, drifting
+    /// cloud shadows, and seamless world-border extension).
+    pub fn is_outdoor_overworld(self) -> bool {
+        matches!(
+            self,
+            Self::Holodrum(_) | Self::LabrynnaPresent | Self::LabrynnaPast
+        )
+    }
+
+    /// Returns `(playable_cols, playable_rows)` for this region so widescreen cameras extend
+    /// scenery seamlessly past the playable edges instead of exposing unused ROM slots.
+    pub fn playable_grid_bounds(self) -> (i32, i32) {
+        match self {
+            Self::LabrynnaPresent | Self::LabrynnaPast => (14, 14),
+            _ => (16, 16),
+        }
+    }
+
+    /// Returns true if `(col, row)` is an unused placeholder slot inside the ROM's 16x16 grid
+    /// (such as Holodrum's unused `H` rooms at cols 8..=10, rows 0..=3, or Labrynna's `X` border).
+    pub fn is_placeholder_room(self, col: i32, row: i32) -> bool {
+        let (max_c, max_r) = self.playable_grid_bounds();
+        if col < 0 || row < 0 || col >= max_c || row >= max_r {
+            return true;
+        }
+        match self {
+            // In Holodrum, cols 9..=10 rows 0..=3 and col 8 rows 2..=3 are unused 'H' placeholders.
+            Self::Holodrum(_) => {
+                (row <= 3 && (col == 9 || col == 10)) || ((row == 2 || row == 3) && col == 8)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Natural scenery type used when extending the visible world seamlessly beyond playable borders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BorderBiome {
+    Ocean,
+    Mountains,
+    Forest,
+    Desert,
+    SkyClouds,
+}
+
+/// Chooses an appropriate border scenery biome for an out-of-bounds `(col, row)` chunk so
+/// widescreen views past the playable edges look like a natural living continent.
+pub fn border_biome_for(region: WorldRegion, col: i32, row: i32) -> BorderBiome {
+    match region {
+        WorldRegion::Holodrum(_) => {
+            if row >= 15 || (row >= 14 && col <= 11) {
+                BorderBiome::Ocean
+            } else if col >= 12 && row >= 10 {
+                BorderBiome::Desert
+            } else if row < 0 || (row <= 3 && (8..=10).contains(&col)) {
+                BorderBiome::Mountains
+            } else if col < 0 {
+                BorderBiome::Forest
+            } else {
+                BorderBiome::Ocean
+            }
+        }
+        WorldRegion::LabrynnaPresent | WorldRegion::LabrynnaPast => {
+            if row >= 11 || col >= 13 {
+                BorderBiome::Ocean
+            } else if row < 0 {
+                BorderBiome::Mountains
+            } else if col < 0 {
+                BorderBiome::Forest
+            } else {
+                BorderBiome::SkyClouds
+            }
+        }
+        _ => BorderBiome::Mountains,
     }
 }
 
@@ -128,6 +207,83 @@ pub fn active_rooms_for_rect(
     coords
 }
 
+/// Evaluates whether a specific `(local_x, local_y)` pixel inside a 16x16 metatile is solid
+/// according to Capcom's `$DB00` quadrant collision byte.
+///
+/// In Oracle of Seasons/Ages, bits `0..=3` of the collision byte encode solidity of the four 8x8
+/// quadrants (`bit 0 = TL`, `bit 1 = TR`, `bit 2 = BL`, `bit 3 = BR`). Values `0x0F` = full solid;
+/// `0x00` = fully walkable; higher special bytes (`>= 0x10`) are handled conservatively.
+#[inline]
+pub const fn is_quadrant_solid(collision_byte: u8, local_x: i32, local_y: i32) -> bool {
+    let qx = if local_x >= 8 { 1 } else { 0 };
+    let qy = if local_y >= 8 { 1 } else { 0 };
+    let bit = 1u8 << (qy * 2 + qx);
+    if collision_byte < 0x10 {
+        (collision_byte & bit) != 0
+    } else {
+        // Special terrain flags: upper nibble marks water/holes/ledges/etc.
+        // Lower nibble still encodes solid sub-quadrants when set.
+        (collision_byte & 0x0F) != 0 && (collision_byte & bit) != 0
+    }
+}
+
+/// Tracks per-room Fog-of-War exploration state across both games and all groups,
+/// with smooth per-room reveal interpolation (`0.0 = shrouded`, `1.0 = fully revealed`).
+#[derive(Debug, Clone, Default)]
+pub struct FogOfWar {
+    /// Target visited state: `(game, group, room_id) -> revealed_alpha (0.0..=1.0)`.
+    revealed: HashMap<(GameId, u8, u8), f32>,
+    /// Rooms marked discovered (target alpha = 1.0).
+    discovered: HashMap<(GameId, u8, u8), bool>,
+}
+
+impl FogOfWar {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Marks `(game, group, room_id)` as visited (and optionally softly peeks immediate neighbors).
+    pub fn discover_room(&mut self, game: GameId, group: u8, room_id: u8) {
+        self.discovered.insert((game, group, room_id), true);
+        self.revealed.entry((game, group, room_id)).or_insert(0.0);
+    }
+
+    /// Immediately reveals a room with zero fade-in (used for starting spawn room).
+    pub fn reveal_instant(&mut self, game: GameId, group: u8, room_id: u8) {
+        self.discovered.insert((game, group, room_id), true);
+        self.revealed.insert((game, group, room_id), 1.0);
+    }
+
+    /// Smoothly animates fog dissolution for newly discovered rooms.
+    pub fn update(&mut self, dt_secs: f32) {
+        let speed = 2.4 * dt_secs;
+        for (&key, &is_disc) in &self.discovered {
+            if is_disc {
+                let alpha = self.revealed.entry(key).or_insert(0.0);
+                *alpha = (*alpha + speed).min(1.0);
+            }
+        }
+    }
+
+    /// Returns the fog opacity (`0.0 = completely clear`, `1.0 = completely unexplored`).
+    pub fn fog_opacity(&self, game: GameId, group: u8, room_id: u8) -> f32 {
+        let rev = self.revealed.get(&(game, group, room_id)).copied().unwrap_or(0.0);
+        (1.0 - rev).clamp(0.0, 1.0)
+    }
+
+    pub fn is_discovered(&self, game: GameId, group: u8, room_id: u8) -> bool {
+        self.discovered
+            .get(&(game, group, room_id))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    pub fn reset(&mut self) {
+        self.revealed.clear();
+        self.discovered.clear();
+    }
+}
+
 /// Represents a standalone campaign save slot (Seasons or Ages), with optional native linking
 /// to a completed save from the opposite game.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,7 +308,6 @@ mod tests {
 
     #[test]
     fn widescreen_active_rooms_include_neighbors() {
-        // 16:9 viewport centered around Horon Village room (0xD9 -> col 9, row 13)
         let view = WorldRect {
             min_x: 9.0 * 160.0 - 80.0,
             min_y: 13.0 * 128.0 - 20.0,
@@ -165,5 +320,28 @@ mod tests {
         assert!(rooms.contains(&RoomCoord::new(10, 13)));
         assert!(rooms.contains(&RoomCoord::new(9, 12)));
         assert!(rooms.contains(&RoomCoord::new(9, 14)));
+    }
+
+    #[test]
+    fn quadrant_collision_masks() {
+        assert!(!is_quadrant_solid(0x00, 4, 4));
+        assert!(is_quadrant_solid(0x0F, 12, 12));
+        // Top half solid (bits 0 & 1 = 0x03)
+        assert!(is_quadrant_solid(0x03, 2, 2));
+        assert!(is_quadrant_solid(0x03, 12, 2));
+        assert!(!is_quadrant_solid(0x03, 2, 12));
+        assert!(!is_quadrant_solid(0x03, 12, 12));
+    }
+
+    #[test]
+    fn fog_of_war_dissolves_smoothly() {
+        let mut fog = FogOfWar::new();
+        assert_eq!(fog.fog_opacity(GameId::Seasons, 0, 0xD9), 1.0);
+        fog.discover_room(GameId::Seasons, 0, 0xD9);
+        fog.update(0.25);
+        let mid = fog.fog_opacity(GameId::Seasons, 0, 0xD9);
+        assert!(mid > 0.0 && mid < 1.0);
+        fog.update(1.0);
+        assert_eq!(fog.fog_opacity(GameId::Seasons, 0, 0xD9), 0.0);
     }
 }

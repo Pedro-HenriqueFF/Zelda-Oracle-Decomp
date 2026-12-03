@@ -21,6 +21,8 @@ pub struct RomTableSpec {
     pub room_layout_group_count: u8,
     pub animation_group_table: BankAddr,
     pub animation_gfx_table: BankAddr,
+    pub warp_sources_table: BankAddr,
+    pub warp_destinations_table: BankAddr,
     /// Standard base palette header loaded before area-specific palettes (BG[0] + OBJ[0..5]).
     pub base_palette_header: u8,
     /// Standard BG palette 1 header loaded for gameplay areas.
@@ -42,6 +44,8 @@ pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
     room_layout_group_count: 7,
     animation_group_table: BankAddr::new(0x04, 0x59B0),
     animation_gfx_table: BankAddr::new(0x04, 0x5A48),
+    warp_sources_table: BankAddr::new(0x04, 0x7457),
+    warp_destinations_table: BankAddr::new(0x04, 0x6D4E),
     base_palette_header: 0x0F,
     base_bg1_palette_header: 0x0E,
 };
@@ -61,6 +65,8 @@ pub const AGES_TABLES: RomTableSpec = RomTableSpec {
     room_layout_group_count: 6,
     animation_group_table: BankAddr::new(0x04, 0x5B52),
     animation_gfx_table: BankAddr::new(0x04, 0x5BE9),
+    warp_sources_table: BankAddr::new(0x04, 0x759E),
+    warp_destinations_table: BankAddr::new(0x04, 0x6F5B),
     base_palette_header: 0x0F,
     base_bg1_palette_header: 0x0E,
 };

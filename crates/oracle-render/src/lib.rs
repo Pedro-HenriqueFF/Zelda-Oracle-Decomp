@@ -1,9 +1,15 @@
-//! True widescreen camera and wgpu per-room world renderer.
+//! True widescreen camera, per-room isolated wgpu world & sprite renderer,
+//! and multi-pass atmospheric compositor (day/night dynamic lighting, water reflections,
+//! moving cloud shadows, Fog-of-War, seamless world border expansion, and CRT TV filter).
 
+pub mod compositor;
 pub mod world_renderer;
 
 use oracle_world::WorldRect;
-pub use world_renderer::{region_for_group, FrameStats, GpuRoomChunk, WorldRenderer};
+pub use compositor::{PointLightGpu, SceneCompositor, VisualSettings, MAX_POINT_LIGHTS};
+pub use world_renderer::{
+    region_for_group, FrameStats, GpuRoomChunk, LinkDrawInfo, LoadedCollisionView, WorldRenderer,
+};
 
 /// Virtual vertical resolution in world pixels (matches classic GBC playfield height while expanding
 /// width dynamically for 16:9, 21:9, or arbitrary widescreen aspect ratios).
