@@ -1,10 +1,11 @@
 //! Built-in ROM forensics & Sharp SM83 disassembler CLI (`oracle-inspect`).
 
 use std::env;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use oracle_rom::sm83;
+use oracle_rom::{sm83, world_data};
 use oracle_rom::{BankAddr, GameId, OracleRom, RomSet, BANK_SIZE};
 
 fn print_usage() {
@@ -16,6 +17,7 @@ fn print_usage() {
     println!("  oracle-inspect hex --game <seasons|ages> --addr <BB:AAAA> [--len <hex_or_dec>] [--dir <path>]");
     println!("  oracle-inspect disasm --game <seasons|ages> --addr <BB:AAAA> [--count <n>] [--dir <path>]");
     println!("  oracle-inspect ptrs --game <seasons|ages> --addr <BB:AAAA> [--count <n>] [--stride <2|3>] [--dir <path>]");
+    println!("  oracle-inspect dump-map --game <seasons|ages> --group <0..5> [--season <0..3>] [--room <hex>] --out <file.png> [--dir <path>]");
 }
 
 fn parse_num(s: &str) -> Result<usize, String> {
@@ -188,6 +190,118 @@ fn cmd_ptrs(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Minimal pure-Rust RGBA8 PNG encoder (uncompressed DEFLATE blocks, zero external crates).
+fn write_png_rgba(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    fn adler32(data: &[u8]) -> u32 {
+        let (mut s1, mut s2) = (1u32, 0u32);
+        for &b in data {
+            s1 = (s1 + u32::from(b)) % 65521;
+            s2 = (s2 + s1) % 65521;
+        }
+        (s2 << 16) | s1
+    }
+
+    fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(tag);
+        out.extend_from_slice(payload);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+
+    let row_bytes = (width as usize) * 4;
+    let mut raw_scanlines = Vec::with_capacity((row_bytes + 1) * (height as usize));
+    for y in 0..height as usize {
+        raw_scanlines.push(0u8); // PNG filter type 0 (None)
+        raw_scanlines.extend_from_slice(&rgba[y * row_bytes..(y + 1) * row_bytes]);
+    }
+
+    // Wrap raw_scanlines in a valid zlib stream using uncompressed DEFLATE blocks (max 65535 bytes each).
+    let mut zlib = Vec::with_capacity(raw_scanlines.len() + 64);
+    zlib.push(0x78); // CMF: DEFLATE, 32K window
+    zlib.push(0x01); // FLG: FCHECK passes for 0x7801
+    let chunks: Vec<&[u8]> = raw_scanlines.chunks(65_535).collect();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let is_last = idx + 1 == chunks.len();
+        zlib.push(u8::from(is_last)); // BFINAL + BTYPE=00 (stored)
+        let len = chunk.len() as u16;
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(chunk);
+    }
+    zlib.extend_from_slice(&adler32(&raw_scanlines).to_be_bytes());
+
+    let mut png = Vec::with_capacity(zlib.len() + 64);
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+    push_chunk(&mut png, b"IHDR", &ihdr);
+    push_chunk(&mut png, b"IDAT", &zlib);
+    push_chunk(&mut png, b"IEND", &[]);
+
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    fs::write(path, png).map_err(|e| e.to_string())
+}
+
+fn cmd_dump_map(args: &[String]) -> Result<(), String> {
+    let rom = load_game(args)?;
+    let group = get_flag(args, "--group")
+        .ok_or_else(|| "missing --group <0..5>".to_string())
+        .and_then(|s| parse_num(&s))? as u8;
+    let season = match get_flag(args, "--season") {
+        Some(s) => parse_num(&s)? as u8,
+        None => 0,
+    };
+    let out_path = PathBuf::from(get_flag(args, "--out").ok_or("missing --out <file.png>")?);
+
+    let (w, h, rgba) = if let Some(room_str) = get_flag(args, "--room") {
+        let room_id = parse_num(&room_str)? as u8;
+        let raw_ts = world_data::load_room_tileset_id(&rom, group, room_id)
+            .map_err(|e| e.to_string())?;
+        let ts = world_data::load_tileset(&rom, raw_ts, season).map_err(|e| e.to_string())?;
+        let layout = world_data::load_room_layout(&rom, ts.header.layout_group, room_id)
+            .map_err(|e| e.to_string())?;
+        println!(
+            "Rendering {} group={group} room=0x{room_id:02x} ts=0x{raw_ts:02x} (main_gfx=0x{:02x}, pal=0x{:02x}, lg={})...",
+            rom.game_id(),
+            ts.header.main_gfx,
+            ts.header.palette_header,
+            ts.header.layout_group
+        );
+        world_data::render_room_rgba(&ts, &layout)
+    } else {
+        println!(
+            "Rendering {} full 16x16 group={group} season={season}...",
+            rom.game_id()
+        );
+        world_data::render_group_atlas_rgba(&rom, group, season).map_err(|e| e.to_string())?
+    };
+
+    write_png_rgba(&out_path, w, h, &rgba)?;
+    println!("Wrote {} ({w}x{h})", out_path.display());
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let Some(cmd) = args.get(1).map(String::as_str) else {
@@ -201,6 +315,7 @@ fn main() -> ExitCode {
         "hex" => cmd_hex(&args[2..]),
         "disasm" => cmd_disasm(&args[2..]),
         "ptrs" => cmd_ptrs(&args[2..]),
+        "dump-map" => cmd_dump_map(&args[2..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())

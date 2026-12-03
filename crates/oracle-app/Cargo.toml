@@ -8,4 +8,12 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-winit.workspace = true
+oracle-render = { path = "../oracle-render" }
 oracle-rom = { path = "../oracle-rom" }
+oracle-world = { path = "../oracle-world" }
+pollster.workspace = true
+wgpu.workspace = true
+winit.workspace = true

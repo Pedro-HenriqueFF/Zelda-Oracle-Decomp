@@ -1,9 +1,14 @@
-//! Pure-Rust ROM loading, SHA-256 verification, MBC5 bank addressing, and Sharp SM83
-//! disassembly tools for The Legend of Zelda: Oracle of Ages (AZ8E) and Oracle of Seasons (AZ7E).
+//! Pure-Rust ROM loading, SHA-256 verification, MBC5 bank addressing, Sharp SM83 disassembly,
+//! Capcom compression codecs, graphics/palette decoding, and world/room extraction for
+//! The Legend of Zelda: Oracle of Ages (AZ8E) and Oracle of Seasons (AZ7E).
 
+pub mod compress;
+pub mod graphics;
 pub mod rom;
 pub mod sha256;
 pub mod sm83;
+pub mod tables;
+pub mod world_data;
 
 pub use rom::{
     BankAddr, BankStats, GameId, OracleRom, RomError, RomHeader, RomSet, BANK_SIZE,
@@ -12,6 +17,7 @@ pub use rom::{
 
 #[cfg(test)]
 mod integration_tests {
+    use std::collections::HashSet;
     use std::path::PathBuf;
 
     use super::*;
@@ -29,7 +35,6 @@ mod integration_tests {
     fn verifies_local_oracle_roms_if_present() {
         let root = workspace_root();
         let Ok(roms) = RomSet::discover(&root) else {
-            // Allow CI or clean clones without local ROMs to pass unit tests.
             return;
         };
 
@@ -58,6 +63,63 @@ mod integration_tests {
             let insns = sm83::disassemble_range(entry, rom.slice_to_bank_end(entry).unwrap(), 2);
             assert_eq!(insns[0].text, "nop");
             assert!(insns[1].text.starts_with("jp $"));
+        }
+    }
+
+    #[test]
+    fn decodes_all_rooms_and_tilesets_in_both_roms() {
+        let root = workspace_root();
+        let Ok(roms) = RomSet::discover(&root) else {
+            return;
+        };
+
+        for rom in roms.iter() {
+            let mut seen_tilesets = HashSet::new();
+            let seasons_to_test: &[u8] = if rom.game_id() == GameId::Seasons {
+                &[0, 1, 2, 3]
+            } else {
+                &[0]
+            };
+
+            // Verify every room across groups 0..=5 (overworlds, subrosia/past, indoors, dungeons).
+            for group in 0..=5u8 {
+                for room_id in 0..=255u8 {
+                    let raw_ts = world_data::load_room_tileset_id(rom, group, room_id)
+                        .unwrap_or_else(|e| panic!("{} g{group} r{room_id:02x}: {e}", rom.game_id()));
+
+                    for &season in seasons_to_test {
+                        let header = world_data::load_tileset_header(rom, raw_ts, season)
+                            .unwrap_or_else(|e| {
+                                panic!("{} ts={raw_ts:02x} s={season}: {e}", rom.game_id())
+                            });
+
+                        if seen_tilesets.insert((raw_ts, season)) {
+                            let loaded = world_data::load_tileset(rom, raw_ts, season)
+                                .unwrap_or_else(|e| {
+                                    panic!(
+                                        "{} load_tileset ts={raw_ts:02x} s={season}: {e}",
+                                        rom.game_id()
+                                    )
+                                });
+                            assert_eq!(loaded.metatiles.len(), 256);
+                        }
+
+                        let layout =
+                            world_data::load_room_layout(rom, header.layout_group, room_id)
+                                .unwrap_or_else(|e| {
+                                    panic!(
+                                        "{} layout lg={} r={room_id:02x}: {e}",
+                                        rom.game_id(),
+                                        header.layout_group
+                                    )
+                                });
+                        assert!(
+                            (layout.width == 10 && layout.height == 8)
+                                || (layout.width == 15 && layout.height == 11)
+                        );
+                    }
+                }
+            }
         }
     }
 }

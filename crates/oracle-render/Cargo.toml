@@ -8,4 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+bytemuck.workspace = true
+oracle-rom = { path = "../oracle-rom" }
 oracle-world = { path = "../oracle-world" }
+wgpu.workspace = true

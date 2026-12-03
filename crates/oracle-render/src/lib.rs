@@ -1,6 +1,9 @@
-//! True widescreen camera and renderer abstractions (wgpu backend wired in Phase 1).
+//! True widescreen camera and wgpu per-room world renderer.
+
+pub mod world_renderer;
 
 use oracle_world::WorldRect;
+pub use world_renderer::{region_for_group, FrameStats, GpuRoomChunk, WorldRenderer};
 
 /// Virtual vertical resolution in world pixels (matches classic GBC playfield height while expanding
 /// width dynamically for 16:9, 21:9, or arbitrary widescreen aspect ratios).
@@ -33,7 +36,7 @@ impl WidescreenCamera {
         } else {
             viewport_w as f32 / viewport_h as f32
         };
-        let zoom = self.zoom.max(0.1);
+        let zoom = self.zoom.max(0.08);
         let world_h = DEFAULT_VIEW_HEIGHT_PX / zoom;
         let world_w = world_h * aspect;
         WorldRect {
@@ -42,6 +45,34 @@ impl WidescreenCamera {
             max_x: self.center_x + world_w * 0.5,
             max_y: self.center_y + world_h * 0.5,
         }
+    }
+
+    /// Converts a world-space point into logical screen coordinates `(0..screen_w, 0..screen_h)`.
+    pub fn world_to_screen(
+        &self,
+        wx: f32,
+        wy: f32,
+        screen_w: f32,
+        screen_h: f32,
+    ) -> (f32, f32) {
+        let rect = self.visible_world_rect(screen_w.max(1.0) as u32, screen_h.max(1.0) as u32);
+        let sx = (wx - rect.min_x) / (rect.max_x - rect.min_x) * screen_w;
+        let sy = (wy - rect.min_y) / (rect.max_y - rect.min_y) * screen_h;
+        (sx, sy)
+    }
+
+    /// Converts logical screen coordinates `(sx, sy)` into continuous world pixels.
+    pub fn screen_to_world(
+        &self,
+        sx: f32,
+        sy: f32,
+        screen_w: f32,
+        screen_h: f32,
+    ) -> (f32, f32) {
+        let rect = self.visible_world_rect(screen_w.max(1.0) as u32, screen_h.max(1.0) as u32);
+        let wx = rect.min_x + (sx / screen_w.max(1.0)) * (rect.max_x - rect.min_x);
+        let wy = rect.min_y + (sy / screen_h.max(1.0)) * (rect.max_y - rect.min_y);
+        (wx, wy)
     }
 }
 
@@ -61,5 +92,18 @@ mod tests {
         let height = rect.max_y - rect.min_y;
         assert!((height - 144.0).abs() < 1e-3);
         assert!((width - 256.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn screen_world_roundtrip() {
+        let cam = WidescreenCamera {
+            center_x: 1520.0,
+            center_y: 1728.0,
+            zoom: 0.75,
+        };
+        let (sx, sy) = cam.world_to_screen(1540.0, 1700.0, 1280.0, 720.0);
+        let (wx, wy) = cam.screen_to_world(sx, sy, 1280.0, 720.0);
+        assert!((wx - 1540.0).abs() < 1e-3);
+        assert!((wy - 1700.0).abs() < 1e-3);
     }
 }
