@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use oracle_rom::{sm83, ui_assets, world_data};
+use oracle_rom::{objects, sm83, ui_assets, world_data};
 use oracle_rom::{BankAddr, GameId, OracleRom, RomSet, BANK_SIZE};
 
 fn print_usage() {
@@ -18,6 +18,7 @@ fn print_usage() {
     println!("  oracle-inspect disasm --game <seasons|ages> --addr <BB:AAAA> [--count <n>] [--dir <path>]");
     println!("  oracle-inspect ptrs --game <seasons|ages> --addr <BB:AAAA> [--count <n>] [--stride <2|3>] [--dir <path>]");
     println!("  oracle-inspect dump-map --game <seasons|ages> --group <0..5> [--season <0..3>] [--room <hex>] --out <file.png> [--dir <path>]");
+    println!("  oracle-inspect objects --game <seasons|ages> --group <0..7> --room <hex> [--dir <path>]");
 }
 
 fn parse_num(s: &str) -> Result<usize, String> {
@@ -337,6 +338,42 @@ fn cmd_dump_ui(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_objects(args: &[String]) -> Result<(), String> {
+    let rom = load_game(args)?;
+    let group: u8 = get_flag(args, "--group")
+        .ok_or("missing --group <0..7>")?
+        .parse()
+        .map_err(|_| "invalid --group (expected 0..7)")?;
+    let room_str = get_flag(args, "--room").ok_or("missing --room <hex>")?;
+    let room_id =
+        u8::from_str_radix(room_str.trim_start_matches("0x").trim_start_matches("0X"), 16)
+            .map_err(|_| format!("invalid --room {room_str:?}"))?;
+
+    let list = objects::load_room_objects(&rom, group, room_id).map_err(|e| e.to_string())?;
+    println!(
+        "=== {} Group {group} Room 0x{room_id:02X} ({} — {} spawns) ===",
+        rom.game_id(),
+        list.stream_addr,
+        list.spawns.len()
+    );
+    for (idx, s) in list.spawns.iter().enumerate() {
+        let pos = match s.position {
+            objects::ObjectPosition::None => "pos=none".to_string(),
+            objects::ObjectPosition::Exact { x, y } => format!("pos=({x:3},{y:3}) [0x{x:02X},0x{y:02X}]"),
+            objects::ObjectPosition::Random { count } => format!("pos=random(x{count})"),
+        };
+        let extra = match s.var03 {
+            Some(v) => format!(" var03=0x{v:02X}"),
+            None => String::new(),
+        };
+        println!(
+            "  [{idx:02}] op=${:02X} {:?} id=0x{:02X} sub=0x{:02X}{extra} {pos} cond=0x{:02X} phase={:?} flags=0x{:02X}",
+            s.source_opcode, s.kind, s.id, s.subid, s.condition_mask, s.event_phase, s.flags.raw
+        );
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let Some(cmd) = args.get(1).map(String::as_str) else {
@@ -352,6 +389,7 @@ fn main() -> ExitCode {
         "ptrs" => cmd_ptrs(&args[2..]),
         "dump-map" => cmd_dump_map(&args[2..]),
         "dump-ui" => cmd_dump_ui(&args[2..]),
+        "objects" => cmd_objects(&args[2..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())

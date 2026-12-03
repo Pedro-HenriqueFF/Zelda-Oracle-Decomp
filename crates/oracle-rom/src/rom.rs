@@ -178,6 +178,7 @@ pub enum RomError {
     InvalidHeaderChecksum { path: PathBuf, expected: u8, actual: u8 },
     NoOracleRomsFound { dir: PathBuf },
     InvalidAddress(String),
+    InvalidFormat(String),
     OutOfBounds { addr: BankAddr, len: usize },
 }
 
@@ -207,6 +208,7 @@ impl fmt::Display for RomError {
                 write!(f, "no Oracle of Ages/Seasons .gbc ROMs found in {}", dir.display())
             }
             Self::InvalidAddress(s) => write!(f, "invalid bank:addr or file offset: {s:?}"),
+            Self::InvalidFormat(s) => write!(f, "invalid ROM data format: {s}"),
             Self::OutOfBounds { addr, len } => {
                 write!(f, "read of {len} bytes at {addr} exceeds bank/ROM bounds")
             }

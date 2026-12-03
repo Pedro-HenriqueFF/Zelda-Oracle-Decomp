@@ -4,6 +4,7 @@
 
 pub mod compress;
 pub mod graphics;
+pub mod objects;
 pub mod rom;
 pub mod sha256;
 pub mod sm83;
@@ -172,6 +173,52 @@ mod integration_tests {
                 let mm = ui_assets::load_ingame_minimap(rom, alt).expect("load in-game minimap");
                 assert!(mm.width >= 112 && mm.height >= 112);
             }
+        }
+    }
+
+    #[test]
+    fn decodes_all_room_objects_in_both_roms() {
+        let root = workspace_root();
+        let Ok(roms) = RomSet::discover(&root) else {
+            return;
+        };
+
+        for rom in roms.iter() {
+            let mut total_spawns = 0usize;
+            let mut enemies = 0usize;
+            let mut interactions = 0usize;
+            let mut parts = 0usize;
+            let mut non_empty_rooms = 0usize;
+
+            for group in 0..8u8 {
+                for room_id in 0..=255u8 {
+                    let list = objects::load_room_objects(rom, group, room_id).unwrap_or_else(|e| {
+                        panic!("{} objects g{group} r{room_id:02X}: {e}", rom.game_id())
+                    });
+                    if !list.spawns.is_empty() {
+                        non_empty_rooms += 1;
+                    }
+                    for s in &list.spawns {
+                        total_spawns += 1;
+                        match s.kind {
+                            objects::ObjectKind::Enemy => enemies += 1,
+                            objects::ObjectKind::Interaction => interactions += 1,
+                            objects::ObjectKind::Part => parts += 1,
+                        }
+                    }
+                }
+            }
+
+            assert!(
+                non_empty_rooms > 400,
+                "expected hundreds of populated rooms in {}, got {non_empty_rooms}",
+                rom.game_id()
+            );
+            assert!(
+                total_spawns > 2000 && enemies > 500 && interactions > 500 && parts > 100,
+                "unexpected object counts in {}: total={total_spawns} enemies={enemies} interactions={interactions} parts={parts}",
+                rom.game_id()
+            );
         }
     }
 }

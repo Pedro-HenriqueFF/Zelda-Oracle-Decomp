@@ -1,0 +1,412 @@
+//! Multi-room widescreen world simulation (`WorldSim`): streams active ROM room objects across
+//! the visible widescreen room window, steps Link and all live entities deterministically at 60 Hz,
+//! resolves combat hitboxes, and processes `SimEvent` commands.
+
+use std::collections::HashSet;
+
+use oracle_rom::objects::{ObjectPosition, RoomObjectList, RoomObjectSpawn};
+use oracle_rom::sprites::Facing;
+use oracle_rom::GameId;
+use oracle_world::{is_quadrant_solid, RoomCoord, WorldRegion};
+
+use crate::entity::{
+    BehaviorRegistry, DamageEvent, DamageSource, Entity, EntityId, EntityKind, EntitySpawnRequest,
+    SimContext, SimEvent,
+};
+use crate::{CollisionWorld, LinkState, PlayerInput, WorldPos};
+
+/// Read-only provider supplying parsed `RoomObjectList` data for rooms entering the active window.
+/// Decouples `oracle-sim` from ROM file I/O and GPU caches so tests can run completely headless.
+pub trait RoomObjectProvider {
+    fn game_id(&self) -> GameId;
+    fn room_objects(&self, room: RoomCoord) -> Option<RoomObjectList>;
+    /// Returns true if room flag bit 7 ("after event") is set for `room`.
+    fn is_room_after_event(&self, _room: RoomCoord) -> bool {
+        false
+    }
+}
+
+/// Deterministic, multi-room entity & combat coordinator for a single active game world/region.
+pub struct WorldSim {
+    pub tick: u64,
+    next_entity_id: u32,
+    active_rooms: HashSet<RoomCoord>,
+    entities: Vec<Entity>,
+    pub registry: BehaviorRegistry,
+}
+
+impl Default for WorldSim {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WorldSim {
+    pub fn new() -> Self {
+        Self {
+            tick: 0,
+            next_entity_id: 1,
+            active_rooms: HashSet::new(),
+            entities: Vec::new(),
+            registry: BehaviorRegistry::new(),
+        }
+    }
+
+    /// Clears all streamed rooms and live entities (called when switching games, groups, or seasons).
+    pub fn reset(&mut self) {
+        self.active_rooms.clear();
+        self.entities.clear();
+    }
+
+    pub fn entities(&self) -> &[Entity] {
+        &self.entities
+    }
+
+    pub fn active_room_count(&self) -> usize {
+        self.active_rooms.len()
+    }
+
+    pub fn entity_count_in_room(&self, room: RoomCoord, region: WorldRegion) -> usize {
+        self.entities
+            .iter()
+            .filter(|e| e.alive && e.current_room(region) == room)
+            .count()
+    }
+
+    /// Synchronizes the live entity set with the current widescreen streaming window (`desired_rooms`).
+    ///
+    /// - Newly visible rooms spawn their active ROM objects (`RoomObjectList::active_spawns`).
+    /// - Entities leave simulation only once BOTH their `home_room` AND their `current_room` are
+    ///   outside `desired_rooms`, allowing enemies/projectiles to seamlessly cross room borders!
+    pub fn sync_active_rooms(
+        &mut self,
+        region: WorldRegion,
+        desired_rooms: &[RoomCoord],
+        room_state: u8,
+        link: &LinkState,
+        provider: &impl RoomObjectProvider,
+        world: &impl CollisionWorld,
+    ) {
+        let desired_set: HashSet<RoomCoord> = desired_rooms.iter().copied().collect();
+
+        // Despawn entities whose home room AND current room have both left the streaming window.
+        self.entities.retain(|e| {
+            e.alive
+                && (desired_set.contains(&e.home_room)
+                    || desired_set.contains(&e.current_room(region)))
+        });
+
+        // Remove rooms no longer in the window from `active_rooms`.
+        self.active_rooms.retain(|r| desired_set.contains(r));
+
+        // Spawn objects for newly entered rooms in deterministic sorted order.
+        let mut newly_entered: Vec<RoomCoord> = desired_rooms
+            .iter()
+            .copied()
+            .filter(|r| !self.active_rooms.contains(r))
+            .collect();
+        newly_entered.sort_by_key(|r| (r.row, r.col));
+        newly_entered.dedup();
+
+        let game = provider.game_id();
+        let (rw, rh) = region.room_pixel_size();
+
+        for room in newly_entered {
+            self.active_rooms.insert(room);
+            let Some(list) = provider.room_objects(room) else {
+                continue;
+            };
+            let after_event = provider.is_room_after_event(room);
+            let origin_x = i32::from(room.col) * rw;
+            let origin_y = i32::from(room.row) * rh;
+
+            // Deterministic room-seeded PRNG for `$F6` random-position enemies.
+            let mut rng = splitmix_seed(
+                (u64::from(room.to_room_index()) << 16)
+                    | (u64::from(room_state) << 8)
+                    | u64::from(list.group),
+            );
+
+            for spawn in list.active_spawns(room_state, after_event) {
+                self.spawn_from_rom_entry(
+                    game,
+                    region,
+                    room,
+                    origin_x,
+                    origin_y,
+                    spawn,
+                    &mut rng,
+                    link,
+                    world,
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_from_rom_entry(
+        &mut self,
+        game: GameId,
+        region: WorldRegion,
+        room: RoomCoord,
+        origin_x: i32,
+        origin_y: i32,
+        spawn: &RoomObjectSpawn,
+        rng: &mut u64,
+        link: &LinkState,
+        world: &impl CollisionWorld,
+    ) {
+        let kind = EntityKind::from(spawn.kind);
+        match spawn.position {
+            ObjectPosition::None => {
+                let req = EntitySpawnRequest {
+                    kind,
+                    game,
+                    rom_id: spawn.id,
+                    subid: spawn.subid,
+                    var03: spawn.var03.unwrap_or(0),
+                    home_room: room,
+                    pos: WorldPos::from_pixels(origin_x, origin_y),
+                    facing: Facing::Down,
+                    flags: spawn.flags,
+                };
+                self.spawn_entity_internal(req, false, region, link, world);
+            }
+            ObjectPosition::Exact { x, y } => {
+                let req = EntitySpawnRequest {
+                    kind,
+                    game,
+                    rom_id: spawn.id,
+                    subid: spawn.subid,
+                    var03: spawn.var03.unwrap_or(0),
+                    home_room: room,
+                    pos: WorldPos::from_pixels(origin_x + i32::from(x), origin_y + i32::from(y)),
+                    facing: Facing::Down,
+                    flags: spawn.flags,
+                };
+                self.spawn_entity_internal(req, true, region, link, world);
+            }
+            ObjectPosition::Random { count } => {
+                let (rw, rh) = region.room_pixel_size();
+                let tiles_w = (rw / 16).max(1);
+                let tiles_h = (rh / 16).max(1);
+                let mut used_tiles: Vec<(i32, i32)> = Vec::new();
+
+                for _ in 0..count {
+                    let pos = pick_random_walkable_tile(
+                        origin_x,
+                        origin_y,
+                        tiles_w,
+                        tiles_h,
+                        &used_tiles,
+                        rng,
+                        world,
+                    );
+                    if let Some((tx, ty)) = pos {
+                        used_tiles.push((tx, ty));
+                        let wx = origin_x + tx * 16 + 8;
+                        let wy = origin_y + ty * 16 + 8;
+                        let req = EntitySpawnRequest {
+                            kind,
+                            game,
+                            rom_id: spawn.id,
+                            subid: spawn.subid,
+                            var03: spawn.var03.unwrap_or(0),
+                            home_room: room,
+                            pos: WorldPos::from_pixels(wx, wy),
+                            facing: Facing::Down,
+                            flags: spawn.flags,
+                        };
+                        self.spawn_entity_internal(req, true, region, link, world);
+                    }
+                }
+            }
+        }
+    }
+
+    fn spawn_entity_internal(
+        &mut self,
+        req: EntitySpawnRequest,
+        has_position: bool,
+        region: WorldRegion,
+        link: &LinkState,
+        world: &impl CollisionWorld,
+    ) -> EntityId {
+        let id = EntityId(self.next_entity_id);
+        self.next_entity_id = self.next_entity_id.wrapping_add(1).max(1);
+        let mut entity = Entity::new(id, req, has_position);
+        let ctx = SimContext {
+            tick: self.tick,
+            region,
+            link,
+            world,
+        };
+        let behavior = self.registry.resolve(&entity);
+        behavior.on_spawn(&mut entity, &ctx);
+        self.entities.push(entity);
+        id
+    }
+
+    /// Spawns a runtime entity directly (e.g., from tests or host events).
+    pub fn spawn_entity(
+        &mut self,
+        req: EntitySpawnRequest,
+        region: WorldRegion,
+        link: &LinkState,
+        world: &impl CollisionWorld,
+    ) -> EntityId {
+        self.spawn_entity_internal(req, true, region, link, world)
+    }
+
+    /// Advances Link and ALL active multi-room entities by one deterministic 60 Hz tick.
+    /// Returns any host-facing `SimEvent`s (`ReplaceTile`, `PlaySfx`, etc.) emitted during the tick.
+    pub fn step(
+        &mut self,
+        link: &mut LinkState,
+        input: PlayerInput,
+        region: WorldRegion,
+        world: &impl CollisionWorld,
+    ) -> Vec<SimEvent> {
+        self.tick = self.tick.wrapping_add(1);
+
+        // 1. Step Link physics & timers.
+        link.step(input, world);
+
+        // 2. Step all live entities across the active widescreen window.
+        let mut emitted: Vec<SimEvent> = Vec::new();
+        {
+            let ctx = SimContext {
+                tick: self.tick,
+                region,
+                link,
+                world,
+            };
+            for entity in &mut self.entities {
+                if !entity.alive {
+                    continue;
+                }
+                entity.prev_pos = entity.pos;
+                if entity.invuln_timer > 0 {
+                    entity.invuln_timer -= 1;
+                }
+                let behavior = self.registry.resolve(entity);
+                behavior.step(entity, &ctx, &mut emitted);
+            }
+        }
+
+        // 3. Resolve Link's active Wooden Sword hitbox against damageable enemies.
+        if let Some((sword_pos, sword_box)) = link.sword_hitbox() {
+            let (kb_vx, kb_vy) = match link.facing {
+                Facing::Up => (0, -384),
+                Facing::Down => (0, 384),
+                Facing::Left => (-384, 0),
+                Facing::Right => (384, 0),
+            };
+            let dmg = DamageEvent {
+                amount: 1,
+                knockback_vx: kb_vx,
+                knockback_vy: kb_vy,
+                source: DamageSource::PlayerSword,
+            };
+            for entity in &mut self.entities {
+                if !entity.alive || !entity.is_damageable_enemy() || entity.invuln_timer > 0 {
+                    continue;
+                }
+                if sword_box.overlaps(sword_pos, entity.hitbox, entity.pos) {
+                    let behavior = self.registry.resolve(entity);
+                    behavior.on_damaged(entity, dmg, &mut emitted);
+                }
+            }
+        }
+
+        // 4. Process internal SimEvents and forward host-facing events (ReplaceTile, PlaySfx).
+        let mut host_events = Vec::new();
+        for ev in emitted {
+            match ev {
+                SimEvent::SpawnEntity(req) => {
+                    self.spawn_entity_internal(req, true, region, link, world);
+                }
+                SimEvent::DamageLink {
+                    quarter_hearts,
+                    knockback_vx,
+                    knockback_vy,
+                } => {
+                    link.apply_damage(quarter_hearts, knockback_vx, knockback_vy);
+                }
+                SimEvent::HealLinkQuarterHearts(amount) => {
+                    link.hearts_quarter = link
+                        .hearts_quarter
+                        .saturating_add(amount)
+                        .min(link.max_hearts_quarter);
+                }
+                SimEvent::GiveLinkRupees(amount) => {
+                    link.rupees = link.rupees.saturating_add(amount).min(999);
+                }
+                SimEvent::GiveLinkKeys(amount) => {
+                    link.keys = link.keys.saturating_add(amount).min(99);
+                }
+                other @ (SimEvent::ReplaceTile { .. } | SimEvent::PlaySfx(_)) => {
+                    host_events.push(other);
+                }
+            }
+        }
+
+        // 5. Reap dead entities.
+        self.entities.retain(|e| e.alive);
+
+        host_events
+    }
+}
+
+/// Deterministic 64-bit SplitMix step (zero external RNG dependencies).
+#[inline]
+fn splitmix_seed(seed: u64) -> u64 {
+    seed ^ 0x9E37_79B9_7F4A_7C15
+}
+
+#[inline]
+fn next_u32(state: &mut u64) -> u32 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) >> 32) as u32
+}
+
+/// Picks a walkable interior metatile `(tx, ty)` inside a room for `$F6` random-position enemies,
+/// matching the GBC behavior of avoiding borders and solid tiles.
+fn pick_random_walkable_tile(
+    origin_x: i32,
+    origin_y: i32,
+    tiles_w: i32,
+    tiles_h: i32,
+    used: &[(i32, i32)],
+    rng: &mut u64,
+    world: &impl CollisionWorld,
+) -> Option<(i32, i32)> {
+    let min_x = 1;
+    let max_x = (tiles_w - 2).max(1);
+    let min_y = 1;
+    let max_y = (tiles_h - 2).max(1);
+    let span_x = (max_x - min_x + 1) as u32;
+    let span_y = (max_y - min_y + 1) as u32;
+
+    for _ in 0..32 {
+        let tx = min_x + (next_u32(rng) % span_x) as i32;
+        let ty = min_y + (next_u32(rng) % span_y) as i32;
+        if used.contains(&(tx, ty)) {
+            continue;
+        }
+        let wx = origin_x + tx * 16 + 8;
+        let wy = origin_y + ty * 16 + 8;
+        let col = world.collision_at_world_px(wx, wy);
+        if !is_quadrant_solid(col, 4, 4)
+            && !is_quadrant_solid(col, 12, 4)
+            && !is_quadrant_solid(col, 4, 12)
+            && !is_quadrant_solid(col, 12, 12)
+        {
+            return Some((tx, ty));
+        }
+    }
+    None
+}

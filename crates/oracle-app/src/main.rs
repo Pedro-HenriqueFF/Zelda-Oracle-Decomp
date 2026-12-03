@@ -21,13 +21,14 @@ use oracle_render::{
     region_for_group, FrameStats, LinkDrawInfo, PointLightGpu, SceneCompositor, VisualSettings,
     WidescreenCamera, WorldRenderer, MAX_POINT_LIGHTS,
 };
+use oracle_rom::objects::{load_room_objects, RoomObjectList};
 use oracle_rom::sprites::Facing;
 use oracle_rom::ui_assets::{load_ingame_minimap, HudAssets};
 use oracle_rom::warps::WarpTrigger;
 use oracle_rom::{GameId, OracleRom, RomSet};
 use oracle_sim::{
-    check_warp_trigger, CaveOverlayState, DayNightClock, LinkState, PlayerInput, SimulationClock,
-    WorldPos,
+    check_warp_trigger, CaveOverlayState, DayNightClock, EntityKind, LinkState, PlayerInput,
+    RoomObjectProvider, SimulationClock, WorldPos, WorldSim,
 };
 use oracle_world::{active_rooms_for_rect, FogOfWar, RoomCoord, WorldRegion};
 use winit::application::ApplicationHandler;
@@ -133,6 +134,21 @@ struct GpuState {
     hud_kits: HashMap<GameId, HudGpuKit>,
 }
 
+struct RomObjectLookup<'a> {
+    rom: &'a OracleRom,
+    group: u8,
+}
+
+impl RoomObjectProvider for RomObjectLookup<'_> {
+    fn game_id(&self) -> GameId {
+        self.rom.game_id()
+    }
+
+    fn room_objects(&self, room: RoomCoord) -> Option<RoomObjectList> {
+        load_room_objects(self.rom, self.group, room.to_room_index()).ok()
+    }
+}
+
 struct OracleApp {
     roms: RomSet,
     gpu: Option<GpuState>,
@@ -141,6 +157,8 @@ struct OracleApp {
     active_season: u8,
     playable_mode: bool,
     link: LinkState,
+    world_sim: WorldSim,
+    sim_world_key: (GameId, u8, u8),
     cave_overlay: Option<CaveOverlayState>,
     menu_open: bool,
     sim_clock: SimulationClock,
@@ -153,6 +171,7 @@ struct OracleApp {
     show_room_grid: bool,
     show_collisions: bool,
     show_gbc_guide: bool,
+    show_entity_spawns: bool,
     animate_tiles: bool,
     held_keys: HashSet<KeyCode>,
     dragging: bool,
@@ -178,6 +197,8 @@ impl OracleApp {
             active_season: 0,
             playable_mode: true,
             link: LinkState::spawn_at(WorldPos::from_pixels(0, 0)),
+            world_sim: WorldSim::new(),
+            sim_world_key: (active_game, 0, 0),
             cave_overlay: None,
             menu_open: false,
             sim_clock: SimulationClock::new(),
@@ -194,6 +215,7 @@ impl OracleApp {
             show_room_grid: false,
             show_collisions: false,
             show_gbc_guide: false,
+            show_entity_spawns: false,
             animate_tiles: true,
             held_keys: HashSet::new(),
             dragging: false,
@@ -361,7 +383,44 @@ impl OracleApp {
         self.fog.update(dt as f32);
 
         let region = region_for_group(self.active_game, self.active_group, self.active_season);
+        let current_world_key = (self.active_game, self.active_group, self.active_season);
+        if self.sim_world_key != current_world_key {
+            self.world_sim.reset();
+            self.sim_world_key = current_world_key;
+        }
         let input = self.sample_input();
+
+        // Stream ROM room objects across the visible widescreen room window so neighboring rooms
+        // stay live before stepping the simulation.
+        if let (Some(gpu), Some(rom)) = (self.gpu.as_ref(), self.roms.get(self.active_game)) {
+            let vis_rect = self
+                .camera
+                .visible_world_rect(gpu.config.width, gpu.config.height);
+            let stream_rooms = active_rooms_for_rect(region, vis_rect, 1);
+            let col_view = gpu.world_renderer.collision_view(
+                self.active_game,
+                self.active_group,
+                self.active_season,
+                None,
+            );
+            let provider = RomObjectLookup {
+                rom,
+                group: self.active_group,
+            };
+            let room_state = if self.active_game == GameId::Seasons && self.active_group == 0 {
+                self.active_season
+            } else {
+                0
+            };
+            self.world_sim.sync_active_rooms(
+                region,
+                &stream_rooms,
+                room_state,
+                &self.link,
+                &provider,
+                &col_view,
+            );
+        }
 
         let mut render_alpha = 1.0f32;
         if !self.playable_mode {
@@ -416,7 +475,8 @@ impl OracleApp {
                             active_season,
                             None,
                         );
-                        self.link.step(input, &col_view);
+                        let _host_events =
+                            self.world_sim.step(&mut self.link, input, region, &col_view);
 
                         let room = self.link.current_room(region);
                         let rid = room.to_room_index();
@@ -779,6 +839,40 @@ impl OracleApp {
                 );
             }
 
+            if self.show_entity_spawns && self.cave_overlay.is_none() {
+                for entity in self.world_sim.entities() {
+                    if !entity.has_position {
+                        continue;
+                    }
+                    let (ex, ey) = entity.interpolated_pos(render_alpha);
+                    let (sx, sy) = self.camera.world_to_screen(ex, ey, screen_w, screen_h);
+                    if sx < -24.0 || sy < -24.0 || sx > screen_w + 24.0 || sy > screen_h + 24.0 {
+                        continue;
+                    }
+                    let (tag, color) = match entity.kind {
+                        EntityKind::Enemy if entity.rom_id == 0x59 => {
+                            ("D", Color32::from_rgb(160, 230, 110))
+                        }
+                        EntityKind::Enemy => ("E", Color32::from_rgb(255, 92, 92)),
+                        EntityKind::Interaction => ("I", Color32::from_rgb(92, 220, 255)),
+                        EntityKind::Part => ("P", Color32::from_rgb(255, 200, 72)),
+                        EntityKind::Pickup => ("+", Color32::from_rgb(110, 255, 160)),
+                        EntityKind::Projectile => ("*", Color32::from_rgb(255, 140, 255)),
+                        EntityKind::Particle => (".", Color32::from_rgb(220, 220, 220)),
+                    };
+                    let center = Pos2::new(sx, sy);
+                    painter.circle_filled(center, 5.0, color.gamma_multiply(0.85));
+                    painter.circle_stroke(center, 5.0, Stroke::new(1.0_f32, Color32::BLACK));
+                    painter.text(
+                        Pos2::new(sx + 7.0, sy - 6.0),
+                        Align2::LEFT_TOP,
+                        format!("{tag}:{:02X}", entity.rom_id),
+                        FontId::monospace(10.0),
+                        color,
+                    );
+                }
+            }
+
             // Gilded frame around Framed Cave / House Overlay
             if let Some(cave_rect) = cave_frame_logical {
                 let outer = cave_rect.expand(5.0);
@@ -1130,6 +1224,7 @@ impl OracleApp {
                         ui.checkbox(&mut self.show_room_grid, "Room Grid & 0xRC IDs");
                         ui.checkbox(&mut self.show_collisions, "Collision Mask Overlay ($DB00)");
                         ui.checkbox(&mut self.show_gbc_guide, "Original 160x144 GBC Frame Guide");
+                        ui.checkbox(&mut self.show_entity_spawns, "Entity Spawns Overlay (ROM Objects)");
 
                         if self.cave_overlay.is_some() && ui.button("Exit Framed Cave Overlay").clicked() {
                             close_cave = true;
@@ -1148,11 +1243,25 @@ impl OracleApp {
                         });
 
                         ui.separator();
+                        let (mut n_enemy, mut n_inter, mut n_part) = (0usize, 0usize, 0usize);
+                        for e in self.world_sim.entities() {
+                            match e.kind {
+                                EntityKind::Enemy => n_enemy += 1,
+                                EntityKind::Interaction => n_inter += 1,
+                                EntityKind::Part => n_part += 1,
+                                _ => {}
+                            }
+                        }
                         ui.label(format!(
                             "Active Chunks: {} | Cached: {} | Lights: {}",
                             self.last_stats.active_rooms,
                             self.last_stats.cached_chunks,
                             lights.len()
+                        ));
+                        ui.label(format!(
+                            "Sim Rooms: {} | Entities: {} (E:{n_enemy} I:{n_inter} P:{n_part})",
+                            self.world_sim.active_room_count(),
+                            self.world_sim.entities().len()
                         ));
 
                         if let Some(coord) = hovered_room {

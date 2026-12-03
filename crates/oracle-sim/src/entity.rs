@@ -1,0 +1,370 @@
+//! Core entity model, hitboxes, combat damage types, simulation events, and the extensible
+//! `EntityBehavior` / `BehaviorRegistry` dispatch table for `oracle-sim`.
+//!
+//! Designed so Phase 3B+ enemy AI, NPC interactions, dungeon parts, pickups, and projectiles can
+//! each live in isolated modules and register cleanly against `(Option<GameId>, EntityKind, u8)`.
+
+use std::collections::HashMap;
+
+use oracle_rom::objects::{EnemySpawnFlags, ObjectKind};
+use oracle_rom::sprites::Facing;
+use oracle_rom::GameId;
+use oracle_world::{RoomCoord, WorldRegion};
+
+use crate::{CollisionWorld, LinkState, WorldPos};
+
+/// Monotonic handle identifying a live entity inside `WorldSim`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct EntityId(pub u32);
+
+/// Broad entity category, extending Capcom's 3 WRAM object pools (`Interaction`, `Enemy`, `Part`)
+/// with native runtime pools for pickups, projectiles, and particles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EntityKind {
+    Interaction,
+    Enemy,
+    Part,
+    Pickup,
+    Projectile,
+    Particle,
+}
+
+impl From<ObjectKind> for EntityKind {
+    fn from(kind: ObjectKind) -> Self {
+        match kind {
+            ObjectKind::Interaction => Self::Interaction,
+            ObjectKind::Enemy => Self::Enemy,
+            ObjectKind::Part => Self::Part,
+        }
+    }
+}
+
+/// Axis-aligned bounding box in world pixels relative to an entity's center `(pos.pixel_x(), pos.pixel_y())`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hitbox {
+    pub offset_x: i32,
+    pub offset_y: i32,
+    pub half_w: i32,
+    pub half_h: i32,
+}
+
+impl Hitbox {
+    pub const ZERO: Self = Self {
+        offset_x: 0,
+        offset_y: 0,
+        half_w: 0,
+        half_h: 0,
+    };
+
+    pub const fn centered(half_w: i32, half_h: i32) -> Self {
+        Self {
+            offset_x: 0,
+            offset_y: 0,
+            half_w,
+            half_h,
+        }
+    }
+
+    /// Returns `(min_x, min_y, max_x, max_y)` in world pixels.
+    pub const fn aabb_at(self, pos: WorldPos) -> (i32, i32, i32, i32) {
+        let cx = pos.pixel_x() + self.offset_x;
+        let cy = pos.pixel_y() + self.offset_y;
+        (cx - self.half_w, cy - self.half_h, cx + self.half_w, cy + self.half_h)
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.half_w <= 0 || self.half_h <= 0
+    }
+
+    /// Returns true if two hitboxes at `pos_a` and `pos_b` overlap.
+    pub const fn overlaps(self, pos_a: WorldPos, other: Self, pos_b: WorldPos) -> bool {
+        if self.is_empty() || other.is_empty() {
+            return false;
+        }
+        let (ax0, ay0, ax1, ay1) = self.aabb_at(pos_a);
+        let (bx0, by0, bx1, by1) = other.aabb_at(pos_b);
+        ax0 < bx1 && ax1 > bx0 && ay0 < by1 && ay1 > by0
+    }
+}
+
+/// Source category for combat damage so behaviors can distinguish sword vs boomerang vs fire, etc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DamageSource {
+    PlayerSword,
+    PlayerProjectile,
+    EnemyContact,
+    EnemyProjectile,
+    Hazard,
+}
+
+/// Damage & knockback payload delivered to an entity or Link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DamageEvent {
+    pub amount: i16,
+    pub knockback_vx: i32,
+    pub knockback_vy: i32,
+    pub source: DamageSource,
+}
+
+/// Request to spawn a new runtime entity (projectile, pickup, particle, etc.) via `SimEvent`.
+#[derive(Debug, Clone)]
+pub struct EntitySpawnRequest {
+    pub kind: EntityKind,
+    pub game: GameId,
+    pub rom_id: u8,
+    pub subid: u8,
+    pub var03: u8,
+    pub home_room: RoomCoord,
+    pub pos: WorldPos,
+    pub facing: Facing,
+    pub flags: EnemySpawnFlags,
+}
+
+/// Side-effect commands emitted during entity ticks and processed deterministically by `WorldSim`.
+#[derive(Debug, Clone)]
+pub enum SimEvent {
+    SpawnEntity(EntitySpawnRequest),
+    DamageLink {
+        quarter_hearts: u8,
+        knockback_vx: i32,
+        knockback_vy: i32,
+    },
+    HealLinkQuarterHearts(u8),
+    GiveLinkRupees(u16),
+    GiveLinkKeys(u8),
+    /// Requests the host world/renderer to replace a room metatile (e.g., cut bush -> stump/grass).
+    ReplaceTile {
+        room: RoomCoord,
+        col: u8,
+        row: u8,
+        new_tile_id: u8,
+    },
+    /// Requests a Capcom sound effect ID (ready for Phase 5 `oracle-audio`).
+    PlaySfx(u8),
+}
+
+/// Live entity instance simulated at 60 Hz across active widescreen rooms.
+#[derive(Debug, Clone)]
+pub struct Entity {
+    pub id: EntityId,
+    pub kind: EntityKind,
+    pub game: GameId,
+    /// Original ROM ID (`enemy_id`, `interaction_id`, `part_id`, or custom pickup/particle ID).
+    pub rom_id: u8,
+    pub subid: u8,
+    pub var03: u8,
+    /// Room that originally spawned this entity (for widescreen streaming lifetime).
+    pub home_room: RoomCoord,
+    pub pos: WorldPos,
+    pub prev_pos: WorldPos,
+    pub vel_x: i32,
+    pub vel_y: i32,
+    /// Vertical height above ground in 24.8 subpixels (for jumps, bouncing drops, flying enemies).
+    pub z_subpx: i32,
+    pub vel_z: i32,
+    pub facing: Facing,
+    pub hp: i16,
+    pub max_hp: i16,
+    pub invuln_timer: u8,
+    pub knockback_timer: u8,
+    pub state: u8,
+    pub substate: u8,
+    pub timer: u16,
+    pub anim_frame: u8,
+    pub hitbox: Hitbox,
+    pub flags: EnemySpawnFlags,
+    /// Whether this entity was spawned with concrete world coordinates (vs `$F1` position-less trigger).
+    pub has_position: bool,
+    pub alive: bool,
+    /// Deterministic per-entity scratch registers (matching GBC `var30..var3f` without heap allocs).
+    pub custom: [i32; 4],
+}
+
+impl Entity {
+    /// Creates a new entity with sensible defaults for its `EntityKind`.
+    pub fn new(id: EntityId, req: EntitySpawnRequest, has_position: bool) -> Self {
+        let (default_hp, default_hitbox) = match req.kind {
+            EntityKind::Enemy => (2, Hitbox::centered(6, 6)),
+            EntityKind::Interaction => (1, Hitbox::centered(7, 7)),
+            EntityKind::Part => (1, Hitbox::centered(6, 6)),
+            EntityKind::Pickup => (1, Hitbox::centered(5, 5)),
+            EntityKind::Projectile => (1, Hitbox::centered(4, 4)),
+            EntityKind::Particle => (1, Hitbox::ZERO),
+        };
+        Self {
+            id,
+            kind: req.kind,
+            game: req.game,
+            rom_id: req.rom_id,
+            subid: req.subid,
+            var03: req.var03,
+            home_room: req.home_room,
+            pos: req.pos,
+            prev_pos: req.pos,
+            vel_x: 0,
+            vel_y: 0,
+            z_subpx: 0,
+            vel_z: 0,
+            facing: req.facing,
+            hp: default_hp,
+            max_hp: default_hp,
+            invuln_timer: 0,
+            knockback_timer: 0,
+            state: 0,
+            substate: 0,
+            timer: 0,
+            anim_frame: 0,
+            hitbox: default_hitbox,
+            flags: req.flags,
+            has_position,
+            alive: true,
+            custom: [0; 4],
+        }
+    }
+
+    /// Interpolated world pixel position `(x, y)` for high-refresh-rate rendering.
+    pub fn interpolated_pos(&self, alpha: f32) -> (f32, f32) {
+        let (x0, y0) = self.prev_pos.to_pixels_f32();
+        let (x1, y1) = self.pos.to_pixels_f32();
+        (x0 + (x1 - x0) * alpha, y0 + (y1 - y0) * alpha)
+    }
+
+    /// Returns the room currently containing this entity's center.
+    pub fn current_room(&self, region: WorldRegion) -> RoomCoord {
+        let (rw, rh) = region.room_pixel_size();
+        let col = self.pos.pixel_x().div_euclid(rw).clamp(0, 15) as u8;
+        let row = self.pos.pixel_y().div_euclid(rh).clamp(0, 15) as u8;
+        RoomCoord::new(col, row)
+    }
+
+    /// Returns true if this entity is a combat-targetable enemy (excluding `0x59` item-drop spawners).
+    pub const fn is_damageable_enemy(&self) -> bool {
+        matches!(self.kind, EntityKind::Enemy) && self.rom_id != 0x59 && self.has_position
+    }
+
+    /// Standard Capcom-style damage helper: applies HP loss, invulnerability frames, and knockback.
+    /// Returns `true` if the hit was fatal (`hp <= 0`).
+    pub fn apply_damage(&mut self, dmg: DamageEvent) -> bool {
+        if self.invuln_timer > 0 || !self.alive {
+            return false;
+        }
+        self.hp -= dmg.amount;
+        self.invuln_timer = 16;
+        self.knockback_timer = 10;
+        self.vel_x = dmg.knockback_vx;
+        self.vel_y = dmg.knockback_vy;
+        if self.hp <= 0 {
+            self.alive = false;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Read-only context passed into every `EntityBehavior` callback during a 60 Hz tick.
+pub struct SimContext<'a> {
+    pub tick: u64,
+    pub region: WorldRegion,
+    pub link: &'a LinkState,
+    pub world: &'a dyn CollisionWorld,
+}
+
+/// Behavior hook implemented by individual enemy AI, NPCs, parts, pickups, and projectiles.
+pub trait EntityBehavior: Send + Sync {
+    /// Called once immediately after an entity is spawned into `WorldSim`.
+    fn on_spawn(&self, _entity: &mut Entity, _ctx: &SimContext<'_>) {}
+
+    /// Advances the entity by one deterministic 60 Hz tick.
+    fn step(&self, entity: &mut Entity, ctx: &SimContext<'_>, events: &mut Vec<SimEvent>);
+
+    /// Called when the entity takes damage (e.g., Link's sword or projectile).
+    fn on_damaged(&self, entity: &mut Entity, dmg: DamageEvent, _events: &mut Vec<SimEvent>) {
+        entity.apply_damage(dmg);
+    }
+}
+
+/// Default idle/knockback fallback behavior for ROM entities whose bespoke AI isn't registered yet.
+struct DefaultBehavior;
+
+impl EntityBehavior for DefaultBehavior {
+    fn step(&self, entity: &mut Entity, ctx: &SimContext<'_>, _events: &mut Vec<SimEvent>) {
+        entity.timer = entity.timer.wrapping_add(1);
+        entity.anim_frame = ((entity.timer / 16) & 1) as u8;
+
+        if entity.knockback_timer > 0 {
+            entity.knockback_timer -= 1;
+            let next_x = entity.pos.x_subpx + entity.vel_x;
+            let next_y = entity.pos.y_subpx + entity.vel_y;
+            if ctx.world.collision_at_world_px(next_x >> 8, entity.pos.pixel_y()) == 0 {
+                entity.pos.x_subpx = next_x;
+            }
+            if ctx.world.collision_at_world_px(entity.pos.pixel_x(), next_y >> 8) == 0 {
+                entity.pos.y_subpx = next_y;
+            }
+            if entity.knockback_timer == 0 {
+                entity.vel_x = 0;
+                entity.vel_y = 0;
+            }
+        }
+    }
+}
+
+/// Dispatch registry mapping `(Option<GameId>, EntityKind, rom_id)` to concrete `EntityBehavior`
+/// implementations. Game-specific entries override shared cross-game entries.
+pub struct BehaviorRegistry {
+    behaviors: HashMap<(Option<GameId>, EntityKind, u8), Box<dyn EntityBehavior>>,
+    fallback: DefaultBehavior,
+}
+
+impl Default for BehaviorRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BehaviorRegistry {
+    pub fn new() -> Self {
+        Self {
+            behaviors: HashMap::new(),
+            fallback: DefaultBehavior,
+        }
+    }
+
+    /// Registers a shared behavior that applies to both Oracle of Seasons and Oracle of Ages.
+    pub fn register_shared(
+        &mut self,
+        kind: EntityKind,
+        rom_id: u8,
+        behavior: impl EntityBehavior + 'static,
+    ) {
+        self.behaviors
+            .insert((None, kind, rom_id), Box::new(behavior));
+    }
+
+    /// Registers a game-specific behavior overriding any shared handler for `(game, kind, rom_id)`.
+    pub fn register_for_game(
+        &mut self,
+        game: GameId,
+        kind: EntityKind,
+        rom_id: u8,
+        behavior: impl EntityBehavior + 'static,
+    ) {
+        self.behaviors
+            .insert((Some(game), kind, rom_id), Box::new(behavior));
+    }
+
+    /// Resolves the active behavior for an entity (game-specific -> shared -> fallback).
+    pub fn resolve(&self, entity: &Entity) -> &dyn EntityBehavior {
+        if let Some(b) = self
+            .behaviors
+            .get(&(Some(entity.game), entity.kind, entity.rom_id))
+        {
+            return b.as_ref();
+        }
+        if let Some(b) = self.behaviors.get(&(None, entity.kind, entity.rom_id)) {
+            return b.as_ref();
+        }
+        &self.fallback
+    }
+}

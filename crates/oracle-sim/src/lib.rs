@@ -1,6 +1,16 @@
 //! Deterministic 60 Hz fixed-timestep gameplay simulation (headless-testable, zero GPU deps):
 //! Link physics, quadrant tile collision with classic 2D Zelda corner-nudging, warp detection,
-//! framed cave/house overlay sessions, and the day/night ambient clock.
+//! framed cave/house overlay sessions, multi-room `Entity` / `WorldSim` simulation, and the
+//! day/night ambient clock.
+
+pub mod entity;
+pub mod world_sim;
+
+pub use entity::{
+    BehaviorRegistry, DamageEvent, DamageSource, Entity, EntityBehavior, EntityId, EntityKind,
+    EntitySpawnRequest, Hitbox, SimContext, SimEvent,
+};
+pub use world_sim::{RoomObjectProvider, WorldSim};
 
 use oracle_rom::sprites::Facing;
 use oracle_rom::warps::{ResolvedWarp, WarpTrigger};
@@ -76,6 +86,10 @@ pub struct LinkState {
     pub walk_timer: u32,
     pub moving: bool,
     pub sword_timer: u8,
+    pub invuln_timer: u8,
+    pub knockback_timer: u8,
+    pub knockback_vx: i32,
+    pub knockback_vy: i32,
     pub warp_cooldown: u8,
     pub hearts_quarter: u8,
     pub max_hearts_quarter: u8,
@@ -92,6 +106,10 @@ impl LinkState {
             walk_timer: 0,
             moving: false,
             sword_timer: 0,
+            invuln_timer: 0,
+            knockback_timer: 0,
+            knockback_vx: 0,
+            knockback_vy: 0,
             warp_cooldown: 20,
             hearts_quarter: 12,     // 3 full hearts
             max_hearts_quarter: 12, // 3 heart containers
@@ -128,6 +146,33 @@ impl LinkState {
         ((lx / 16) as u8, (ly / 16) as u8)
     }
 
+    /// Returns Link's active Wooden Sword hitbox during the swing window (`sword_timer` in `3..=12`),
+    /// matching the 3-phase 90-degree sweep arc.
+    pub fn sword_hitbox(&self) -> Option<(WorldPos, Hitbox)> {
+        if !(3..=12).contains(&self.sword_timer) {
+            return None;
+        }
+        let hb = match self.facing {
+            Facing::Up => Hitbox { offset_x: 0, offset_y: -13, half_w: 9, half_h: 7 },
+            Facing::Down => Hitbox { offset_x: 0, offset_y: 13, half_w: 9, half_h: 7 },
+            Facing::Left => Hitbox { offset_x: -13, offset_y: 1, half_w: 7, half_h: 9 },
+            Facing::Right => Hitbox { offset_x: 13, offset_y: 1, half_w: 7, half_h: 9 },
+        };
+        Some((self.pos, hb))
+    }
+
+    /// Applies damage & knockback to Link if he is not currently invulnerable.
+    pub fn apply_damage(&mut self, quarter_hearts: u8, knockback_vx: i32, knockback_vy: i32) {
+        if self.invuln_timer > 0 {
+            return;
+        }
+        self.hearts_quarter = self.hearts_quarter.saturating_sub(quarter_hearts);
+        self.invuln_timer = 45;
+        self.knockback_timer = 10;
+        self.knockback_vx = knockback_vx;
+        self.knockback_vy = knockback_vy;
+    }
+
     /// Advances Link by one deterministic 60 Hz tick with quadrant collision & classic 2D Zelda
     /// corner-nudging.
     pub fn step(&mut self, input: PlayerInput, world: &impl CollisionWorld) {
@@ -135,6 +180,26 @@ impl LinkState {
 
         if self.warp_cooldown > 0 {
             self.warp_cooldown -= 1;
+        }
+        if self.invuln_timer > 0 {
+            self.invuln_timer -= 1;
+        }
+        if self.knockback_timer > 0 {
+            self.knockback_timer -= 1;
+            let next_x = self.pos.x_subpx + self.knockback_vx;
+            if !collides_hitbox(next_x, self.pos.y_subpx, world) {
+                self.pos.x_subpx = next_x;
+            }
+            let next_y = self.pos.y_subpx + self.knockback_vy;
+            if !collides_hitbox(self.pos.x_subpx, next_y, world) {
+                self.pos.y_subpx = next_y;
+            }
+            if self.knockback_timer == 0 {
+                self.knockback_vx = 0;
+                self.knockback_vy = 0;
+            }
+            self.moving = false;
+            return;
         }
         if self.sword_timer > 0 {
             self.sword_timer -= 1;
@@ -481,5 +546,115 @@ mod tests {
         let (night_rgb, night_dark) = clk.lighting_params();
         assert!(night_dark > 0.7);
         assert!(night_rgb[2] > night_rgb[0]);
+    }
+
+    #[test]
+    fn world_sim_streams_rooms_and_resolves_sword_combat() {
+        use oracle_rom::objects::{
+            EnemySpawnFlags, EventPhase, ObjectKind, ObjectPosition, RoomObjectList,
+            RoomObjectSpawn,
+        };
+        use oracle_rom::{BankAddr, GameId};
+
+        struct MockProvider;
+        impl RoomObjectProvider for MockProvider {
+            fn game_id(&self) -> GameId {
+                GameId::Seasons
+            }
+            fn room_objects(&self, room: RoomCoord) -> Option<RoomObjectList> {
+                let mut spawns = Vec::new();
+                if room == RoomCoord::new(0, 0) {
+                    spawns.push(RoomObjectSpawn {
+                        kind: ObjectKind::Enemy,
+                        id: 0x09, // Octorok
+                        subid: 0x00,
+                        var03: None,
+                        position: ObjectPosition::Exact { x: 48, y: 32 },
+                        flags: EnemySpawnFlags::default(),
+                        condition_mask: 0xFF,
+                        event_phase: EventPhase::Always,
+                        source_opcode: 0xF7,
+                    });
+                } else if room == RoomCoord::new(1, 0) {
+                    spawns.push(RoomObjectSpawn {
+                        kind: ObjectKind::Enemy,
+                        id: 0x10,
+                        subid: 0x00,
+                        var03: None,
+                        position: ObjectPosition::Random { count: 2 },
+                        flags: EnemySpawnFlags::default(),
+                        condition_mask: 0xFF,
+                        event_phase: EventPhase::Always,
+                        source_opcode: 0xF6,
+                    });
+                }
+                Some(RoomObjectList {
+                    group: 0,
+                    room_id: room.to_room_index(),
+                    stream_addr: BankAddr::new(0x11, 0x4000),
+                    spawns,
+                })
+            }
+        }
+
+        struct RewardOnDeathBehavior;
+        impl EntityBehavior for RewardOnDeathBehavior {
+            fn step(&self, _entity: &mut Entity, _ctx: &SimContext<'_>, _events: &mut Vec<SimEvent>) {}
+            fn on_damaged(
+                &self,
+                entity: &mut Entity,
+                dmg: DamageEvent,
+                events: &mut Vec<SimEvent>,
+            ) {
+                if entity.apply_damage(dmg) {
+                    events.push(SimEvent::GiveLinkRupees(5));
+                }
+            }
+        }
+
+        let region = WorldRegion::Holodrum(oracle_world::Season::Spring);
+        let mut sim = WorldSim::new();
+        sim.registry
+            .register_shared(EntityKind::Enemy, 0x09, RewardOnDeathBehavior);
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(36, 32));
+        link.facing = Facing::Right;
+
+        // Stream two neighboring rooms simultaneously (true widescreen active window!).
+        sim.sync_active_rooms(
+            region,
+            &[RoomCoord::new(0, 0), RoomCoord::new(1, 0)],
+            0,
+            &link,
+            &MockProvider,
+            &OpenWorld,
+        );
+        assert_eq!(sim.active_room_count(), 2);
+        assert_eq!(sim.entities().len(), 3); // 1 exact Octorok + 2 random enemies in neighbor room
+
+        // Swing twice to defeat the 2-HP Octorok right in front of Link.
+        for swing in 0..2 {
+            let input = PlayerInput { action_a: true, ..Default::default() };
+            sim.step(&mut link, input, region, &OpenWorld);
+            for _ in 0..16 {
+                sim.step(&mut link, PlayerInput::default(), region, &OpenWorld);
+            }
+            if swing == 0 {
+                assert_eq!(sim.entities().len(), 3);
+            }
+        }
+
+        assert_eq!(sim.entities().len(), 2); // Octorok defeated, neighbor room's 2 enemies still alive
+        assert_eq!(link.rupees, 5);
+
+        // Despawn room (1, 0) from window -> its 2 enemies leave cleanly.
+        sim.sync_active_rooms(
+            region,
+            &[RoomCoord::new(0, 0)],
+            0,
+            &link,
+            &MockProvider,
+            &OpenWorld,
+        );
+        assert_eq!(sim.entities().len(), 0);
     }
 }
