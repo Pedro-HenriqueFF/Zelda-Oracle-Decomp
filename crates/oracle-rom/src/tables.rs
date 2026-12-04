@@ -23,6 +23,8 @@ pub struct RomTableSpec {
     pub animation_gfx_table: BankAddr,
     pub warp_sources_table: BankAddr,
     pub warp_destinations_table: BankAddr,
+    /// Bank 01 per-collision-group table of doorway/cave/stairs metatile IDs (`01:60E8` S / `01:6238` A).
+    pub warp_tile_table: BankAddr,
     /// Per-group table of 8 pointers to 256-entry room object stream pointer tables.
     pub object_group_table: BankAddr,
     /// ROM bank containing the room object data streams (Seasons: `0x11`, Ages: `0x12`).
@@ -111,6 +113,7 @@ pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
     animation_gfx_table: BankAddr::new(0x04, 0x5A48),
     warp_sources_table: BankAddr::new(0x04, 0x7457),
     warp_destinations_table: BankAddr::new(0x04, 0x6D4E),
+    warp_tile_table: BankAddr::new(0x01, 0x60E8),
     object_group_table: BankAddr::new(0x11, 0x5B3B),
     object_data_bank: 0x11,
     base_palette_header: 0x0F,
@@ -164,6 +167,7 @@ pub const AGES_TABLES: RomTableSpec = RomTableSpec {
     animation_gfx_table: BankAddr::new(0x04, 0x5BE9),
     warp_sources_table: BankAddr::new(0x04, 0x759E),
     warp_destinations_table: BankAddr::new(0x04, 0x6F5B),
+    warp_tile_table: BankAddr::new(0x01, 0x6238),
     object_group_table: BankAddr::new(0x15, 0x432B),
     object_data_bank: 0x12,
     base_palette_header: 0x0F,

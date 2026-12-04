@@ -265,8 +265,8 @@ fn wooden_sword_cuts_rom_bushes_grass_and_flowers_and_spawns_pickups_in_both_rom
                     }
                 }
 
-                // Step 30 more ticks to ensure leaf particles expire cleanly.
-                for _ in 0..30 {
+                // Step 36 more ticks to ensure 32-tick 8-frame leaf particles expire cleanly.
+                for _ in 0..36 {
                     sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
                 }
                 assert!(
@@ -707,4 +707,466 @@ fn simulation_is_strictly_deterministic_for_identical_inputs() {
     };
 
     assert_eq!(run(), run(), "WorldSim must be 100% deterministic at 60 Hz");
+}
+
+#[test]
+fn random_spawns_respect_terrain_and_offscreen_exact_spawns_do_not_spill() {
+    use oracle_rom::objects::{load_room_objects, RoomObjectList};
+    use oracle_sim::RoomObjectProvider;
+
+    struct SingleRomProvider<'a> {
+        rom: &'a OracleRom,
+        group: u8,
+    }
+    impl RoomObjectProvider for SingleRomProvider<'_> {
+        fn game_id(&self) -> GameId {
+            self.rom.game_id()
+        }
+        fn room_objects(&self, room: RoomCoord) -> Option<RoomObjectList> {
+            load_room_objects(self.rom, self.group, room.to_room_index()).ok()
+        }
+    }
+
+    let seasons = load_both_roms()
+        .into_iter()
+        .find(|r| r.game_id() == GameId::Seasons)
+        .expect("Seasons ROM required");
+    let region = WorldRegion::Holodrum(Season::Spring);
+    let data = RomSimProvider::new(&seasons);
+    let provider = SingleRomProvider { rom: &seasons, group: 0 };
+
+    // Load actual ROM layouts + collisions for rA7 (off-screen Interaction 0xA5 at y=248) and
+    // rB8 (Gnarled Root Lake with $F6 River Zora Enemy 0x08).
+    let room_a7 = RoomCoord::from_room_index(0xA7);
+    let room_b8 = RoomCoord::from_room_index(0xB8);
+    let mut world = TestTileWorld::new(region);
+    for coord in [room_a7, room_b8] {
+        let rid = coord.to_room_index();
+        let ts_id = oracle_rom::world_data::load_room_tileset_id(&seasons, 0, rid).unwrap();
+        let ts = oracle_rom::world_data::load_tileset(&seasons, ts_id, 0).unwrap();
+        let layout =
+            oracle_rom::world_data::load_room_layout(&seasons, ts.header.layout_group, rid)
+                .unwrap();
+        for row in 0..layout.height {
+            for col in 0..layout.width {
+                let tid = layout.get(col, row);
+                world.set_tile(
+                    coord,
+                    col as u8,
+                    row as u8,
+                    tid,
+                    ts.metatiles[usize::from(tid)].collision,
+                );
+            }
+        }
+    }
+
+    let mut sim = WorldSim::new();
+    let link = LinkState::spawn_at(WorldPos::from_pixels(
+        i32::from(room_b8.col) * 160 + 80,
+        i32::from(room_b8.row) * 128 + 64,
+    ));
+    sim.sync_active_rooms_with_data(region, &[room_a7, room_b8], 0, &link, &provider, &world, &data);
+
+    // 1. rA7 Interaction 0xA5 (pos y=248 >= 128) must NOT be marked has_position (no neighbor spill).
+    for ent in sim.entities().iter().filter(|e| e.home_room == room_a7) {
+        assert!(
+            !ent.has_position,
+            "off-screen spawn in rA7 (y=248) must stay hidden, not spill into rB7"
+        );
+    }
+
+    // 2. rB8 River Zoras (Enemy 0x08) must spawn strictly on water tiles (tile_id >= 0xFA).
+    let zoras: Vec<_> = sim
+        .entities()
+        .iter()
+        .filter(|e| e.home_room == room_b8 && e.kind == EntityKind::Enemy && e.rom_id == 0x08)
+        .collect();
+    assert!(!zoras.is_empty(), "Gnarled Root Lake (rB8) should spawn River Zoras");
+    for z in zoras {
+        let (_, _, _, tid) = world
+            .tile_at_world_px(z.pos.pixel_x(), z.pos.pixel_y())
+            .expect("River Zora must be on a valid rB8 tile");
+        assert!(
+            tid >= 0xFA,
+            "River Zora spawned on non-water tile 0x{tid:02X} at ({}, {})",
+            z.pos.pixel_x(),
+            z.pos.pixel_y()
+        );
+    }
+}
+
+#[test]
+fn link_can_enter_horon_and_lynna_houses_and_shops_in_both_roms() {
+    use oracle_rom::warps::{is_warp_door_tile, load_room_warps};
+    use oracle_sim::check_warp_trigger_with_world;
+
+    for rom in load_both_roms() {
+        let region = overworld_region(rom.game_id());
+        let data = RomSimProvider::new(&rom);
+        // Test an AnyDoorTile shop room AND a multi-door Tile room in both ROMs:
+        // Seasons: rE8 (Horon Shop, AnyDoorTile -> g3 r91 0xFF) and rF9 (Horon SE, Tile -> g3 rA4/rA5)
+        // Ages:    r58 (Lynna Shop, AnyDoorTile -> g2 rEE 0xFF) and r68 (Lynna, Tile -> g2 r5E 0xF2/0xF6)
+        let test_rooms: [u8; 2] = match rom.game_id() {
+            GameId::Seasons => [0xE8, 0xF9],
+            GameId::Ages => [0x58, 0x68],
+        };
+
+        for rid in test_rooms {
+            let coord = RoomCoord::from_room_index(rid);
+            let ts_id = oracle_rom::world_data::load_room_tileset_id(&rom, 0, rid).unwrap();
+            let ts = oracle_rom::world_data::load_tileset(&rom, ts_id, 0).unwrap();
+            let layout =
+                oracle_rom::world_data::load_room_layout(&rom, ts.header.layout_group, rid)
+                    .unwrap();
+            let warps = load_room_warps(&rom, 0, rid).unwrap();
+            assert!(!warps.is_empty(), "{}: room 0x{rid:02X} must have warps", rom.game_id());
+
+            let mut world = TestTileWorld::new(region);
+            let mut any_door_pos = None;
+            for row in 0..layout.height {
+                for col in 0..layout.width {
+                    let tid = layout.get(col, row);
+                    world.set_tile(
+                        coord,
+                        col as u8,
+                        row as u8,
+                        tid,
+                        ts.metatiles[usize::from(tid)].collision,
+                    );
+                    if any_door_pos.is_none() && is_warp_door_tile(&rom, 0, tid).unwrap() {
+                        any_door_pos = Some((col as i32, row as i32));
+                    }
+                }
+            }
+            // If the room uses explicit `Tile` warps, target the first indoor `Tile` doorway;
+            // otherwise (`AnyDoorTile`), target the room's doorway tile from Bank `01`.
+            let (dc, dr) = warps
+                .iter()
+                .find_map(|w| match w.trigger {
+                    oracle_rom::warps::WarpTrigger::Tile { col, row } if w.is_indoor_cave() => {
+                        Some((i32::from(col), i32::from(row)))
+                    }
+                    _ => None,
+                })
+                .or(any_door_pos)
+                .unwrap_or_else(|| {
+                    panic!("{}: no doorway tile found in room 0x{rid:02X}", rom.game_id())
+                });
+
+            // Place Link just below the doorway and walk Up straight into the door!
+            let start_x = i32::from(coord.col) * 160 + dc * 16 + 8;
+            let start_y = i32::from(coord.row) * 128 + (dr + 1) * 16 + 6;
+            let mut link = LinkState::spawn_at(WorldPos::from_pixels(start_x, start_y));
+            link.warp_cooldown = 0;
+            link.facing = Facing::Up;
+
+            let mut triggered = None;
+            for _ in 0..35 {
+                link.step(
+                    PlayerInput {
+                        up: true,
+                        ..Default::default()
+                    },
+                    &world,
+                );
+                if let Some(w) =
+                    check_warp_trigger_with_world(&link, region, &warps, &world, &data)
+                {
+                    triggered = Some(w);
+                    break;
+                }
+            }
+            let warp = triggered.unwrap_or_else(|| {
+                panic!(
+                    "{}: Link walking Up into door ({dc},{dr}) of room 0x{rid:02X} failed to trigger warp (final local pos=({},{}))",
+                    rom.game_id(),
+                    link.pos.pixel_x().rem_euclid(160),
+                    link.pos.pixel_y().rem_euclid(128),
+                )
+            });
+
+            // Verify spawn_pixels decodes 0xFF / 0xF_ sentinels cleanly inside the destination room!
+            let (sx, sy) = warp.spawn_pixels(160, 128);
+            assert!(
+                (8..152).contains(&sx) && (8..116).contains(&sy),
+                "{}: room 0x{rid:02X} warp spawn ({sx}, {sy}) out of interior bounds (raw col={}, row={})",
+                rom.game_id(),
+                warp.dest_col,
+                warp.dest_row
+            );
+
+            // Now enter the ACTUAL destination interior room with its real ROM tileset, `$DB00`
+            // collisions, and exit warps, and verify Link can walk Down cleanly back outside!
+            let dest_region = WorldRegion::Indoors {
+                game: rom.game_id(),
+                group: warp.dest_group,
+            };
+            let dest_ts_id =
+                oracle_rom::world_data::load_room_tileset_id(&rom, warp.dest_group, warp.dest_room)
+                    .unwrap();
+            let dest_ts = oracle_rom::world_data::load_tileset(&rom, dest_ts_id, 0).unwrap();
+            let dest_layout = oracle_rom::world_data::load_room_layout(
+                &rom,
+                dest_ts.header.layout_group,
+                warp.dest_room,
+            )
+            .unwrap();
+            let dest_warps = load_room_warps(&rom, warp.dest_group, warp.dest_room).unwrap();
+            let mut dest_world = TestTileWorld::new(dest_region);
+            let local_origin = RoomCoord::new(0, 0);
+            for row in 0..dest_layout.height {
+                for col in 0..dest_layout.width {
+                    let tid = dest_layout.get(col, row);
+                    dest_world.set_tile(
+                        local_origin,
+                        col as u8,
+                        row as u8,
+                        tid,
+                        dest_ts.metatiles[usize::from(tid)].collision,
+                    );
+                }
+            }
+            let mut cave_link = LinkState::spawn_at(WorldPos::from_pixels(sx, sy));
+            cave_link.warp_cooldown = 0;
+            cave_link.facing = Facing::Down;
+            let mut exited = false;
+            for _ in 0..35 {
+                cave_link.step_with_tiles(
+                    PlayerInput {
+                        down: true,
+                        ..Default::default()
+                    },
+                    &dest_world,
+                );
+                if check_warp_trigger_with_world(
+                    &cave_link,
+                    dest_region,
+                    &dest_warps,
+                    &dest_world,
+                    &data,
+                )
+                .is_some()
+                {
+                    exited = true;
+                    break;
+                }
+            }
+            assert!(
+                exited,
+                "{}: Link walking Down from ({sx},{sy}) inside g{} r{:02X} failed to exit (final pos=({},{}))",
+                rom.game_id(),
+                warp.dest_group,
+                warp.dest_room,
+                cave_link.pos.pixel_x(),
+                cave_link.pos.pixel_y()
+            );
+
+            // Verify shop interiors populate live ROM objects (shopkeepers/counters) in local space.
+            if (rom.game_id() == GameId::Seasons && rid == 0xE8)
+                || (rom.game_id() == GameId::Ages && rid == 0x58)
+            {
+                let objs =
+                    oracle_rom::objects::load_room_objects(&rom, warp.dest_group, warp.dest_room)
+                        .unwrap();
+                assert!(
+                    !objs.spawns.is_empty(),
+                    "{}: shop interior g{} r{:02X} must have ROM NPC/object spawns",
+                    rom.game_id(),
+                    warp.dest_group,
+                    warp.dest_room
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn water_blocks_shoreline_pit_recovers_and_cliff_ledge_hops_one_way() {
+    let region = WorldRegion::Holodrum(Season::Spring);
+    let room = RoomCoord::new(0, 0);
+
+    // 1. Deep water (`0xFD`) blocks Link while shallow puddle (`0xFA`) stays wadeable.
+    let mut water_world = TestTileWorld::new(region);
+    water_world.set_tile(room, 4, 3, 0xFA, 0x00); // shallow puddle
+    water_world.set_tile(room, 5, 3, 0xFD, 0x00); // deep water
+    let mut link = LinkState::spawn_at(WorldPos::from_pixels(3 * 16 + 8, 3 * 16 + 8));
+    for _ in 0..45 {
+        link.step_with_tiles(
+            PlayerInput {
+                right: true,
+                ..Default::default()
+            },
+            &water_world,
+        );
+    }
+    assert!(
+        link.pos.pixel_x() >= 4 * 16 + 4,
+        "Link should wade cleanly across shallow puddle 0xFA, got x={}",
+        link.pos.pixel_x()
+    );
+    assert!(
+        link.pos.pixel_x() < 5 * 16,
+        "Link must stop at deep water 0xFD shoreline (x < 80), got x={}",
+        link.pos.pixel_x()
+    );
+
+    // 2. Pit (`0xF3`) triggers fall timer -> 2 quarter-hearts damage -> recovery to `last_safe_pos`.
+    let mut pit_world = TestTileWorld::new(region);
+    pit_world.set_tile(room, 4, 3, 0xF3, 0x00);
+    let mut pit_link = LinkState::spawn_at(WorldPos::from_pixels(3 * 16 + 8, 3 * 16 + 8));
+    let start_hearts = pit_link.hearts_quarter;
+    let mut saw_falling = false;
+    for _ in 0..40 {
+        pit_link.step_with_tiles(
+            PlayerInput {
+                right: !saw_falling,
+                ..Default::default()
+            },
+            &pit_world,
+        );
+        if pit_link.pit_fall_timer > 0 {
+            saw_falling = true;
+        }
+    }
+    assert!(saw_falling, "stepping onto pit 0xF3 must trigger pit_fall_timer");
+    assert_eq!(pit_link.pit_fall_timer, 0, "pit recovery should finish within 40 ticks");
+    assert_eq!(
+        pit_link.hearts_quarter,
+        start_hearts - 2,
+        "falling in a pit must deal exactly 1/2 heart (2 quarter-hearts)"
+    );
+    assert!(
+        pit_link.pos.pixel_x() < 4 * 16,
+        "pit recovery must return Link to safe ground before the hole, got x={}",
+        pit_link.pos.pixel_x()
+    );
+
+    // 3. One-way cliff ledge (`0x10`): pushing Up is blocked; pushing Down hops airborne over it.
+    let mut ledge_world = TestTileWorld::new(region);
+    ledge_world.set_tile(room, 4, 3, 0x20, 0x10);
+    // Test pushing Up from below the ledge -> strictly blocked!
+    let mut up_link = LinkState::spawn_at(WorldPos::from_pixels(4 * 16 + 8, 4 * 16 + 8));
+    for _ in 0..30 {
+        up_link.step_with_tiles(
+            PlayerInput {
+                up: true,
+                ..Default::default()
+            },
+            &ledge_world,
+        );
+    }
+    assert!(
+        up_link.pos.pixel_y() >= 4 * 16,
+        "pushing Up against 0x10 ledge must stay below row 3 (y >= 64), got y={}",
+        up_link.pos.pixel_y()
+    );
+    assert_eq!(up_link.z_subpx, 0);
+
+    // Test pushing Down from above the ledge -> hops into row 4 with z_subpx > 0!
+    let mut down_link = LinkState::spawn_at(WorldPos::from_pixels(4 * 16 + 8, 2 * 16 + 8));
+    let mut max_z = 0i32;
+    for _ in 0..45 {
+        down_link.step_with_tiles(
+            PlayerInput {
+                down: true,
+                ..Default::default()
+            },
+            &ledge_world,
+        );
+        max_z = max_z.max(down_link.z_subpx);
+    }
+    assert!(max_z > 0, "hopping down a 0x10 cliff ledge must lift Link airborne (z > 0)");
+    assert!(
+        down_link.pos.pixel_y() >= 4 * 16,
+        "cliff-ledge hop must land Link cleanly below row 3 (y >= 64), got y={}",
+        down_link.pos.pixel_y()
+    );
+}
+
+#[test]
+fn wooden_shield_deflects_projectiles_and_blocks_enemies_and_zero_hearts_respawns() {
+    for rom in load_both_roms() {
+        let region = overworld_region(rom.game_id());
+        let data = RomSimProvider::new(&rom);
+        let world = TestTileWorld::new(region);
+        let room = RoomCoord::new(0, 0);
+
+        // 1. Raised Wooden Shield (`action_b`) deflects an incoming Octorok rock with 0 damage & SFX 0x58.
+        let mut sim = WorldSim::new();
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(48, 64));
+        link.facing = Facing::Right;
+        let start_hearts = link.hearts_quarter;
+        sim.spawn_entity_with_data(
+            EntitySpawnRequest {
+                kind: EntityKind::Projectile,
+                game: rom.game_id(),
+                rom_id: PART_OCTOROK_ROCK,
+                subid: 0,
+                var03: 0,
+                home_room: room,
+                pos: WorldPos::from_pixels(62, 64),
+                facing: Facing::Left,
+                flags: EnemySpawnFlags::default(),
+            },
+            region,
+            &link,
+            &world,
+            &data,
+        );
+        let mut saw_clink = false;
+        for _ in 0..20 {
+            let events = sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    action_b: true,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &data,
+            );
+            if events.iter().any(|e| matches!(e, SimEvent::PlaySfx(0x58))) {
+                saw_clink = true;
+            }
+        }
+        assert!(
+            saw_clink,
+            "{}: Wooden Shield must emit PlaySfx(0x58) when deflecting an Octorok rock",
+            rom.game_id()
+        );
+        assert_eq!(
+            link.hearts_quarter, start_hearts,
+            "{}: Wooden Shield must block all projectile damage",
+            rom.game_id()
+        );
+        assert!(
+            !sim.entities().iter().any(|e| e.kind == EntityKind::Projectile),
+            "{}: deflected Octorok rock must despawn",
+            rom.game_id()
+        );
+
+        // 2. Lethal damage triggers 0-heart death spin and respawns Link cleanly with full hearts.
+        let respawn = WorldPos::from_pixels(80, 64);
+        let mut dying_link = LinkState::spawn_at(respawn);
+        dying_link.pos = WorldPos::from_pixels(120, 96);
+        dying_link.apply_damage(dying_link.hearts_quarter, 0, 0);
+        assert_eq!(dying_link.hearts_quarter, 0);
+        assert!(dying_link.death_timer > 0);
+        for _ in 0..50 {
+            dying_link.step_with_tiles(PlayerInput::default(), &world);
+        }
+        assert_eq!(dying_link.death_timer, 0);
+        assert_eq!(
+            dying_link.hearts_quarter, dying_link.max_hearts_quarter,
+            "{}: respawn after 0 hearts must refill hearts",
+            rom.game_id()
+        );
+        assert_eq!(
+            dying_link.pos, respawn,
+            "{}: respawn after 0 hearts must return Link to respawn_pos",
+            rom.game_id()
+        );
+        assert!(dying_link.invuln_timer > 0);
+    }
 }

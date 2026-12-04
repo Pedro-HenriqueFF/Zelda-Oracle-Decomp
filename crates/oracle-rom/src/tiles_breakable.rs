@@ -137,8 +137,9 @@ pub fn lookup_breakable_tile(
 }
 
 /// Returns `(weapon_mask, probes)` for the Wooden Sword at `(facing, swing_phase)`:
-/// - `swing_phase` `0..=2` maps to `(windup 90° CCW, diagonal 45° CCW, full thrust)` matching
-///   `LinkSprites::sword_swing_frame` and `07:5f79` / `07:61fa`.
+/// - `swing_phase` `0..=2` maps to `(windup, diagonal, full thrust)` matching the real ROM
+///   `07:5D92` / `07:600E` sweep angles (`Up: [2,1,0]`, `Right: [0,1,2]`, `Down: [6,5,4]`,
+///   `Left: [0,7,6]`) and `07:5f79` / `07:61fa` probe offsets.
 /// - `swing_phase >= 3` returns all 3 sweep probes for the facing direction.
 pub fn wooden_sword_tile_probes(
     rom: &OracleRom,
@@ -155,13 +156,19 @@ pub fn wooden_sword_tile_probes(
         })
     };
 
-    let base = facing.index() * 2 + 6;
+    // Authentic `07:5D92` S / `07:600E` A 3-step sweep angles per facing direction.
+    let sweep: [usize; 3] = match facing {
+        Facing::Up => [2, 1, 0],
+        Facing::Right => [0, 1, 2],
+        Facing::Down => [6, 5, 4],
+        Facing::Left => [0, 7, 6],
+    };
     let probes = if swing_phase <= 2 {
-        let dir_idx = (base + usize::from(swing_phase)) % 8;
-        vec![read_dir(dir_idx)?]
+        vec![read_dir(sweep[usize::from(swing_phase)])?]
     } else {
-        (0..3)
-            .map(|p| read_dir((base + p) % 8))
+        sweep
+            .into_iter()
+            .map(read_dir)
             .collect::<Result<Vec<_>, _>>()?
     };
 

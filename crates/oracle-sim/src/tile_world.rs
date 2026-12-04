@@ -42,6 +42,9 @@ pub trait SimDataProvider {
     fn pickup_info(&self, subid: u8) -> Option<PickupInfo>;
     fn breakable_tile(&self, collision_group: u8, tile_id: u8) -> Option<BreakableTileRule>;
     fn sword_tile_probes(&self, facing: Facing, swing_phase: u8) -> (u16, Vec<SwordTileProbe>);
+    fn is_warp_door_tile(&self, _collision_group: u8, _tile_id: u8) -> bool {
+        false
+    }
 }
 
 /// Live ROM-backed `SimDataProvider` reading all stats, drops, breakable tile rules, and probes
@@ -99,6 +102,10 @@ impl SimDataProvider for RomSimProvider<'_> {
         wooden_sword_tile_probes(self.rom, facing, swing_phase)
             .unwrap_or_else(|_| (WOODEN_SWORD_WEAPON_MASK, default_sword_probes(facing, swing_phase)))
     }
+
+    fn is_warp_door_tile(&self, collision_group: u8, tile_id: u8) -> bool {
+        oracle_rom::warps::is_warp_door_tile(self.rom, collision_group, tile_id).unwrap_or(false)
+    }
 }
 
 /// Lightweight ROM-less `SimDataProvider` fallback used by pure unit tests or calls without an
@@ -120,7 +127,7 @@ impl SimDataProvider for DefaultSimProvider {
             _ => (2, 2, 6, 6),
         };
         Some(EnemyStatEntry {
-            gfx_id: 0,
+            gfx_id: 1,
             collision_mode: 0,
             collision_type_bit7: false,
             stat_idx: 0,

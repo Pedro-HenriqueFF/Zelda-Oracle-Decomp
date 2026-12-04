@@ -247,15 +247,24 @@ impl Entity {
     }
 
     /// Applies decoded Bank `3F` `EnemyStatEntry` values (HP, contact damage, collision radius)
-    /// directly onto this entity.
+    /// directly onto this entity. Non-visual spawner/controller enemies (`gfx_id == 0` with
+    /// `contact_damage == 0`, like `0x59`/`0x5A`) are kept passive.
     pub fn apply_enemy_stats(&mut self, stats: EnemyStatEntry) {
         let hp = i16::from(stats.health.max(1));
         self.hp = hp;
         self.max_hp = hp;
-        self.contact_damage = stats.contact_damage_quarter_hearts;
+        self.contact_damage = if stats.gfx_id == 0 {
+            0
+        } else {
+            stats.contact_damage_quarter_hearts
+        };
         let rx = i32::from(stats.collision_radius_x).max(3);
         let ry = i32::from(stats.collision_radius_y).max(3);
-        self.hitbox = Hitbox::centered(rx, ry);
+        self.hitbox = if stats.gfx_id == 0 {
+            Hitbox::ZERO
+        } else {
+            Hitbox::centered(rx, ry)
+        };
     }
 
     /// Returns true if this entity is a combat-targetable enemy (excluding `0x59` item-drop spawners).
@@ -322,18 +331,11 @@ impl EntityBehavior for DefaultBehavior {
     fn step(&self, entity: &mut Entity, ctx: &SimContext<'_>, _events: &mut Vec<SimEvent>) {
         entity.timer = entity.timer.wrapping_add(1);
 
-        // Any transient particle (`Interaction 0x00` leaves, rocks, grass, sparks, etc.) without a
-        // bespoke handler animates briefly in a small vertical arc and expires cleanly.
+        // Any transient particle (`Interaction 0x00` leaves, grass, sparks, etc.) without a
+        // bespoke handler plays its 8-frame (32-tick) OAM animation in place and expires cleanly.
         if entity.kind == EntityKind::Particle {
-            entity.anim_frame = (entity.timer / 6) as u8;
-            if entity.timer == 1 && entity.vel_z == 0 {
-                entity.vel_z = 192;
-            }
-            if entity.z_subpx > 0 || entity.vel_z > 0 {
-                entity.z_subpx = (entity.z_subpx + entity.vel_z).max(0);
-                entity.vel_z -= 24;
-            }
-            if entity.timer >= 24 {
+            entity.anim_frame = ((entity.timer - 1) / 4).min(7) as u8;
+            if entity.timer >= 32 {
                 entity.alive = false;
             }
             return;

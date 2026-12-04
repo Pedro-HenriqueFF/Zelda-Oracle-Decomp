@@ -1,7 +1,8 @@
-//! Unified Zelda Oracle Engine — Native PC Application (Phase 2 Polished).
+//! Unified Zelda Oracle Engine — Native PC Application.
 //! Hosts both Oracle of Seasons (AZ7E) and Oracle of Ages (AZ8E) with separate authentic campaigns,
-//! playable Link with authentic ROM walk/sword-swing/Wooden Sword sprites, quadrant collision &
-//! corner-nudging, living neighboring rooms, true widescreen, real ROM-tile border expansion,
+//! playable Link with authentic ROM walk/sword-swing/Wooden Sword sprites, exact SM83 `$DB00`
+//! collision & corner-nudging, water/pit/cliff-ledge physics, Wooden Shield blocking, living
+//! neighboring rooms & interior NPCs, true widescreen, real ROM-tile border expansion,
 //! authentic ROM-asset 4-corner HUD & in-game minimap, framed cave/house & menu overlays,
 //! deep Day/Night dynamic lighting, shoreline-mirrored water reflections, cumulus cloud shadows,
 //! dark Fog-of-War, and an optional CRT TV filter.
@@ -18,8 +19,8 @@ use egui::{
     TextureHandle, TextureOptions,
 };
 use oracle_render::{
-    region_for_group, FrameStats, LinkDrawInfo, PointLightGpu, SceneCompositor, VisualSettings,
-    WidescreenCamera, WorldRenderer, MAX_POINT_LIGHTS,
+    region_for_group, EntityDrawInfo, FrameStats, LinkDrawInfo, PointLightGpu, SceneCompositor,
+    VisualSettings, WidescreenCamera, WorldRenderer, MAX_POINT_LIGHTS,
 };
 use oracle_rom::objects::{load_room_objects, RoomObjectList};
 use oracle_rom::sprites::Facing;
@@ -27,8 +28,8 @@ use oracle_rom::ui_assets::{load_ingame_minimap, HudAssets};
 use oracle_rom::warps::WarpTrigger;
 use oracle_rom::{GameId, OracleRom, RomSet};
 use oracle_sim::{
-    check_warp_trigger, CaveOverlayState, DayNightClock, EntityKind, LinkState, PlayerInput,
-    RoomObjectProvider, SimulationClock, WorldPos, WorldSim,
+    check_warp_trigger_with_world, CaveOverlayState, DayNightClock, EntityKind, LinkState,
+    PlayerInput, RoomObjectProvider, RomSimProvider, SimEvent, SimulationClock, WorldPos, WorldSim,
 };
 use oracle_world::{active_rooms_for_rect, FogOfWar, RoomCoord, WorldRegion};
 use winit::application::ApplicationHandler;
@@ -146,6 +147,24 @@ impl RoomObjectProvider for RomObjectLookup<'_> {
 
     fn room_objects(&self, room: RoomCoord) -> Option<RoomObjectList> {
         load_room_objects(self.rom, self.group, room.to_room_index()).ok()
+    }
+}
+
+/// Maps `RoomCoord::new(0, 0)` to a single cave/house interior room so its entities live in
+/// room-local `(0..rw, 0..rh)` coordinates matching `CaveOverlayState::link`.
+struct SingleRoomObjectLookup<'a> {
+    rom: &'a OracleRom,
+    group: u8,
+    room_id: u8,
+}
+
+impl RoomObjectProvider for SingleRoomObjectLookup<'_> {
+    fn game_id(&self) -> GameId {
+        self.rom.game_id()
+    }
+
+    fn room_objects(&self, _room: RoomCoord) -> Option<RoomObjectList> {
+        load_room_objects(self.rom, self.group, self.room_id).ok()
     }
 }
 
@@ -390,9 +409,14 @@ impl OracleApp {
         }
         let input = self.sample_input();
 
+        let Some(rom) = self.roms.get(self.active_game).cloned() else {
+            return;
+        };
+        let sim_data = RomSimProvider::new(&rom);
+
         // Stream ROM room objects across the visible widescreen room window so neighboring rooms
-        // stay live before stepping the simulation.
-        if let (Some(gpu), Some(rom)) = (self.gpu.as_ref(), self.roms.get(self.active_game)) {
+        // stay live with authentic Bank 3F enemy stats before stepping the simulation.
+        if let Some(gpu) = self.gpu.as_ref() {
             let vis_rect = self
                 .camera
                 .visible_world_rect(gpu.config.width, gpu.config.height);
@@ -404,7 +428,7 @@ impl OracleApp {
                 None,
             );
             let provider = RomObjectLookup {
-                rom,
+                rom: &rom,
                 group: self.active_group,
             };
             let room_state = if self.active_game == GameId::Seasons && self.active_group == 0 {
@@ -412,17 +436,54 @@ impl OracleApp {
             } else {
                 0
             };
-            self.world_sim.sync_active_rooms(
+            self.world_sim.sync_active_rooms_with_data(
                 region,
                 &stream_rooms,
                 room_state,
                 &self.link,
                 &provider,
                 &col_view,
+                &sim_data,
+            );
+        }
+
+        // If a framed cave/house interior is open, ensure its GPU chunk is loaded and stream its
+        // authentic ROM interior NPCs/objects (shopkeepers, counters, enemies, props) in local space.
+        if let (Some(gpu), Some(cave)) = (self.gpu.as_mut(), self.cave_overlay.as_mut()) {
+            let _ = gpu.world_renderer.ensure_chunk(
+                &gpu.device,
+                &gpu.queue,
+                &rom,
+                cave.group,
+                0,
+                cave.room_id,
+            );
+            let cave_region = region_for_group(self.active_game, cave.group, 0);
+            let col_view = gpu.world_renderer.collision_view(
+                self.active_game,
+                cave.group,
+                0,
+                Some(cave.room_id),
+            );
+            let cave_provider = SingleRoomObjectLookup {
+                rom: &rom,
+                group: cave.group,
+                room_id: cave.room_id,
+            };
+            cave.world_sim.sync_active_rooms_with_data(
+                cave_region,
+                &[RoomCoord::new(0, 0)],
+                0,
+                &cave.link,
+                &cave_provider,
+                &col_view,
+                &sim_data,
             );
         }
 
         let mut render_alpha = 1.0f32;
+        let mut pending_tile_replacements: Vec<(RoomCoord, u8, u8, u8)> = Vec::new();
+        let mut pending_cave_tile_replacements: Vec<(u8, RoomCoord, u8, u8, u8)> = Vec::new();
         if !self.playable_mode {
             let pan_speed = (220.0 / self.camera.zoom.max(0.1)) * dt as f32;
             if input.up {
@@ -450,22 +511,56 @@ impl OracleApp {
                 render_alpha = self.sim_clock.advance(dt, |_| {
                     if let Some(cave) = self.cave_overlay.as_mut() {
                         let cave_region = region_for_group(active_game, cave.group, 0);
+                        let (_, cave_rh) = cave_region.room_pixel_size();
                         let col_view = gpu.world_renderer.collision_view(
                             active_game,
                             cave.group,
                             0,
                             Some(cave.room_id),
                         );
-                        cave.link.step(input, &col_view);
+                        let was_dying = cave.link.death_timer > 0;
+                        let cave_events = cave.world_sim.step_with_world(
+                            &mut cave.link,
+                            input,
+                            cave_region,
+                            &col_view,
+                            &sim_data,
+                        );
+                        for ev in cave_events {
+                            if let SimEvent::ReplaceTile {
+                                room,
+                                col,
+                                row,
+                                new_tile_id,
+                            } = ev
+                            {
+                                pending_cave_tile_replacements
+                                    .push((cave.group, room, col, row, new_tile_id));
+                            }
+                        }
+                        if was_dying && cave.link.death_timer == 0 {
+                            exit_cave_pos = Some(cave.return_pos);
+                        }
                         if let Some(chunk) =
                             gpu.world_renderer
                                 .get_chunk(active_game, cave.group, 0, cave.room_id)
                         {
-                            if check_warp_trigger(&cave.link, cave_region, &chunk.warps).is_some() {
+                            if check_warp_trigger_with_world(
+                                &cave.link,
+                                cave_region,
+                                &chunk.warps,
+                                &col_view,
+                                &sim_data,
+                            )
+                            .is_some()
+                            {
                                 exit_cave_pos = Some(cave.return_pos);
                             }
                         }
-                        if cave.link.warp_cooldown == 0 && cave.link.pos.pixel_y() >= 118 {
+                        if cave.link.warp_cooldown == 0
+                            && input.down
+                            && cave.link.pos.pixel_y() >= cave_rh - 14
+                        {
                             exit_cave_pos = Some(cave.return_pos);
                         }
                     } else {
@@ -475,8 +570,24 @@ impl OracleApp {
                             active_season,
                             None,
                         );
-                        let _host_events =
-                            self.world_sim.step(&mut self.link, input, region, &col_view);
+                        let host_events = self.world_sim.step_with_world(
+                            &mut self.link,
+                            input,
+                            region,
+                            &col_view,
+                            &sim_data,
+                        );
+                        for ev in host_events {
+                            if let SimEvent::ReplaceTile {
+                                room,
+                                col,
+                                row,
+                                new_tile_id,
+                            } = ev
+                            {
+                                pending_tile_replacements.push((room, col, row, new_tile_id));
+                            }
+                        }
 
                         let room = self.link.current_room(region);
                         let rid = room.to_room_index();
@@ -488,27 +599,40 @@ impl OracleApp {
                             active_season,
                             rid,
                         ) {
-                            if let Some(warp) = check_warp_trigger(&self.link, region, &chunk.warps)
-                            {
+                            if let Some(warp) = check_warp_trigger_with_world(
+                                &self.link,
+                                region,
+                                &chunk.warps,
+                                &col_view,
+                                &sim_data,
+                            ) {
+                                let dest_region = region_for_group(active_game, warp.dest_group, 0);
+                                let (dest_rw, dest_rh) = dest_region.room_pixel_size();
+                                let (spawn_x, spawn_y) = warp.spawn_pixels(dest_rw, dest_rh);
                                 if region.is_outdoor_overworld() && warp.is_indoor_cave() {
-                                    let spawn_x = i32::from(warp.dest_col) * 16 + 8;
-                                    let spawn_y = i32::from(warp.dest_row) * 16 + 8;
                                     let ret_x = self.link.pos.pixel_x();
                                     let ret_y = self.link.pos.pixel_y() + 14;
+                                    let mut cave_link =
+                                        LinkState::spawn_at(WorldPos::from_pixels(spawn_x, spawn_y));
+                                    cave_link.facing = Facing::Up;
+                                    cave_link.warp_cooldown = 24;
+                                    cave_link.hearts_quarter = self.link.hearts_quarter;
+                                    cave_link.max_hearts_quarter = self.link.max_hearts_quarter;
+                                    cave_link.rupees = self.link.rupees;
+                                    cave_link.keys = self.link.keys;
                                     entered_cave = Some(CaveOverlayState {
                                         group: warp.dest_group,
                                         room_id: warp.dest_room,
-                                        link: LinkState::spawn_at(WorldPos::from_pixels(
-                                            spawn_x, spawn_y,
-                                        )),
+                                        link: cave_link,
+                                        world_sim: WorldSim::new(),
                                         return_pos: WorldPos::from_pixels(ret_x, ret_y),
                                     });
                                 } else {
                                     full_warp_target = Some((
                                         warp.dest_group,
                                         warp.dest_room,
-                                        i32::from(warp.dest_col),
-                                        i32::from(warp.dest_row),
+                                        spawn_x / 16,
+                                        spawn_y / 16,
                                     ));
                                 }
                             }
@@ -517,9 +641,16 @@ impl OracleApp {
                 });
 
                 if let Some(ret) = exit_cave_pos {
-                    self.cave_overlay = None;
+                    if let Some(cave) = self.cave_overlay.take() {
+                        self.link.hearts_quarter = cave.link.hearts_quarter;
+                        self.link.max_hearts_quarter = cave.link.max_hearts_quarter;
+                        self.link.rupees = cave.link.rupees;
+                        self.link.keys = cave.link.keys;
+                        self.link.invuln_timer = self.link.invuln_timer.max(cave.link.invuln_timer);
+                    }
                     self.link.pos = ret;
                     self.link.prev_pos = ret;
+                    self.link.last_safe_pos = ret;
                     self.link.warp_cooldown = 28;
                     self.link.facing = Facing::Down;
                 } else if let Some(cave) = entered_cave {
@@ -536,6 +667,37 @@ impl OracleApp {
             self.camera.center_y += (ly - self.camera.center_y) * follow;
         }
 
+        // Apply any live `SimEvent::ReplaceTile` updates (cut bushes/grass/flowers) directly into
+        // the GPU room chunks and `$DB00` collision cache before rendering this frame.
+        if !pending_tile_replacements.is_empty() || !pending_cave_tile_replacements.is_empty() {
+            if let Some(gpu) = self.gpu.as_mut() {
+                for (room, col, row, new_tile_id) in pending_tile_replacements {
+                    gpu.world_renderer.replace_tile(
+                        &gpu.queue,
+                        self.active_game,
+                        self.active_group,
+                        self.active_season,
+                        room,
+                        col,
+                        row,
+                        new_tile_id,
+                    );
+                }
+                for (cave_group, room, col, row, new_tile_id) in pending_cave_tile_replacements {
+                    gpu.world_renderer.replace_tile(
+                        &gpu.queue,
+                        self.active_game,
+                        cave_group,
+                        0,
+                        room,
+                        col,
+                        row,
+                        new_tile_id,
+                    );
+                }
+            }
+        }
+
         let animate_ticks = if self.animate_tiles {
             self.anim_accum_secs += dt;
             let step = 1.0 / 60.0;
@@ -547,10 +709,6 @@ impl OracleApp {
             ticks.min(4)
         } else {
             0
-        };
-
-        let Some(rom) = self.roms.get(self.active_game).cloned() else {
-            return;
         };
 
         let (ambient_rgb, darkness) = if region.is_outdoor_overworld() {
@@ -593,13 +751,24 @@ impl OracleApp {
             Some(LinkDrawInfo {
                 x: link_interp.0,
                 y: link_interp.1,
+                z: self.link.z_pixels(),
                 facing: self.link.facing,
                 walk_step: self.link.walk_frame(),
                 sword_timer: self.link.sword_timer,
+                invuln_timer: self.link.invuln_timer,
+                shield_active: self.link.shield_active,
+                pit_fall_timer: self.link.pit_fall_timer,
+                death_timer: self.link.death_timer,
             })
         } else {
             None
         };
+        let entity_draws: Vec<EntityDrawInfo> = self
+            .world_sim
+            .entities()
+            .iter()
+            .filter_map(|e| EntityDrawInfo::from_entity(e, render_alpha))
+            .collect();
 
         let visible_rooms_for_lights = if let Some(gpu) = self.gpu.as_ref() {
             let rect = self
@@ -647,7 +816,7 @@ impl OracleApp {
                 label: Some("oracle-frame-encoder"),
             });
 
-        // PASS 1: Real ROM Playable Rooms + Real ROM Border-Extension Chunks + Link & Wooden Sword -> Offscreen Scene
+        // PASS 1: Real ROM Playable Rooms + Real ROM Border-Extension Chunks + Live ROM Entities + Link & Wooden Sword
         self.last_stats = gpu.world_renderer.render_world_scene(
             &gpu.device,
             &gpu.queue,
@@ -662,6 +831,7 @@ impl OracleApp {
             animate_ticks,
             self.visuals.expand_world_borders,
             link_draw,
+            &entity_draws,
         );
 
         // PASS 2: Shoreline-Mirrored Water Reflections, Cumulus Cloud Shadows, Deep Day/Night Lighting,
@@ -695,6 +865,12 @@ impl OracleApp {
             ));
 
             let (clx, cly) = cave.link.interpolated_pos(render_alpha);
+            let cave_entity_draws: Vec<EntityDrawInfo> = cave
+                .world_sim
+                .entities()
+                .iter()
+                .filter_map(|e| EntityDrawInfo::from_entity(e, render_alpha))
+                .collect();
             gpu.world_renderer.render_framed_cave_overlay(
                 &gpu.device,
                 &gpu.queue,
@@ -707,10 +883,16 @@ impl OracleApp {
                 LinkDrawInfo {
                     x: clx,
                     y: cly,
+                    z: cave.link.z_pixels(),
                     facing: cave.link.facing,
                     walk_step: cave.link.walk_frame(),
                     sword_timer: cave.link.sword_timer,
+                    invuln_timer: cave.link.invuln_timer,
+                    shield_active: cave.link.shield_active,
+                    pit_fall_timer: cave.link.pit_fall_timer,
+                    death_timer: cave.link.death_timer,
                 },
+                &cave_entity_draws,
                 animate_ticks,
             );
         }
@@ -899,12 +1081,16 @@ impl OracleApp {
             // =========================================================================
             if self.show_hud {
                 if let Some(kit) = hud_kit_ref {
+                    let active_link = self
+                        .cave_overlay
+                        .as_ref()
+                        .map_or(&self.link, |c| &c.link);
                     let uv_full = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
                     let panel_bg = Color32::from_rgba_unmultiplied(16, 14, 12, 200);
                     let panel_border = Stroke::new(2.0_f32, Color32::from_rgb(228, 196, 104));
 
                     // --- TOP-LEFT: Authentic ROM Heart Sprites (no time of day) ---
-                    let total_hearts = usize::from((self.link.max_hearts_quarter / 4).max(3));
+                    let total_hearts = usize::from((active_link.max_hearts_quarter / 4).max(3));
                     let heart_px = 24.0f32; // crisp 3x scale of 8x8 ROM heart tile
                     let hearts_w = total_hearts as f32 * (heart_px + 2.0) + 12.0;
                     let tl_rect =
@@ -913,7 +1099,7 @@ impl OracleApp {
                     painter.rect_stroke(tl_rect, CornerRadius::same(4), panel_border, StrokeKind::Inside);
                     for h in 0..total_hearts {
                         let q_start = (h as u8) * 4;
-                        let quarters = self.link.hearts_quarter.saturating_sub(q_start).min(4) as usize;
+                        let quarters = active_link.hearts_quarter.saturating_sub(q_start).min(4) as usize;
                         let hr = Rect::from_min_size(
                             Pos2::new(tl_rect.left() + 7.0 + h as f32 * (heart_px + 2.0), tl_rect.top() + 6.0),
                             egui::vec2(heart_px, heart_px),
@@ -941,11 +1127,23 @@ impl OracleApp {
                             ),
                             egui::vec2(slot_w, slot_h),
                         );
-                        painter.rect_filled(sr, CornerRadius::same(3), Color32::from_rgb(28, 26, 24));
+                        let is_active_slot = (i == 0 && active_link.sword_timer > 0)
+                            || (i == 1 && active_link.shield_active);
+                        let slot_fill = if is_active_slot {
+                            Color32::from_rgb(60, 52, 28)
+                        } else {
+                            Color32::from_rgb(28, 26, 24)
+                        };
+                        let slot_stroke = if is_active_slot {
+                            Stroke::new(2.0_f32, Color32::from_rgb(255, 226, 108))
+                        } else {
+                            Stroke::new(1.5_f32, Color32::from_rgb(176, 148, 78))
+                        };
+                        painter.rect_filled(sr, CornerRadius::same(3), slot_fill);
                         painter.rect_stroke(
                             sr,
                             CornerRadius::same(3),
-                            Stroke::new(1.5_f32, Color32::from_rgb(176, 148, 78)),
+                            slot_stroke,
                             StrokeKind::Inside,
                         );
                         let icon_r = Rect::from_center_size(sr.center(), egui::vec2(36.0, 36.0));
@@ -1042,7 +1240,7 @@ impl OracleApp {
                         Color32::WHITE,
                     );
                     cur_x += px + 4.0;
-                    let r_val = self.link.rupees.min(999);
+                    let r_val = active_link.rupees.min(999);
                     let r_digs = [(r_val / 100) as usize, ((r_val / 10) % 10) as usize, (r_val % 10) as usize];
                     for d in r_digs {
                         painter.image(
@@ -1063,7 +1261,7 @@ impl OracleApp {
                         Color32::WHITE,
                     );
                     cur_x += px + 4.0;
-                    let k_val = self.link.keys.min(99);
+                    let k_val = active_link.keys.min(99);
                     let k_digs = [(k_val / 10) as usize, (k_val % 10) as usize];
                     for d in k_digs {
                         painter.image(
@@ -1259,9 +1457,11 @@ impl OracleApp {
                             lights.len()
                         ));
                         ui.label(format!(
-                            "Sim Rooms: {} | Entities: {} (E:{n_enemy} I:{n_inter} P:{n_part})",
+                            "Sim Rooms: {} | Entities: {} (E:{n_enemy} I:{n_inter} P:{n_part}) | Sprites: {} ({} cached)",
                             self.world_sim.active_room_count(),
-                            self.world_sim.entities().len()
+                            self.world_sim.entities().len(),
+                            self.last_stats.drawn_entities,
+                            self.last_stats.cached_entity_sprites
                         ));
 
                         if let Some(coord) = hovered_room {
@@ -1346,8 +1546,13 @@ impl OracleApp {
         }
         if close_cave {
             if let Some(cave) = self.cave_overlay.take() {
+                self.link.hearts_quarter = cave.link.hearts_quarter;
+                self.link.max_hearts_quarter = cave.link.max_hearts_quarter;
+                self.link.rupees = cave.link.rupees;
+                self.link.keys = cave.link.keys;
                 self.link.pos = cave.return_pos;
                 self.link.prev_pos = cave.return_pos;
+                self.link.last_safe_pos = cave.return_pos;
                 self.link.warp_cooldown = 28;
             }
         }
@@ -1371,7 +1576,7 @@ impl ApplicationHandler for OracleApp {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("Unified Zelda Oracle Engine — Native PC Port (Phase 2)")
+            .with_title("Unified Zelda Oracle Engine — Native PC Port")
             .with_inner_size(LogicalSize::new(1280.0, 720.0));
         let window = Arc::new(
             event_loop

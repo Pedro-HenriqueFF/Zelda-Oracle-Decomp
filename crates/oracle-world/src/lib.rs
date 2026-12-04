@@ -208,22 +208,37 @@ pub fn active_rooms_for_rect(
 }
 
 /// Evaluates whether a specific `(local_x, local_y)` pixel inside a 16x16 metatile is solid
-/// according to Capcom's `$DB00` quadrant collision byte.
+/// according to Capcom's exact SM83 `$DB00` collision decoder (`00:14fe..00:1559`):
 ///
-/// In Oracle of Seasons/Ages, bits `0..=3` of the collision byte encode solidity of the four 8x8
-/// quadrants (`bit 0 = TL`, `bit 1 = TR`, `bit 2 = BL`, `bit 3 = BR`). Values `0x0F` = full solid;
-/// `0x00` = fully walkable; higher special bytes (`>= 0x10`) are handled conservatively.
+/// - For `collision_byte < 0x10` (`00:1533`): bits encode the four 8x8 quadrants as
+///   `bit 3 (0x08) = TL`, `bit 2 (0x04) = TR`, `bit 1 (0x02) = BL`, `bit 0 (0x01) = BR`.
+///   (`0x0F` = full solid, `0x0C` = top half solid, `0x03` = bottom half solid, `0x00` = open.)
+/// - For `collision_byte >= 0x10` (`00:1507` + `00:1540`): `collision_byte & 0x0F` indexes
+///   Capcom's 16-entry 2px-strip bitmask table (vertical strips for `0..=7`, horizontal strips
+///   for `8..=15`), handling narrow bridges, doorways (`0x11`), hallways (`0x19`), and solid
+///   cliff ledges (`0x10`, `0x1E`, `0x1F`).
 #[inline]
 pub const fn is_quadrant_solid(collision_byte: u8, local_x: i32, local_y: i32) -> bool {
-    let qx = if local_x >= 8 { 1 } else { 0 };
-    let qy = if local_y >= 8 { 1 } else { 0 };
-    let bit = 1u8 << (qy * 2 + qx);
     if collision_byte < 0x10 {
-        (collision_byte & bit) != 0
+        let qx = if local_x >= 8 { 1 } else { 0 };
+        let qy = if local_y >= 8 { 1 } else { 0 };
+        // `00:1533`: TL = bit 3, TR = bit 2, BL = bit 1, BR = bit 0.
+        let shift = (1 - qy) * 2 + (1 - qx);
+        ((collision_byte >> shift) & 1) != 0
     } else {
-        // Special terrain flags: upper nibble marks water/holes/ledges/etc.
-        // Lower nibble still encodes solid sub-quadrants when set.
-        (collision_byte & 0x0F) != 0 && (collision_byte & bit) != 0
+        // Exact `00:1507..00:1516` 2px-strip masks for `$DB00 >= 0x10`.
+        const SPECIAL_MASKS: [u8; 16] = [
+            0xFF, 0xC3, 0x03, 0xC0, 0x00, 0xC3, 0xC3, 0x00, // 0x10..=0x17 (indexed by local_x >> 1)
+            0x00, 0xC3, 0x03, 0xC0, 0xC1, 0xC1, 0xFF, 0xFF, // 0x18..=0x1F (indexed by local_y >> 1)
+        ];
+        let idx = (collision_byte & 0x0F) as usize;
+        let mask = SPECIAL_MASKS[idx];
+        let strip = if idx < 8 {
+            ((local_x >> 1) & 7) as u8
+        } else {
+            ((local_y >> 1) & 7) as u8
+        };
+        ((mask >> strip) & 1) != 0
     }
 }
 
@@ -326,11 +341,18 @@ mod tests {
     fn quadrant_collision_masks() {
         assert!(!is_quadrant_solid(0x00, 4, 4));
         assert!(is_quadrant_solid(0x0F, 12, 12));
-        // Top half solid (bits 0 & 1 = 0x03)
-        assert!(is_quadrant_solid(0x03, 2, 2));
-        assert!(is_quadrant_solid(0x03, 12, 2));
-        assert!(!is_quadrant_solid(0x03, 2, 12));
-        assert!(!is_quadrant_solid(0x03, 12, 12));
+        // SM83 `00:1533`: Top half solid = bits 3 & 2 (`0x0C`), Bottom half solid = bits 1 & 0 (`0x03`).
+        assert!(is_quadrant_solid(0x0C, 2, 2));
+        assert!(is_quadrant_solid(0x0C, 12, 2));
+        assert!(!is_quadrant_solid(0x0C, 2, 12));
+        assert!(!is_quadrant_solid(0x0C, 12, 12));
+        assert!(!is_quadrant_solid(0x03, 2, 2));
+        assert!(is_quadrant_solid(0x03, 2, 12));
+        // SM83 `00:1507`: `0x10` cliff ledge is full solid; `0x11` vertical doorway leaves center 8px open.
+        assert!(is_quadrant_solid(0x10, 8, 8));
+        assert!(is_quadrant_solid(0x11, 1, 8));
+        assert!(!is_quadrant_solid(0x11, 8, 8));
+        assert!(is_quadrant_solid(0x11, 14, 8));
     }
 
     #[test]

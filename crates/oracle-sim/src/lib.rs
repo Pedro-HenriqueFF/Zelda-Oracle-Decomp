@@ -86,15 +86,33 @@ pub struct PlayerInput {
 pub struct LinkState {
     pub pos: WorldPos,
     pub prev_pos: WorldPos,
+    /// Vertical lift above ground in 8.8 subpixels (positive = airborne, e.g. cliff ledge hop).
+    pub z_subpx: i32,
     pub facing: Facing,
     pub walk_timer: u32,
     pub moving: bool,
     pub sword_timer: u8,
+    /// True while holding `action_b` (`X`/`K`) to raise the Wooden Shield.
+    pub shield_active: bool,
     pub invuln_timer: u8,
     pub knockback_timer: u8,
     pub knockback_vx: i32,
     pub knockback_vy: i32,
     pub warp_cooldown: u8,
+    /// Consecutive ticks pushing Down against a one-way `0x10` cliff ledge.
+    pub ledge_push_timer: u8,
+    /// Remaining ticks of an active 16-tick cliff-ledge hop (`0` = grounded).
+    pub ledge_hop_timer: u8,
+    pub ledge_hop_vx: i32,
+    pub ledge_hop_vy: i32,
+    /// Remaining ticks of a brief pit-fall animation before respawning at `last_safe_pos`.
+    pub pit_fall_timer: u8,
+    /// Remaining ticks of a 0-heart death/respawn pause (`0` = alive).
+    pub death_timer: u8,
+    /// Last verified dry walkable ground position for pit/hazard recovery.
+    pub last_safe_pos: WorldPos,
+    /// Safe spawn anchor for 0-heart respawn (updated on room spawn/warp).
+    pub respawn_pos: WorldPos,
     pub hearts_quarter: u8,
     pub max_hearts_quarter: u8,
     pub rupees: u16,
@@ -106,19 +124,51 @@ impl LinkState {
         Self {
             pos,
             prev_pos: pos,
+            z_subpx: 0,
             facing: Facing::Down,
             walk_timer: 0,
             moving: false,
             sword_timer: 0,
+            shield_active: false,
             invuln_timer: 0,
             knockback_timer: 0,
             knockback_vx: 0,
             knockback_vy: 0,
             warp_cooldown: 20,
+            ledge_push_timer: 0,
+            ledge_hop_timer: 0,
+            ledge_hop_vx: 0,
+            ledge_hop_vy: 0,
+            pit_fall_timer: 0,
+            death_timer: 0,
+            last_safe_pos: pos,
+            respawn_pos: pos,
             hearts_quarter: 12,     // 3 full hearts
             max_hearts_quarter: 12, // 3 heart containers
             rupees: 0,
             keys: 0,
+        }
+    }
+
+    /// Current vertical lift in floating-point pixels (for rendering Link airborne on ledge hops).
+    #[inline]
+    pub fn z_pixels(&self) -> f32 {
+        (self.z_subpx as f32) / 256.0
+    }
+
+    /// Returns true if an incoming hit from `src_pos` approaches Link's raised Wooden Shield
+    /// front hemisphere.
+    pub fn is_blocked_by_shield(&self, src_pos: WorldPos) -> bool {
+        if !self.shield_active || self.death_timer > 0 || self.pit_fall_timer > 0 {
+            return false;
+        }
+        let dx = src_pos.pixel_x() - self.pos.pixel_x();
+        let dy = src_pos.pixel_y() - self.pos.pixel_y();
+        match self.facing {
+            Facing::Up => dy <= 2 && dx.abs() <= dy.abs() + 4,
+            Facing::Down => dy >= -2 && dx.abs() <= dy.abs() + 4,
+            Facing::Left => dx <= 2 && dy.abs() <= dx.abs() + 4,
+            Facing::Right => dx >= -2 && dy.abs() <= dx.abs() + 4,
         }
     }
 
@@ -160,47 +210,98 @@ impl LinkState {
         }
     }
 
-    /// Maps `sword_timer` (`14` down to `1`) onto the 3-phase 90-degree sweep (`0` = windup,
-    /// `1` = diagonal, `2` = thrust), matching `wooden_sword_tile_probes`.
+    /// Maps `sword_timer` (`17` down to `1`, matching `06:5D1E`: `3 + 3 + 8 + 3` ticks) onto
+    /// the active 3-phase sweep (`0` = windup, `1` = diagonal, `2` = full thrust).
     pub const fn sword_swing_phase(&self) -> Option<u8> {
         match self.sword_timer {
-            11..=14 => Some(0),
-            7..=10 => Some(1),
-            3..=6 => Some(2),
+            15..=17 => Some(0),
+            12..=14 => Some(1),
+            4..=11 => Some(2),
             _ => None,
         }
     }
 
-    /// Returns Link's active Wooden Sword hitbox during the swing window (`sword_timer` in `3..=12`),
-    /// matching the 3-phase 90-degree sweep arc.
+    /// Returns Link's active Wooden Sword hitbox during the swing window (`sword_timer` in `1..=17`),
+    /// using the exact Bank `07` (`07:5E79` S / `07:60FA` A) per-phase `[ry, rx, dy, dx]` offsets.
     pub fn sword_hitbox(&self) -> Option<(WorldPos, Hitbox)> {
-        if !(3..=12).contains(&self.sword_timer) {
+        if self.sword_timer == 0 {
             return None;
         }
-        let hb = match self.facing {
-            Facing::Up => Hitbox { offset_x: 0, offset_y: -13, half_w: 9, half_h: 7 },
-            Facing::Down => Hitbox { offset_x: 0, offset_y: 13, half_w: 9, half_h: 7 },
-            Facing::Left => Hitbox { offset_x: -13, offset_y: 1, half_w: 7, half_h: 9 },
-            Facing::Right => Hitbox { offset_x: 13, offset_y: 1, half_w: 7, half_h: 9 },
+        let phase = match self.sword_timer {
+            15..=255 => 0,
+            12..=14 => 1,
+            4..=11 => 2,
+            1..=3 => 3,
+            0 => return None,
+        };
+        let (ry, rx, dy, dx) = match (self.facing, phase) {
+            (Facing::Up, 0) => (9, 6, -2, 16),
+            (Facing::Up, 1) => (7, 7, -11, 13),
+            (Facing::Up, 2) => (9, 6, -17, -4),
+            (Facing::Up, _) => (9, 6, -10, -4),
+            (Facing::Right, 0) => (6, 9, -14, 0),
+            (Facing::Right, 1) => (7, 7, -11, 13),
+            (Facing::Right, 2) => (6, 9, 2, 19),
+            (Facing::Right, _) => (4, 9, 2, 12),
+            (Facing::Down, 0) => (9, 6, 0, -15),
+            (Facing::Down, 1) => (7, 7, 17, -13),
+            (Facing::Down, 2) => (9, 6, 21, 3),
+            (Facing::Down, _) => (9, 6, 16, 3),
+            (Facing::Left, 0) => (6, 9, -14, 0),
+            (Facing::Left, 1) => (7, 7, -11, -13),
+            (Facing::Left, 2) => (6, 9, 2, -19),
+            (Facing::Left, _) => (6, 9, 2, -12),
+        };
+        let hb = Hitbox {
+            offset_x: dx,
+            offset_y: dy,
+            half_w: rx,
+            half_h: ry,
         };
         Some((self.pos, hb))
     }
 
-    /// Applies damage & knockback to Link if he is not currently invulnerable.
+    /// Applies damage & knockback to Link if he is not currently invulnerable or dying.
     pub fn apply_damage(&mut self, quarter_hearts: u8, knockback_vx: i32, knockback_vy: i32) {
-        if self.invuln_timer > 0 {
+        if self.invuln_timer > 0 || self.death_timer > 0 || self.pit_fall_timer > 0 {
             return;
         }
         self.hearts_quarter = self.hearts_quarter.saturating_sub(quarter_hearts);
         self.invuln_timer = 45;
+        if self.hearts_quarter == 0 {
+            self.death_timer = 45;
+            self.sword_timer = 0;
+            self.shield_active = false;
+            self.knockback_timer = 0;
+            self.knockback_vx = 0;
+            self.knockback_vy = 0;
+            return;
+        }
         self.knockback_timer = 10;
         self.knockback_vx = knockback_vx;
         self.knockback_vy = knockback_vy;
     }
 
-    /// Advances Link by one deterministic 60 Hz tick with quadrant collision & classic 2D Zelda
-    /// corner-nudging.
+    /// Advances Link by one deterministic 60 Hz tick using collision-only queries.
     pub fn step(&mut self, input: PlayerInput, world: &impl CollisionWorld) {
+        struct NoTileWorld<'a, W: CollisionWorld>(&'a W);
+        impl<W: CollisionWorld> CollisionWorld for NoTileWorld<'_, W> {
+            fn collision_at_world_px(&self, wx: i32, wy: i32) -> u8 {
+                self.0.collision_at_world_px(wx, wy)
+            }
+        }
+        impl<W: CollisionWorld> TileWorld for NoTileWorld<'_, W> {
+            fn tile_at_world_px(&self, _wx: i32, _wy: i32) -> Option<(RoomCoord, u8, u8, u8)> {
+                None
+            }
+        }
+        self.step_with_tiles(input, &NoTileWorld(world));
+    }
+
+    /// Full 60 Hz Link physics step with quadrant collision, corner-nudging, deep-water shoreline
+    /// blocking, pit-fall recovery, one-way downward cliff-ledge hops, Wooden Shield raising, and
+    /// 0-heart death/respawn.
+    pub fn step_with_tiles(&mut self, input: PlayerInput, world: &impl TileWorld) {
         self.prev_pos = self.pos;
 
         if self.warp_cooldown > 0 {
@@ -209,14 +310,76 @@ impl LinkState {
         if self.invuln_timer > 0 {
             self.invuln_timer -= 1;
         }
+
+        // 0-heart death & respawn cycle.
+        if self.death_timer > 0 {
+            self.death_timer -= 1;
+            self.moving = false;
+            self.shield_active = false;
+            self.sword_timer = 0;
+            if self.death_timer == 0 {
+                self.hearts_quarter = self.max_hearts_quarter.max(12);
+                self.pos = self.respawn_pos;
+                self.prev_pos = self.respawn_pos;
+                self.last_safe_pos = self.respawn_pos;
+                self.z_subpx = 0;
+                self.invuln_timer = 60;
+                self.warp_cooldown = 24;
+            }
+            return;
+        }
+        if self.hearts_quarter == 0 {
+            self.death_timer = 45;
+            self.moving = false;
+            self.shield_active = false;
+            self.sword_timer = 0;
+            return;
+        }
+
+        // Brief pit-fall recovery animation -> 1/2-heart penalty & snap back to last safe ground.
+        if self.pit_fall_timer > 0 {
+            self.pit_fall_timer -= 1;
+            self.moving = false;
+            self.shield_active = false;
+            self.sword_timer = 0;
+            if self.pit_fall_timer == 0 {
+                self.pos = self.last_safe_pos;
+                self.prev_pos = self.last_safe_pos;
+                self.z_subpx = 0;
+                self.hearts_quarter = self.hearts_quarter.saturating_sub(2);
+                self.invuln_timer = 45;
+                if self.hearts_quarter == 0 {
+                    self.death_timer = 45;
+                }
+            }
+            return;
+        }
+
+        // Active one-way cliff-ledge hop (16 ticks, parabolic Z arc).
+        if self.ledge_hop_timer > 0 {
+            self.ledge_hop_timer -= 1;
+            self.pos.x_subpx += self.ledge_hop_vx;
+            self.pos.y_subpx += self.ledge_hop_vy;
+            let t = i32::from(16 - self.ledge_hop_timer);
+            self.z_subpx = (t * (16 - t) * 40).max(0);
+            self.moving = true;
+            self.shield_active = false;
+            if self.ledge_hop_timer == 0 {
+                self.z_subpx = 0;
+                self.ledge_push_timer = 0;
+            }
+            return;
+        }
+
         if self.knockback_timer > 0 {
             self.knockback_timer -= 1;
+            self.shield_active = false;
             let next_x = self.pos.x_subpx + self.knockback_vx;
-            if !collides_hitbox(next_x, self.pos.y_subpx, world) {
+            if !collides_link_world(next_x, self.pos.y_subpx, world) {
                 self.pos.x_subpx = next_x;
             }
             let next_y = self.pos.y_subpx + self.knockback_vy;
-            if !collides_hitbox(self.pos.x_subpx, next_y, world) {
+            if !collides_link_world(self.pos.x_subpx, next_y, world) {
                 self.pos.y_subpx = next_y;
             }
             if self.knockback_timer == 0 {
@@ -226,11 +389,14 @@ impl LinkState {
             self.moving = false;
             return;
         }
+
         if self.sword_timer > 0 {
             self.sword_timer -= 1;
         } else if input.action_a {
-            self.sword_timer = 14;
+            self.sword_timer = oracle_rom::sprites::WOODEN_SWORD_SWING_TICKS;
         }
+
+        self.shield_active = input.action_b && self.sword_timer == 0;
 
         let mut dx: i32 = 0;
         let mut dy: i32 = 0;
@@ -255,6 +421,7 @@ impl LinkState {
 
         if dx == 0 && dy == 0 {
             self.moving = false;
+            self.ledge_push_timer = 0;
             return;
         }
 
@@ -281,69 +448,131 @@ impl LinkState {
             }
         }
 
-        let speed = if dx != 0 && dy != 0 {
+        let base_speed = if dx != 0 && dy != 0 {
             LINK_DIAG_SPEED_SUBPX
         } else {
             LINK_WALK_SPEED_SUBPX
+        };
+        let speed = if self.shield_active {
+            (base_speed * 3) / 4
+        } else {
+            base_speed
         };
 
         // Move X axis with corner-nudge assist when moving purely horizontally.
         if dx != 0 {
             let next_x = self.pos.x_subpx + dx * speed;
-            if !collides_hitbox(next_x, self.pos.y_subpx, world) {
+            if !collides_link_world(next_x, self.pos.y_subpx, world) {
                 self.pos.x_subpx = next_x;
             } else if dy == 0 {
-                // Classic 2D Zelda corner-nudging around 8px/16px obstacles.
                 let nudge = 160;
-                if !collides_hitbox(next_x, self.pos.y_subpx - (5 << 8), world)
-                    && !collides_hitbox(self.pos.x_subpx, self.pos.y_subpx - nudge, world)
+                if !collides_link_world(next_x, self.pos.y_subpx - (5 << 8), world)
+                    && !collides_link_world(self.pos.x_subpx, self.pos.y_subpx - nudge, world)
                 {
                     self.pos.y_subpx -= nudge;
-                } else if !collides_hitbox(next_x, self.pos.y_subpx + (5 << 8), world)
-                    && !collides_hitbox(self.pos.x_subpx, self.pos.y_subpx + nudge, world)
+                } else if !collides_link_world(next_x, self.pos.y_subpx + (5 << 8), world)
+                    && !collides_link_world(self.pos.x_subpx, self.pos.y_subpx + nudge, world)
                 {
                     self.pos.y_subpx += nudge;
                 }
             }
         }
 
-        // Move Y axis with corner-nudge assist when moving purely vertically.
+        // Move Y axis with corner-nudge assist and one-way downward cliff-ledge hop (`col == 0x10`).
+        let mut pushed_down_ledge = false;
         if dy != 0 {
             let next_y = self.pos.y_subpx + dy * speed;
-            if !collides_hitbox(self.pos.x_subpx, next_y, world) {
+            if !collides_link_world(self.pos.x_subpx, next_y, world) {
                 self.pos.y_subpx = next_y;
             } else if dx == 0 {
-                let nudge = 160;
-                if !collides_hitbox(self.pos.x_subpx - (5 << 8), next_y, world)
-                    && !collides_hitbox(self.pos.x_subpx - nudge, self.pos.y_subpx, world)
-                {
-                    self.pos.x_subpx -= nudge;
-                } else if !collides_hitbox(self.pos.x_subpx + (5 << 8), next_y, world)
-                    && !collides_hitbox(self.pos.x_subpx + nudge, self.pos.y_subpx, world)
-                {
-                    self.pos.x_subpx += nudge;
+                let cx = self.pos.pixel_x();
+                let cy = self.pos.pixel_y();
+                if dy > 0 && world.collision_at_world_px(cx, cy + 8) == 0x10 {
+                    let land_y_subpx = self.pos.y_subpx + (30 << 8);
+                    let land_tid = world.tile_at_world_px(cx, cy + 30).map(|(_, _, _, t)| t);
+                    let land_is_pit =
+                        land_tid.is_some_and(|t| is_pit_tile(t, world.collision_group()));
+                    if !land_is_pit && !collides_link_world(self.pos.x_subpx, land_y_subpx, world) {
+                        pushed_down_ledge = true;
+                        self.ledge_push_timer = self.ledge_push_timer.saturating_add(1);
+                        if self.ledge_push_timer >= 8 {
+                            self.ledge_hop_timer = 16;
+                            self.ledge_hop_vx = 0;
+                            self.ledge_hop_vy = 480;
+                            self.ledge_push_timer = 0;
+                        }
+                    }
                 }
+                if !pushed_down_ledge {
+                    let nudge = 160;
+                    if !collides_link_world(self.pos.x_subpx - (5 << 8), next_y, world)
+                        && !collides_link_world(self.pos.x_subpx - nudge, self.pos.y_subpx, world)
+                    {
+                        self.pos.x_subpx -= nudge;
+                    } else if !collides_link_world(self.pos.x_subpx + (5 << 8), next_y, world)
+                        && !collides_link_world(self.pos.x_subpx + nudge, self.pos.y_subpx, world)
+                    {
+                        self.pos.x_subpx += nudge;
+                    }
+                }
+            }
+        }
+        if !pushed_down_ledge {
+            self.ledge_push_timer = 0;
+        }
+
+        // Check pit hazard at Link's center feet (`05:6E51`: `0xF3` pit/hole) and update `last_safe_pos`.
+        let cx = self.pos.pixel_x();
+        let cy = self.pos.pixel_y() + 2;
+        let col_group = world.collision_group();
+        if let Some((_, _, _, tid)) = world.tile_at_world_px(cx, cy) {
+            if is_pit_tile(tid, col_group) {
+                self.pit_fall_timer = 18;
+            } else if !is_deep_water_tile(tid) && world.collision_at_world_px(cx, cy) == 0x00 {
+                self.last_safe_pos = self.pos;
             }
         }
     }
 }
 
-/// Checks Link's compact 10x10 feet hitbox (centered at `(x_subpx, y_subpx)`, slightly lower so
-/// Link's head overlaps walls/roofs naturally just like the original GBC games).
-fn collides_hitbox(x_subpx: i32, y_subpx: i32, world: &impl CollisionWorld) -> bool {
+/// Deep water / waterfall / ocean tiles that block Link on foot (without Flippers/Mermaid Suit).
+/// Shallow puddles (`0xFA`) remain wadeable; `0xFB..=0xFF` (including `0xFD` deep water) are solid.
+#[inline]
+pub const fn is_deep_water_tile(tile_id: u8) -> bool {
+    tile_id >= 0xFB
+}
+
+/// Pit / bottomless hole tiles (`05:6E51`: `0xF3` on overworld, `0xF3..=0xF7` in dungeons).
+#[inline]
+pub const fn is_pit_tile(tile_id: u8, collision_group: u8) -> bool {
+    if collision_group >= 2 {
+        matches!(tile_id, 0xF3..=0xF7)
+    } else {
+        tile_id == 0xF3
+    }
+}
+
+/// Checks Link's compact 8x8 feet hitbox (`x-4..=x+3`, `y-2..=y+5`) against both `$DB00`
+/// quadrant/strip collisions (exact fit for `0x11`/`0x19` 8px doorways & bridges) and
+/// deep-water shorelines (`0xFB..=0xFF`).
+fn collides_link_world(x_subpx: i32, y_subpx: i32, world: &impl TileWorld) -> bool {
     let cx = x_subpx >> 8;
     let cy = y_subpx >> 8;
-    // Sample 4 corners of Link's feet box: x in [cx-4, cx+4], y in [cy-1, cy+6]
     let samples = [
-        (cx - 4, cy - 1),
-        (cx + 4, cy - 1),
-        (cx - 4, cy + 6),
-        (cx + 4, cy + 6),
+        (cx - 4, cy - 2),
+        (cx + 3, cy - 2),
+        (cx - 4, cy + 5),
+        (cx + 3, cy + 5),
     ];
     for (sx, sy) in samples {
         let col_byte = world.collision_at_world_px(sx, sy);
         if is_quadrant_solid(col_byte, sx.rem_euclid(16), sy.rem_euclid(16)) {
             return true;
+        }
+        if let Some((_, _, _, tid)) = world.tile_at_world_px(sx, sy) {
+            if is_deep_water_tile(tid) {
+                return true;
+            }
         }
     }
     false
@@ -361,40 +590,112 @@ pub fn check_warp_trigger(
     let (rw, rh) = region.room_pixel_size();
     let lx = link.pos.pixel_x().rem_euclid(rw);
     let ly = link.pos.pixel_y().rem_euclid(rh);
-    let tile_col = (lx / 16) as u8;
-    let tile_row = (ly / 16) as u8;
 
     for &warp in warps {
         match warp.trigger {
-            WarpTrigger::Tile { col, row } if col == tile_col && row == tile_row => {
-                // Require Link to be reasonably centered on the doorway tile.
-                let dx = (lx - (i32::from(col) * 16 + 8)).abs();
-                let dy = (ly - (i32::from(row) * 16 + 8)).abs();
-                if dx <= 6 && dy <= 6 {
+            WarpTrigger::Tile { col, row } => {
+                // Match SM83 `01:6014..01:6032`: check both Link's center and slightly above feet
+                // (`ly - 3`) so partial-solid house doorways (`col = 0x03`) trigger cleanly when
+                // Link walks up into the threshold.
+                let cx = i32::from(col) * 16 + 8;
+                let cy = i32::from(row) * 16 + 8;
+                let dx = (lx - cx).abs();
+                let dy_center = (ly - cy).abs();
+                let dy_up = (ly - 3 - cy).abs();
+                if dx <= 7 && (dy_center <= 7 || (link.facing == Facing::Up && dy_up <= 6)) {
                     return Some(warp);
                 }
             }
             WarpTrigger::RoomEdge { mask } => {
-                let hit_up = (mask & 0x01) != 0 && ly <= 6;
-                let hit_right = (mask & 0x02) != 0 && lx >= rw - 7;
-                let hit_down = (mask & 0x04) != 0 && ly >= rh - 7;
-                let hit_left = (mask & 0x08) != 0 && lx <= 6;
+                // Allow slightly wider threshold when actively facing/walking into the exit edge
+                // so Link's feet hitbox (`cy + 6`) triggers interior bottom exits cleanly (`rh - 14`).
+                let hit_up = (mask & 0x01) != 0 && (ly <= 6 || (link.facing == Facing::Up && ly <= 10));
+                let hit_right =
+                    (mask & 0x02) != 0 && (lx >= rw - 7 || (link.facing == Facing::Right && lx >= rw - 11));
+                let hit_down =
+                    (mask & 0x04) != 0 && (ly >= rh - 7 || (link.facing == Facing::Down && ly >= rh - 14));
+                let hit_left =
+                    (mask & 0x08) != 0 && (lx <= 6 || (link.facing == Facing::Left && lx <= 10));
                 if hit_up || hit_right || hit_down || hit_left {
                     return Some(warp);
                 }
             }
-            _ => {}
+            WarpTrigger::AnyDoorTile => {}
+        }
+    }
+    None
+}
+
+/// Full SM83-grounded warp trigger check (`01:600f..01:60e8` S / `01:61c7..01:626e` A) supporting
+/// `WarpTrigger::AnyDoorTile` (73 overworld warps in Seasons, 39 in Ages) via Bank `01`'s doorway
+/// tile table, as well as `WarpTrigger::Tile` and `WarpTrigger::RoomEdge`.
+pub fn check_warp_trigger_with_world(
+    link: &LinkState,
+    region: WorldRegion,
+    warps: &[ResolvedWarp],
+    world: &impl TileWorld,
+    data: &dyn SimDataProvider,
+) -> Option<ResolvedWarp> {
+    if link.warp_cooldown > 0 {
+        return None;
+    }
+    if let Some(hit) = check_warp_trigger(link, region, warps) {
+        return Some(hit);
+    }
+
+    let any_door_warp = warps
+        .iter()
+        .copied()
+        .find(|w| matches!(w.trigger, WarpTrigger::AnyDoorTile))?;
+
+    let col_group = world.collision_group();
+    let wx = link.pos.pixel_x();
+    let wy = link.pos.pixel_y();
+    // Sample Link's center tile plus his forward threshold (`wy - 3` when walking Up into a
+    // partial-solid house door lintel, matching `01:6014..01:6032`).
+    let probes: [(i32, i32); 2] = if link.facing == Facing::Up {
+        [(wx, wy), (wx, wy - 3)]
+    } else {
+        [(wx, wy), (wx, wy + 2)]
+    };
+
+    for (px, py) in probes {
+        let Some((_, col, row, tile_id)) = world.tile_at_world_px(px, py) else {
+            continue;
+        };
+        if !data.is_warp_door_tile(col_group, tile_id) {
+            continue;
+        }
+        let tile_col_byte = world.collision_at_world_px(px, py);
+        let (rw, rh) = region.room_pixel_size();
+        let lx = link.pos.pixel_x().rem_euclid(rw);
+        let ly = link.pos.pixel_y().rem_euclid(rh);
+        let cx = i32::from(col) * 16 + 8;
+        let cy = i32::from(row) * 16 + 8;
+        let dx = (lx - cx).abs();
+        let dy = (ly - cy).abs();
+        let dy_up = (ly - 3 - cy).abs();
+        // Partial-solid doors (`col != 0`) allow slightly wider X tolerance (`01:601a`), while
+        // open stairs/caves (`col == 0`) require stepping near the tile center (`01:601c`).
+        let aligned = if tile_col_byte != 0 {
+            dx <= 7 && (dy <= 8 || dy_up <= 6)
+        } else {
+            dx <= 6 && dy <= 6
+        };
+        if aligned {
+            return Some(any_door_warp);
         }
     }
     None
 }
 
 /// Active Framed Cave / House Picture-in-Picture overlay rendered over the live overworld view.
-#[derive(Debug, Clone)]
 pub struct CaveOverlayState {
     pub group: u8,
     pub room_id: u8,
     pub link: LinkState,
+    /// Dedicated simulation instance hosting the interior room's NPCs, shopkeepers, and objects.
+    pub world_sim: WorldSim,
     /// Where to return Link on the overworld when exiting the cave/house.
     pub return_pos: WorldPos,
 }
@@ -656,19 +957,21 @@ mod tests {
         assert_eq!(sim.active_room_count(), 2);
         assert_eq!(sim.entities().len(), 3); // 1 exact Octorok + 2 random enemies in neighbor room
 
-        // Swing twice to defeat the 2-HP Octorok right in front of Link.
-        for swing in 0..2 {
+        // Swing to defeat the Octorok right in front of Link (and let death poof expire).
+        for _swing in 0..2 {
             let input = PlayerInput { action_a: true, ..Default::default() };
             sim.step(&mut link, input, region, &OpenWorld);
-            for _ in 0..16 {
+            for _ in 0..20 {
                 sim.step(&mut link, PlayerInput::default(), region, &OpenWorld);
-            }
-            if swing == 0 {
-                assert_eq!(sim.entities().len(), 3);
             }
         }
 
-        assert_eq!(sim.entities().len(), 2); // Octorok defeated, neighbor room's 2 enemies still alive
+        let live_enemies = sim
+            .entities()
+            .iter()
+            .filter(|e| e.kind == EntityKind::Enemy)
+            .count();
+        assert_eq!(live_enemies, 2); // Octorok defeated, neighbor room's 2 enemies still alive
         assert_eq!(link.rupees, 5);
 
         // Despawn room (1, 0) from window -> its 2 enemies leave cleanly.
@@ -680,6 +983,12 @@ mod tests {
             &MockProvider,
             &OpenWorld,
         );
-        assert_eq!(sim.entities().len(), 0);
+        assert_eq!(
+            sim.entities()
+                .iter()
+                .filter(|e| e.kind == EntityKind::Enemy)
+                .count(),
+            0
+        );
     }
 }

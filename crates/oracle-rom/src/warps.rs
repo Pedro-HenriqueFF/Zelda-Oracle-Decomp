@@ -30,6 +30,57 @@ impl ResolvedWarp {
     pub fn is_indoor_cave(&self) -> bool {
         matches!(self.dest_group, 2 | 3)
     }
+
+    /// Resolves Link's room-local spawn `(x_px, y_px)` inside the destination room (`rw x rh`),
+    /// faithfully decoding Capcom's `05:4AC3` (`wWarpDestPos`) entrance sentinels:
+    /// - `dest_row == 0x0F && dest_col == 0x0F` (`0xFF`): bottom-center entrance (`rw / 2`, `rh - 22`)
+    /// - `dest_row == 0x0F && dest_col < 0x0F` (`0xF0..=0xFE`): bottom doorway at `dest_col`
+    /// - otherwise: center of `(dest_col, dest_row)` clamped safely inside the room.
+    pub fn spawn_pixels(&self, dest_rw: i32, dest_rh: i32) -> (i32, i32) {
+        let max_x = (dest_rw - 12).max(8);
+        let max_y = (dest_rh - 18).max(8);
+        if self.dest_row == 0x0F && self.dest_col == 0x0F {
+            // `05:4B19`: small room = (80, bottom), large room = (120, bottom).
+            (dest_rw / 2, (dest_rh - 22).max(16))
+        } else if self.dest_row == 0x0F {
+            // `05:4B01`: bottom doorway at specific column `dest_col`.
+            let x = (i32::from(self.dest_col) * 16 + 8).clamp(12, max_x);
+            (x, (dest_rh - 22).max(16))
+        } else {
+            let x = (i32::from(self.dest_col) * 16 + 8).clamp(8, max_x);
+            let y = (i32::from(self.dest_row) * 16 + 8).clamp(8, max_y);
+            (x, y)
+        }
+    }
+}
+
+/// Checks whether `tile_id` is a doorway, cave entrance, or stairs warp trigger tile for
+/// `collision_group` (`0..=5`), directly reading Bank `01`'s `01:60E8` (Seasons) / `01:6238` (Ages)
+/// warp-tile lookup tables.
+pub fn is_warp_door_tile(
+    rom: &OracleRom,
+    collision_group: u8,
+    tile_id: u8,
+) -> Result<bool, RomError> {
+    if tile_id == 0x00 || collision_group >= 6 {
+        return Ok(false);
+    }
+    let spec = tables_for(rom.game_id());
+    let bank = spec.warp_tile_table.bank();
+    let list_ptr =
+        rom.read_u16_le(spec.warp_tile_table.offset(u16::from(collision_group) * 2))?;
+    let mut cur = BankAddr::new(bank, list_ptr);
+    for _ in 0..64 {
+        let tid = rom.read_u8(cur)?;
+        if tid == 0x00 {
+            break;
+        }
+        if tid == tile_id {
+            return Ok(true);
+        }
+        cur = cur.offset(2);
+    }
+    Ok(false)
 }
 
 /// Resolves a `(dest_group, dest_index)` pair through `warpDestinationsTable` in Bank 04.

@@ -6,7 +6,8 @@ use crate::entity::{Entity, EntityBehavior, SimContext, SimEvent};
 const PICKUP_LIFETIME_TICKS: u16 = 360;
 const PICKUP_COLLECT_GRACE_TICKS: u16 = 8;
 const PICKUP_GRAVITY: i32 = 32;
-const PARTICLE_LIFETIME_TICKS: u16 = 24;
+/// Authentic 8 frames × 4 ticks = 32 ticks (`14:5b3f`: `04 00 00 | 04 02 00 | ... | 04 0e 00`).
+const PARTICLE_LIFETIME_TICKS: u16 = 32;
 
 /// Sound effect ID for collecting a heart/rupee pickup.
 pub const PICKUP_COLLECT_SFX_ID: u8 = 0x55;
@@ -68,18 +69,14 @@ pub struct ParticleBehavior;
 
 impl EntityBehavior for ParticleBehavior {
     fn on_spawn(&self, entity: &mut Entity, _ctx: &SimContext<'_>) {
-        entity.vel_z = 192;
+        // Outward leaf scatter is already baked into the 8-frame OAM piece offsets (`13:4b9b`).
+        entity.vel_z = 0;
         entity.z_subpx = 0;
     }
 
     fn step(&self, entity: &mut Entity, _ctx: &SimContext<'_>, _events: &mut Vec<SimEvent>) {
         entity.timer = entity.timer.wrapping_add(1);
-        entity.anim_frame = (entity.timer / 6) as u8;
-
-        if entity.z_subpx > 0 || entity.vel_z > 0 {
-            entity.z_subpx = (entity.z_subpx + entity.vel_z).max(0);
-            entity.vel_z -= 24;
-        }
+        entity.anim_frame = ((entity.timer - 1) / 4).min(7) as u8;
 
         if entity.timer >= PARTICLE_LIFETIME_TICKS {
             entity.alive = false;

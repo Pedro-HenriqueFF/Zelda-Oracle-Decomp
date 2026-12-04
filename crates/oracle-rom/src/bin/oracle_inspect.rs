@@ -326,6 +326,130 @@ fn cmd_dump_ui(args: &[String]) -> Result<(), String> {
         ui_assets::render_vram0_sheet(&rom, 0x08, 0xFF, 0).map_err(|e| e.to_string())?;
     write_png_rgba(&out_dir.join(format!("gfx08_{tag}.png")), w, h, &sheet8)?;
 
+    let (w1, h1, sheet8_b1) =
+        ui_assets::render_vram_bank_sheet(&rom, 0x08, 0xFF, 0, 1).map_err(|e| e.to_string())?;
+    write_png_rgba(&out_dir.join(format!("gfx08_b1_{tag}.png")), w1, h1, &sheet8_b1)?;
+
+    let (w83, h83, sheet83_b1) =
+        ui_assets::render_vram_bank_sheet(&rom, 0x83, 0xFF, 0, 1).map_err(|e| e.to_string())?;
+    write_png_rgba(&out_dir.join(format!("gfx83_b1_{tag}.png")), w83, h83, &sheet83_b1)?;
+
+    // Also render all 8 frames of Interaction 0x00 (cut-bush leaves) side-by-side at 4x scale
+    let seq = oracle_rom::metasprites::load_object_sprite_sequence(
+        &rom,
+        oracle_rom::objects::ObjectKind::Interaction,
+        0x00,
+        0x00,
+        0x00,
+        oracle_rom::sprites::Facing::Down,
+    )
+    .map_err(|e| e.to_string())?;
+    if !seq.frames.is_empty() {
+        let cell = 40u32;
+        let scale = 4u32;
+        let out_w = (seq.frames.len() as u32) * cell * scale;
+        let out_h = cell * scale;
+        let mut rgba = vec![0u8; (out_w * out_h * 4) as usize];
+        // Light cream backdrop so green leaves & black outlines stand out clearly
+        for px in rgba.as_chunks_mut::<4>().0 {
+            px.copy_from_slice(&[248, 240, 168, 255]);
+        }
+        for (i, frame) in seq.frames.iter().enumerate() {
+            let cx = (i as i32) * (cell as i32) + (cell as i32) / 2;
+            let cy = (cell as i32) / 2;
+            for y in 0..frame.height {
+                for x in 0..frame.width {
+                    let src = ((y * frame.width + x) * 4) as usize;
+                    if frame.rgba[src + 3] == 0 {
+                        continue;
+                    }
+                    let bx = cx - frame.origin_x + (x as i32);
+                    let by = cy - frame.origin_y + (y as i32);
+                    if bx < 0 || by < 0 || bx >= ((seq.frames.len() as u32) * cell) as i32 || by >= cell as i32 {
+                        continue;
+                    }
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let dx = (bx as u32) * scale + sx;
+                            let dy = (by as u32) * scale + sy;
+                            let dst = ((dy * out_w + dx) * 4) as usize;
+                            rgba[dst..dst + 4].copy_from_slice(&frame.rgba[src..src + 4]);
+                        }
+                    }
+                }
+            }
+        }
+        write_png_rgba(&out_dir.join(format!("bush_leaves_{tag}.png")), out_w, out_h, &rgba)?;
+    }
+
+    // Also render Link's 4-direction x 4-phase Wooden Sword swing contact sheet at 4x scale
+    let link_spr = oracle_rom::sprites::LinkSprites::load_from_rom(&rom, 0)
+        .map_err(|e| e.to_string())?;
+    let dirs = [
+        oracle_rom::sprites::Facing::Up,
+        oracle_rom::sprites::Facing::Right,
+        oracle_rom::sprites::Facing::Down,
+        oracle_rom::sprites::Facing::Left,
+    ];
+    let sample_timers: [u8; 4] = [17, 14, 11, 3];
+    let cell = 56u32;
+    let scale = 4u32;
+    let sw_w = 4 * cell * scale;
+    let sw_h = 4 * cell * scale;
+    let mut sw_rgba = vec![0u8; (sw_w * sw_h * 4) as usize];
+    for px in sw_rgba.as_chunks_mut::<4>().0 {
+        px.copy_from_slice(&[240, 232, 168, 255]);
+    }
+    let blit_16 = |dst_buf: &mut [u8], spr: &[u8; 16 * 16 * 4], ox: i32, oy: i32| {
+        for y in 0..16i32 {
+            for x in 0..16i32 {
+                let s = ((y * 16 + x) * 4) as usize;
+                if spr[s + 3] == 0 {
+                    continue;
+                }
+                let bx = ox + x;
+                let by = oy + y;
+                if bx < 0 || by < 0 || bx >= (4 * cell) as i32 || by >= (4 * cell) as i32 {
+                    continue;
+                }
+                for sy in 0..scale {
+                    for sx in 0..scale {
+                        let dx = (bx as u32) * scale + sx;
+                        let dy = (by as u32) * scale + sy;
+                        let d = ((dy * sw_w + dx) * 4) as usize;
+                        dst_buf[d..d + 4].copy_from_slice(&spr[s..s + 4]);
+                    }
+                }
+            }
+        }
+    };
+    for (r, &facing) in dirs.iter().enumerate() {
+        for (c, &timer) in sample_timers.iter().enumerate() {
+            let cx = (c as i32) * (cell as i32) + (cell as i32) / 2;
+            let cy = (r as i32) * (cell as i32) + (cell as i32) / 2;
+            if let Some(vis) = oracle_rom::sprites::LinkSprites::sword_swing_visual(facing, timer) {
+                let body = if vis.use_windup_pose {
+                    link_spr.swing_windup_rgba(facing)
+                } else {
+                    link_spr.swing_pose_rgba(facing)
+                };
+                let sword = &link_spr.sword_blades[vis.blade_idx];
+                let bx = cx + vis.body_dx as i32 - 8;
+                let by = cy + vis.body_dy as i32 - 8;
+                let sx = cx + vis.sword_dx as i32 - 8;
+                let sy = cy + vis.sword_dy as i32 - 8;
+                if vis.sword_behind {
+                    blit_16(&mut sw_rgba, sword, sx, sy);
+                    blit_16(&mut sw_rgba, body, bx, by);
+                } else {
+                    blit_16(&mut sw_rgba, body, bx, by);
+                    blit_16(&mut sw_rgba, sword, sx, sy);
+                }
+            }
+        }
+    }
+    write_png_rgba(&out_dir.join(format!("link_sword_anim_{tag}.png")), sw_w, sw_h, &sw_rgba)?;
+
     let (wb0, hb0, sheetb0) =
         ui_assets::render_vram0_sheet(&rom, 0xB0, 0xFF, 0).map_err(|e| e.to_string())?;
     write_png_rgba(&out_dir.join(format!("gfxb0_{tag}.png")), wb0, hb0, &sheetb0)?;

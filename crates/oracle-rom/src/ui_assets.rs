@@ -321,6 +321,17 @@ pub fn render_vram0_sheet(
     pal_header_id: u8,
     bg_pal_slot: usize,
 ) -> Result<(u32, u32, Vec<u8>), RomError> {
+    render_vram_bank_sheet(rom, gfx_header_id, pal_header_id, bg_pal_slot, 0)
+}
+
+/// Renders a debug contact sheet of VRAM Bank `vram_bank` (`0` or `1`, `$8000..=$97FF`, 16x24 tiles).
+pub fn render_vram_bank_sheet(
+    rom: &OracleRom,
+    gfx_header_id: u8,
+    pal_header_id: u8,
+    bg_pal_slot: usize,
+    vram_bank: usize,
+) -> Result<(u32, u32, Vec<u8>), RomError> {
     let mut vram = VramTileBank::default();
     apply_gfx_header(rom, gfx_header_id, true, &mut vram)?;
     let mut palettes = PaletteSet::default();
@@ -334,9 +345,12 @@ pub fn render_vram0_sheet(
     let w = (cols * 8) as u32;
     let h = (rows * 8) as u32;
     let mut rgba = vec![0u8; (w * h * 4) as usize];
+    let bank = &vram.banks[vram_bank.min(1)];
 
     for idx in 0..384usize {
-        let tile = read_vram0_tile(&vram, idx);
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&bank[idx * 16..idx * 16 + 16]);
+        let tile = Tile2bpp { bytes };
         let tc = idx % cols;
         let tr = idx / cols;
         for y in 0..8 {

@@ -87,6 +87,36 @@ pub fn load_object_gfx_tiles(
     Ok(bytes_to_tiles(&raw))
 }
 
+/// Loads an `objectGfxHeaderTable` entry and follows Capcom's bit-7 continuation flag on `rec[1]`
+/// (up to 4 consecutive 32-tile blocks) for multi-sheet NPCs, enemies, and interactions.
+fn load_object_gfx_chain(rom: &OracleRom, start_gfx_id: u8) -> Result<Vec<Tile2bpp>, RomError> {
+    let spec = tables_for(rom.game_id());
+    let mut tiles = Vec::new();
+    let mut cur_id = start_gfx_id;
+    for _ in 0..4 {
+        if cur_id >= spec.object_gfx_header_count {
+            return Err(RomError::InvalidFormat(format!(
+                "object gfx_header_id 0x{cur_id:02X} out of range for {} (count=0x{:02X})",
+                rom.game_id(),
+                spec.object_gfx_header_count
+            )));
+        }
+        let rec_addr = spec.object_gfx_header_table.offset(u16::from(cur_id) * 3);
+        let rec = rom.slice(rec_addr, 3)?;
+        let src_bank = rec[0] & 0x3F;
+        let mode = GfxCompressionMode::from_bank_byte(rec[0]);
+        let has_next = (rec[1] & 0x80) != 0;
+        let src_ptr = (u16::from(rec[1] & 0x7F) << 8) | u16::from(rec[2]);
+        let raw = decompress_gfx(rom, BankAddr::new(src_bank, src_ptr), mode, 32)?;
+        tiles.extend(bytes_to_tiles(&raw));
+        if !has_next {
+            break;
+        }
+        cur_id = cur_id.wrapping_add(1);
+    }
+    Ok(tiles)
+}
+
 fn bytes_to_tiles(raw: &[u8]) -> Vec<Tile2bpp> {
     raw.as_chunks::<16>()
         .0
@@ -238,7 +268,12 @@ pub fn load_object_sprite_sequence_with_palettes(
         match kind {
             ObjectKind::Enemy => {
                 let stats = lookup_enemy_stats(rom, rom_id, subid)?;
-                let tiles = load_object_gfx_tiles(rom, stats.gfx_id)?;
+                if stats.gfx_id == 0x00 {
+                    return Err(RomError::InvalidFormat(format!(
+                        "Enemy 0x{rom_id:02X} has gfx_id 0x00 (non-visual controller/spawner)"
+                    )));
+                }
+                let tiles = load_object_gfx_chain(rom, stats.gfx_id)?;
                 let anim_idx = enemy_anim_index(rom_id, state, facing);
                 (
                     tiles,
@@ -266,8 +301,12 @@ pub fn load_object_sprite_sequence_with_palettes(
                     let info = part01_pickup_info(rom, subid)?;
                     oam_tile_base = oam_tile_base.wrapping_add(info.oam_tile);
                     oam_flags = info.oam_flags;
+                } else if gfx_id == 0x00 {
+                    return Err(RomError::InvalidFormat(format!(
+                        "Part 0x{rom_id:02X} has gfx_id 0x00 (non-visual part)"
+                    )));
                 }
-                let tiles = load_object_gfx_tiles(rom, gfx_id)?;
+                let tiles = load_object_gfx_chain(rom, gfx_id)?;
                 let anim_idx = part_anim_index(rom_id, facing);
                 (
                     tiles,
@@ -289,19 +328,31 @@ pub fn load_object_sprite_sequence_with_palettes(
                 }
                 let resolved = resolve_interaction_descriptor(rom, spec.interaction_data_table, rom_id, subid)?;
                 let gfx_id = resolved[0];
-                let mut oam_tile_base = resolved[1] & 0x7F;
+                let oam_tile_base = resolved[1] & 0x7F;
                 let mut oam_flags = (resolved[2] >> 4) & 0x0F;
-                let tiles = if rom_id == 0x00 {
-                    // Cut-bush leaves load into VRAM Bank 1 via gfxHeaderComp[0x08] (`08:4093`).
+                let tiles = if gfx_id == 0x00 && rom_id <= 0x0F && (oam_flags & 0x08) != 0 {
+                    // Gameplay common particles (`Interaction 0x00..=0x0F`, including cut-bush
+                    // leaves `0x00`, grass/flower `0x01`, rock/pot shards, smoke, splash) read
+                    // directly from VRAM Bank 1 populated by `gfxHeaderComp[0x83]` (`02:512f` S /
+                    // `02:5164` A: 78 tiles at `$8000..=$84DF` Bank 1).
                     let mut vram = VramTileBank::default();
-                    apply_gfx_header(rom, 0x08, true, &mut vram)?;
-                    oam_tile_base = 0x00;
-                    oam_flags = 0x08 | (subid & 0x03);
-                    bytes_to_tiles(&vram.banks[1][0..0x200])
+                    apply_gfx_header(rom, 0x83, true, &mut vram)?;
+                    if rom_id == 0x00 {
+                        // `08:4093` S / `08:409e` A: `oamFlags = (season & 3) | 8`.
+                        oam_flags = if subid <= 1 { 0x08 } else { 0x08 | (subid & 0x03) };
+                    }
+                    bytes_to_tiles(&vram.banks[1][0..0x4E0])
                 } else {
-                    load_object_gfx_tiles(rom, gfx_id)?
+                    // Per SM83 `3f:42bb (or a; ret z)`: `gfx_id == 0x00` loads no static sprite
+                    // sheet (invisible cutscene/script trigger or dynamic-VRAM interaction).
+                    if gfx_id == 0x00 {
+                        return Err(RomError::InvalidFormat(format!(
+                            "Interaction 0x{rom_id:02X} sub 0x{subid:02X} has gfx_id 0x00 (non-visual)"
+                        )));
+                    }
+                    load_object_gfx_chain(rom, gfx_id)?
                 };
-                let anim_idx = if rom_id == 0x00 { 0 } else { state };
+                let anim_idx = if rom_id <= 0x01 { 0 } else { state };
                 (
                     tiles,
                     oam_tile_base,
@@ -327,6 +378,8 @@ pub fn load_object_sprite_sequence_with_palettes(
     let mut frames = Vec::with_capacity(oam_indices.len());
     for oam_idx in oam_indices {
         let oam_ptr = rom.read_u16_le(oam_subtable_addr.offset(u16::from(oam_idx)))?;
+        // Per SM83 `00:27b8` (Enemy: `and $3f` -> bank base) & `00:2611` (Interaction/Part:
+        // `and $3f; or $40` -> bank base + 1): each category maps into its fixed OAM bank.
         let piece_addr = BankAddr::new(oam_bank_base, (oam_ptr & 0x3FFF) | 0x4000);
         let metasprite = parse_oam_metasprite(rom, piece_addr)?;
         frames.push(rasterize_metasprite(

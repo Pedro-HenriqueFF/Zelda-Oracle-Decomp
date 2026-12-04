@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use oracle_rom::objects::{ObjectPosition, RoomObjectList, RoomObjectSpawn};
 use oracle_rom::sprites::Facing;
 use oracle_rom::GameId;
-use oracle_world::{is_quadrant_solid, RoomCoord, WorldRegion};
+use oracle_world::{RoomCoord, WorldRegion};
 
 use crate::behaviors::{
     register_core_behaviors, INTERACTION_BUSH_LEAVES, PART_PICKUP,
@@ -104,19 +104,20 @@ impl WorldSim {
         provider: &impl RoomObjectProvider,
         world: &impl CollisionWorld,
     ) {
+        let wrapper = CollisionOnlyWorld(world);
         self.sync_active_rooms_with_data(
             region,
             desired_rooms,
             room_state,
             link,
             provider,
-            world,
+            &wrapper,
             &DefaultSimProvider,
         );
     }
 
     /// Synchronizes the live entity set with the current widescreen streaming window (`desired_rooms`),
-    /// applying Bank `3F` ROM enemy stats via `data`.
+    /// applying Bank `3F` ROM enemy stats via `data` and SM83 `10:608A` terrain validation via `world`.
     ///
     /// - Newly visible rooms spawn their active ROM objects (`RoomObjectList::active_spawns`).
     /// - Entities leave simulation only once BOTH their `home_room` AND their `current_room` are
@@ -129,7 +130,7 @@ impl WorldSim {
         room_state: u8,
         link: &LinkState,
         provider: &impl RoomObjectProvider,
-        world: &impl CollisionWorld,
+        world: &impl TileWorld,
         data: &dyn SimDataProvider,
     ) {
         let desired_set: HashSet<RoomCoord> = desired_rooms.iter().copied().collect();
@@ -200,10 +201,11 @@ impl WorldSim {
         spawn: &RoomObjectSpawn,
         rng: &mut u64,
         link: &LinkState,
-        world: &impl CollisionWorld,
+        world: &impl TileWorld,
         data: &dyn SimDataProvider,
     ) {
         let kind = EntityKind::from(spawn.kind);
+        let (rw, rh) = region.room_pixel_size();
         match spawn.position {
             ObjectPosition::None => {
                 let req = EntitySpawnRequest {
@@ -220,6 +222,10 @@ impl WorldSim {
                 self.spawn_entity_internal(req, false, region, link, world, data);
             }
             ObjectPosition::Exact { x, y } => {
+                // On GBC, room coordinates outside `[0..rw, 0..rh)` (such as `y = 0xF8` off-screen
+                // script actors in Seasons `g0 rA7`) are invisible off-screen until a script moves
+                // them; never let them spill across room borders in widescreen mode!
+                let in_room = i32::from(x) < rw && i32::from(y) < rh;
                 let req = EntitySpawnRequest {
                     kind,
                     game,
@@ -231,20 +237,21 @@ impl WorldSim {
                     facing: Facing::Down,
                     flags: spawn.flags,
                 };
-                self.spawn_entity_internal(req, true, region, link, world, data);
+                self.spawn_entity_internal(req, in_room, region, link, world, data);
             }
             ObjectPosition::Random { count } => {
-                let (rw, rh) = region.room_pixel_size();
                 let tiles_w = (rw / 16).max(1);
                 let tiles_h = (rh / 16).max(1);
                 let mut used_tiles: Vec<(i32, i32)> = Vec::new();
+                let water_only = matches!(kind, EntityKind::Enemy) && is_water_enemy(spawn.id);
 
                 for _ in 0..count {
-                    let pos = pick_random_walkable_tile(
+                    let pos = pick_random_spawn_tile(
                         origin_x,
                         origin_y,
                         tiles_w,
                         tiles_h,
+                        water_only,
                         &used_tiles,
                         rng,
                         world,
@@ -351,8 +358,8 @@ impl WorldSim {
     ) -> Vec<SimEvent> {
         self.tick = self.tick.wrapping_add(1);
 
-        // 1. Step Link physics & timers.
-        link.step(input, world);
+        // 1. Step Link physics & timers (with full tile/water/pit/ledge awareness).
+        link.step_with_tiles(input, world);
         if link.sword_timer == 0 {
             self.cut_tiles_this_swing.clear();
         }
@@ -522,14 +529,28 @@ impl WorldSim {
             }
         }
 
-        // 5. Resolve Enemy / Projectile contact damage against Link.
-        if link.invuln_timer == 0 {
+        // 5. Resolve Enemy / Projectile contact & Wooden Shield blocking against Link.
+        if link.invuln_timer == 0 && link.death_timer == 0 && link.pit_fall_timer == 0 {
             let link_box = link.body_hitbox();
             for entity in &mut self.entities {
                 if !entity.deals_contact_damage() {
                     continue;
                 }
                 if entity.hitbox.overlaps(entity.pos, link_box, link.pos) {
+                    if link.is_blocked_by_shield(entity.pos) {
+                        emitted.push(SimEvent::PlaySfx(0x58));
+                        if entity.kind == EntityKind::Projectile {
+                            entity.alive = false;
+                        } else {
+                            // Bump enemy away from Link's raised Wooden Shield.
+                            let push_x = (entity.pos.pixel_x() - link.pos.pixel_x()).signum() * 320;
+                            let push_y = (entity.pos.pixel_y() - link.pos.pixel_y()).signum() * 320;
+                            entity.knockback_timer = 6;
+                            entity.vel_x = push_x;
+                            entity.vel_y = push_y;
+                        }
+                        break;
+                    }
                     let dx = link.pos.pixel_x() - entity.pos.pixel_x();
                     let dy = link.pos.pixel_y() - entity.pos.pixel_y();
                     let (kb_vx, kb_vy) = if dx.abs() >= dy.abs() {
@@ -614,16 +635,46 @@ fn next_u32(state: &mut u64) -> u32 {
     ((z ^ (z >> 31)) >> 32) as u32
 }
 
-/// Picks a walkable interior metatile `(tx, ty)` inside a room for `$F6` random-position enemies,
-/// matching the GBC behavior of avoiding borders and solid tiles.
-fn pick_random_walkable_tile(
+/// Water-native enemy IDs that must spawn on water tiles (River Zora `0x08`, Water Tektite `0x2D`,
+/// Cheep-Cheep `0x35`).
+#[inline]
+const fn is_water_enemy(rom_id: u8) -> bool {
+    matches!(rom_id, 0x08 | 0x2D | 0x35)
+}
+
+/// Returns true if `tile_id` is an overworld/dungeon water tile (`0xFA..=0xFF`, e.g. `0xFD` deep water).
+#[inline]
+const fn is_water_tile(tile_id: u8) -> bool {
+    tile_id >= 0xFA
+}
+
+/// Returns true if `tile_id` is in Capcom's `10:6127` forbidden random-spawn hazard list
+/// (pits `0xF3..=0xF7`, water `0xFA..=0xFF`, spikes/lava/holes `0xD0`, `0x44..=0x45`, `0x59..=0x5F`).
+#[inline]
+const fn is_forbidden_land_spawn_tile(tile_id: u8, col_group: u8) -> bool {
+    if tile_id >= 0xF3 {
+        return true;
+    }
+    if col_group >= 2 {
+        matches!(tile_id, 0xD0 | 0x44..=0x45 | 0x59..=0x5F)
+    } else {
+        false
+    }
+}
+
+/// Picks a valid interior metatile `(tx, ty)` inside a room for `$F6` random-position enemies,
+/// matching SM83 `10:6064` + `10:608A` (`col == 0x00` strictly + `10:6127` hazard-tile exclusion,
+/// and water-tile placement for water-native enemies like River Zora `0x08`).
+#[allow(clippy::too_many_arguments)]
+fn pick_random_spawn_tile(
     origin_x: i32,
     origin_y: i32,
     tiles_w: i32,
     tiles_h: i32,
+    water_only: bool,
     used: &[(i32, i32)],
     rng: &mut u64,
-    world: &impl CollisionWorld,
+    world: &impl TileWorld,
 ) -> Option<(i32, i32)> {
     let min_x = 1;
     let max_x = (tiles_w - 2).max(1);
@@ -631,8 +682,9 @@ fn pick_random_walkable_tile(
     let max_y = (tiles_h - 2).max(1);
     let span_x = (max_x - min_x + 1) as u32;
     let span_y = (max_y - min_y + 1) as u32;
+    let col_group = world.collision_group();
 
-    for _ in 0..32 {
+    for _ in 0..64 {
         let tx = min_x + (next_u32(rng) % span_x) as i32;
         let ty = min_y + (next_u32(rng) % span_y) as i32;
         if used.contains(&(tx, ty)) {
@@ -641,13 +693,29 @@ fn pick_random_walkable_tile(
         let wx = origin_x + tx * 16 + 8;
         let wy = origin_y + ty * 16 + 8;
         let col = world.collision_at_world_px(wx, wy);
-        if !is_quadrant_solid(col, 4, 4)
-            && !is_quadrant_solid(col, 12, 4)
-            && !is_quadrant_solid(col, 4, 12)
-            && !is_quadrant_solid(col, 12, 12)
-        {
-            return Some((tx, ty));
+        let tile_id = world.tile_at_world_px(wx, wy).map(|(_, _, _, t)| t);
+
+        if water_only {
+            if let Some(tid) = tile_id {
+                if is_water_tile(tid) {
+                    return Some((tx, ty));
+                }
+            }
+            continue;
         }
+
+        // Per SM83 `10:608c..6099`: `$DB00` collision byte MUST be strictly `0x00` (excludes all
+        // walls, trees, bushes, AND cliff/ledge special collisions `>= 0x10`) and tile_id must not
+        // be a pit/water/hazard tile.
+        if col != 0x00 {
+            continue;
+        }
+        if let Some(tid) = tile_id {
+            if is_forbidden_land_spawn_tile(tid, col_group) {
+                continue;
+            }
+        }
+        return Some((tx, ty));
     }
     None
 }
