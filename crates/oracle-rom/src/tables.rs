@@ -98,6 +98,18 @@ pub struct RomTableSpec {
     pub interaction_oam_table: BankAddr,
     /// Base ROM bank for interaction OAM metasprite piece lists.
     pub interaction_oam_bank_base: u8,
+    /// Compressed ROM text group/index pointer table base (`1C:5C00` S / `1D:4000` A).
+    pub text_table_base: BankAddr,
+    /// Text data base `(bank, offset_in_bank)` for text groups `< 0x2C` (`3F:4FE2` S / `3F:4FB3` A).
+    pub text_data_base_low: (u8, u16),
+    /// Text data base `(bank, offset_in_bank)` for text groups `>= 0x2C` (`3F:4FFA` S / `3F:4FCB` A).
+    pub text_data_base_high: (u8, u16),
+    /// Bank 06 signpost text group pointer table (`06:7552` S / `06:7784` A).
+    pub signpost_text_table: BankAddr,
+    /// Bank 15/16 per-group chest contents table (`15:4F6C` S / `16:5108` A).
+    pub chest_data_table: BankAddr,
+    /// Bank 15/16 `treasureObjectData` table (`15:5129` S / `16:5332` A).
+    pub treasure_object_data_table: BankAddr,
 }
 
 pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
@@ -154,6 +166,12 @@ pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
     interaction_anim_table: BankAddr::new(0x14, 0x5325),
     interaction_oam_table: BankAddr::new(0x14, 0x54F5),
     interaction_oam_bank_base: 0x13,
+    text_table_base: BankAddr::new(0x1C, 0x5C00),
+    text_data_base_low: (0x1C, 0x3382),
+    text_data_base_high: (0x1F, 0x07BC),
+    signpost_text_table: BankAddr::new(0x06, 0x7552),
+    chest_data_table: BankAddr::new(0x15, 0x4F6C),
+    treasure_object_data_table: BankAddr::new(0x15, 0x5129),
 };
 
 pub const AGES_TABLES: RomTableSpec = RomTableSpec {
@@ -210,6 +228,12 @@ pub const AGES_TABLES: RomTableSpec = RomTableSpec {
     interaction_anim_table: BankAddr::new(0x16, 0x5855),
     interaction_oam_table: BankAddr::new(0x16, 0x5A23),
     interaction_oam_bank_base: 0x14,
+    text_table_base: BankAddr::new(0x1D, 0x4000),
+    text_data_base_low: (0x1D, 0x1ED8),
+    text_data_base_high: (0x21, 0x058E),
+    signpost_text_table: BankAddr::new(0x06, 0x7784),
+    chest_data_table: BankAddr::new(0x16, 0x5108),
+    treasure_object_data_table: BankAddr::new(0x16, 0x5332),
 };
 
 pub const fn tables_for(game: GameId) -> &'static RomTableSpec {

@@ -151,6 +151,12 @@ pub enum SimEvent {
     SetGlobalFlag(u8),
     /// Requests a Capcom sound effect ID (ready for Phase 5 `oracle-audio`).
     PlaySfx(u8),
+    /// Requests displaying a decoded ROM dialogue or item-get box (`TX_GGII`).
+    ShowText {
+        group: u8,
+        index: u8,
+        item_get: bool,
+    },
 }
 
 /// Live entity instance simulated at 60 Hz across active widescreen rooms.

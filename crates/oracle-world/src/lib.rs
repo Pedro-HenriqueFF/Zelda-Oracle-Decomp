@@ -59,6 +59,14 @@ impl WorldRegion {
         }
     }
 
+    pub const fn group(self) -> u8 {
+        match self {
+            Self::Holodrum(_) | Self::LabrynnaPresent => 0,
+            Self::Subrosia | Self::LabrynnaPast => 1,
+            Self::Indoors { group, .. } | Self::Dungeon { group, .. } => group,
+        }
+    }
+
     pub fn room_pixel_size(self) -> (i32, i32) {
         match self {
             Self::Dungeon { .. } => (DUNGEON_ROOM_WIDTH_PX, DUNGEON_ROOM_HEIGHT_PX),

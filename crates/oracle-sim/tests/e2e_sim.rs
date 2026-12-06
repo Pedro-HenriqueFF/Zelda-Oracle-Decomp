@@ -1728,8 +1728,10 @@ fn interactive_tiles_push_block_switch_chest_locked_door_and_torch_in_both_roms(
             e,
             SimEvent::SetRoomFlag { flag_mask, .. } if (*flag_mask & ROOMFLAG_BIT_ITEM) != 0
         )));
-        assert_eq!(link.keys, 1, "{}: opening chest must grant 1 Small Key", rom.game_id());
-        assert_eq!(link.rupees, 20, "{}: opening chest must grant 20 Rupees", rom.game_id());
+        assert!(link.item_hold_timer > 0, "{}: opening chest must trigger Link item hold-up pose", rom.game_id());
+        assert_eq!(link.rupees, 20, "{}: fallback chest must grant 20 Rupees", rom.game_id());
+        link.item_hold_timer = 0;
+        link.keys = 1; // Supply a Small Key for the locked-door check below.
 
         // 2. Push Block (`0x1D`) Right for 16 ticks -> enters smooth 16-tick slide -> settles on Switch (`0x0C`).
         link.pos = WorldPos::from_pixels(4 * 16 + 12, 5 * 16 + 8);
@@ -1972,4 +1974,200 @@ fn overworld_sandbox_all_four_cliff_ledges_jump_in_seasons() {
             link.pos.pixel_y()
         );
     }
+}
+
+#[test]
+fn b1_signpost_reading_and_real_rom_chest_opening_both_roms() {
+    use oracle_rom::chests::{CHEST_WRONG_SIDE_TEXT, SIGNPOST_WRONG_SIDE_TEXT, TREASURE_TEXT_GROUP};
+    use oracle_rom::text::{decode_text, TextSubstitutions};
+
+    let subs = TextSubstitutions::default();
+    for rom in load_both_roms() {
+        let provider = RomSimProvider::new(&rom);
+
+        // 1. Real overworld signpost (`0xF2`) reading:
+        //    Seasons Horon Village Maku Tree Gate (`g0 rD9`, tile `0x43` -> col 3, row 4)
+        //    Ages Lynna City (`g0 r2A`, tile `0x35` -> col 5, row 3)
+        let (region_ow, sign_room_id, sign_col, sign_row, expected_substr) = match rom.game_id() {
+            GameId::Seasons => (
+                WorldRegion::Holodrum(Season::Spring),
+                0xD9u8,
+                3u8,
+                4u8,
+                "Maku Tree Gate",
+            ),
+            GameId::Ages => (WorldRegion::LabrynnaPresent, 0x2Au8, 5u8, 3u8, "Lynna City"),
+        };
+        let sign_room = RoomCoord::from_room_index(sign_room_id);
+        let mut ow_world = TestTileWorld::new(region_ow);
+        ow_world.set_tile(sign_room, sign_col, sign_row, 0xF2, 0x0F);
+
+        let sign_wx = i32::from(sign_room.col) * 160 + i32::from(sign_col) * 16 + 8;
+        let sign_wy = i32::from(sign_room.row) * 128 + i32::from(sign_row) * 16 + 8;
+
+        // Facing Up from below the signpost -> real decoded ROM text
+        let mut sim = WorldSim::new();
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(sign_wx, sign_wy + 12));
+        link.facing = Facing::Up;
+        let events = sim.step_with_world(
+            &mut link,
+            PlayerInput {
+                action_a: true,
+                ..Default::default()
+            },
+            region_ow,
+            &ow_world,
+            &provider,
+        );
+        let (sg, si, item_get) = events
+            .iter()
+            .find_map(|e| match *e {
+                SimEvent::ShowText {
+                    group,
+                    index,
+                    item_get,
+                } => Some((group, index, item_get)),
+                _ => None,
+            })
+            .expect("signpost A-press must emit ShowText");
+        assert!(!item_get);
+        let decoded = decode_text(&rom, sg, si, &subs).unwrap();
+        assert!(
+            decoded.plain_text.contains(expected_substr),
+            "{} signpost decoded {:?}",
+            rom.game_id(),
+            decoded.plain_text
+        );
+
+        // Facing Down from above the signpost -> `TX_510E` wrong-side text
+        let mut link_back = LinkState::spawn_at(WorldPos::from_pixels(sign_wx, sign_wy - 12));
+        link_back.facing = Facing::Down;
+        let events_back = sim.step_with_world(
+            &mut link_back,
+            PlayerInput {
+                action_a: true,
+                ..Default::default()
+            },
+            region_ow,
+            &ow_world,
+            &provider,
+        );
+        assert!(events_back.iter().any(|e| matches!(
+            *e,
+            SimEvent::ShowText { group, index, item_get: false }
+                if (group, index) == SIGNPOST_WRONG_SIDE_TEXT
+        )));
+
+        // 2. Real ROM chest (`0xF1` -> `0xF0`) with `chestData` + Link item hold-up pose:
+        //    Seasons `g0 rF5` (20 Rupees), Ages `g4 r1A` (Small Key)
+        let (ch_region, ch_room_id, ch_col, ch_row, expect_rupees, expect_keys, expect_text) =
+            match rom.game_id() {
+                GameId::Seasons => (
+                    WorldRegion::Holodrum(Season::Spring),
+                    0xF5u8,
+                    1u8,
+                    1u8,
+                    20u16,
+                    0u8,
+                    "20 Rupees",
+                ),
+                GameId::Ages => (
+                    WorldRegion::Dungeon {
+                        game: GameId::Ages,
+                        group: 4,
+                    },
+                    0x1Au8,
+                    12u8,
+                    2u8,
+                    0u16,
+                    1u8,
+                    "Small Key",
+                ),
+            };
+        let (rw, rh) = ch_region.room_pixel_size();
+        let ch_room = RoomCoord::from_room_index(ch_room_id);
+        let mut ch_world = TestTileWorld::new(ch_region);
+        ch_world.set_tile(ch_room, ch_col, ch_row, 0xF1, 0x0F);
+
+        let ch_wx = i32::from(ch_room.col) * rw + i32::from(ch_col) * 16 + 8;
+        let ch_wy = i32::from(ch_room.row) * rh + i32::from(ch_row) * 16 + 8;
+
+        // Wrong side (facing Down) -> TX_510D and chest stays closed
+        let mut link_wrong = LinkState::spawn_at(WorldPos::from_pixels(ch_wx, ch_wy - 12));
+        link_wrong.facing = Facing::Down;
+        let ev_wrong = sim.step_with_world(
+            &mut link_wrong,
+            PlayerInput {
+                action_a: true,
+                ..Default::default()
+            },
+            ch_region,
+            &ch_world,
+            &provider,
+        );
+        assert!(ev_wrong.iter().any(|e| matches!(
+            *e,
+            SimEvent::ShowText { group, index, item_get: false }
+                if (group, index) == CHEST_WRONG_SIDE_TEXT
+        )));
+        assert!(!ev_wrong.iter().any(|e| matches!(e, SimEvent::ReplaceTile { .. })));
+
+        // Front side (facing Up) -> opens chest, grants real ROM item, sets hold-up pose & item-get text!
+        let mut link_chest = LinkState::spawn_at(WorldPos::from_pixels(ch_wx, ch_wy + 12));
+        link_chest.facing = Facing::Up;
+        let ev_open = sim.step_with_world(
+            &mut link_chest,
+            PlayerInput {
+                action_a: true,
+                ..Default::default()
+            },
+            ch_region,
+            &ch_world,
+            &provider,
+        );
+        assert!(ev_open.iter().any(|e| matches!(
+            *e,
+            SimEvent::ReplaceTile { new_tile_id: 0xF0, .. }
+        )));
+        assert!(link_chest.item_hold_timer > 0);
+        assert_eq!(link_chest.rupees, expect_rupees);
+        assert_eq!(link_chest.keys, expect_keys);
+        let (tg, ti) = ev_open
+            .iter()
+            .find_map(|e| match *e {
+                SimEvent::ShowText {
+                    group,
+                    index,
+                    item_get: true,
+                } => Some((group, index)),
+                _ => None,
+            })
+            .expect("opening chest must emit item_get ShowText");
+        assert_eq!(tg, TREASURE_TEXT_GROUP);
+        let item_txt = decode_text(&rom, tg, ti, &subs).unwrap();
+        assert!(
+            item_txt.plain_text.contains(expect_text),
+            "{} chest item-get decoded {:?}",
+            rom.game_id(),
+            item_txt.plain_text
+        );
+    }
+
+    // 3. Regression test: walking over Lynna City brick path tiles (`0x0C` on Ages Overworld,
+    //    `g0 r68`) must NEVER trigger the dungeon floor-switch (`0x0C` -> `0x0B` right ledge)!
+    let ages = load_both_roms().into_iter().find(|r| r.game_id() == GameId::Ages).unwrap();
+    let provider = RomSimProvider::new(&ages);
+    let region = WorldRegion::LabrynnaPresent;
+    let room = RoomCoord::from_room_index(0x68);
+    let mut world = TestTileWorld::new(region);
+    world.set_tile(room, 4, 5, 0x0C, 0x00);
+    let wx = i32::from(room.col) * 160 + 4 * 16 + 8;
+    let wy = i32::from(room.row) * 128 + 5 * 16 + 8;
+    let mut sim = WorldSim::new();
+    let mut link = LinkState::spawn_at(WorldPos::from_pixels(wx, wy));
+    let events = sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &provider);
+    assert!(
+        !events.iter().any(|e| matches!(e, SimEvent::ReplaceTile { .. })),
+        "Ages Overworld brick path 0x0C must NEVER be replaced with 0x0B right ledge!"
+    );
 }

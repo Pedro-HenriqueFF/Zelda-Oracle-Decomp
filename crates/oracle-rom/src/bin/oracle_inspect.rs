@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use oracle_rom::{objects, sm83, ui_assets, warps, world_data};
+use oracle_rom::{chests, objects, sm83, text, ui_assets, warps, world_data};
 use oracle_rom::{BankAddr, GameId, OracleRom, RomSet, BANK_SIZE};
 
 fn print_usage() {
@@ -20,6 +20,8 @@ fn print_usage() {
     println!("  oracle-inspect dump-map --game <seasons|ages> --group <0..5> [--season <0..3>] [--room <hex>] --out <file.png> [--dir <path>]");
     println!("  oracle-inspect objects --game <seasons|ages> --group <0..7> --room <hex> [--dir <path>]");
     println!("  oracle-inspect room --game <seasons|ages> --group <0..5> --room <hex> [--season <0..3>] [--dir <path>]");
+    println!("  oracle-inspect text --game <seasons|ages> --group <hex> --index <hex> [--dir <path>]");
+    println!("  oracle-inspect font --game <seasons|ages> --out <file.png> [--dir <path>]");
 }
 
 fn parse_num(s: &str) -> Result<usize, String> {
@@ -580,6 +582,72 @@ fn cmd_tileset(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_text(args: &[String]) -> Result<(), String> {
+    let rom = load_game(args)?;
+    let group = get_flag(args, "--group")
+        .ok_or_else(|| "missing --group <hex>".to_string())
+        .and_then(|s| parse_num(&s))? as u8;
+    let index = get_flag(args, "--index")
+        .ok_or_else(|| "missing --index <hex>".to_string())
+        .and_then(|s| parse_num(&s))? as u8;
+    let decoded = text::decode_text(&rom, group, index, &text::TextSubstitutions::default())
+        .map_err(|e| e.to_string())?;
+    println!(
+        "=== {} TX_{:02X}{:02X} (choices={}) ===",
+        rom.game_id(),
+        group,
+        index,
+        decoded.choice_count
+    );
+    println!("{}", decoded.plain_text);
+    Ok(())
+}
+
+fn cmd_font(args: &[String]) -> Result<(), String> {
+    let rom = load_game(args)?;
+    let out_path = PathBuf::from(get_flag(args, "--out").ok_or("missing --out <file.png>")?);
+    let font = text::RomFont::load_from_rom(&rom).map_err(|e| e.to_string())?;
+    let (w, h, rgba) = font.render_ascii_contact_sheet();
+    write_png_rgba(&out_path, w, h, &rgba)?;
+    println!("Wrote {} ROM font contact sheet to {} ({w}x{h})", rom.game_id(), out_path.display());
+    Ok(())
+}
+
+fn cmd_chests_and_signs(args: &[String]) -> Result<(), String> {
+    let rom = load_game(args)?;
+    let group = get_flag(args, "--group")
+        .map(|s| parse_num(&s))
+        .transpose()?
+        .unwrap_or(0) as u8;
+    let subs = text::TextSubstitutions::default();
+    let signs = chests::load_group_signposts(&rom, group).map_err(|e| e.to_string())?;
+    println!("=== {} Group {group} Signposts ({}) ===", rom.game_id(), signs.len());
+    for s in signs.iter().take(6) {
+        let dec = text::decode_text(&rom, s.text_group, s.text_index, &subs).map_err(|e| e.to_string())?;
+        println!(
+            "  r{:02X} tile=0x{:02X} TX_{:02X}{:02X}: {:?}",
+            s.room_id, s.tile_pos, s.text_group, s.text_index, dec.plain_text
+        );
+    }
+    let ch = chests::load_group_chests(&rom, group).map_err(|e| e.to_string())?;
+    println!("=== {} Group {group} Chests ({}) ===", rom.game_id(), ch.len());
+    for c in ch.iter().take(8) {
+        let info = chests::lookup_treasure_object(&rom, c.treasure_id, c.treasure_subid)
+            .map_err(|e| e.to_string())?;
+        let txt = match info.text_index {
+            Some(ti) => text::decode_text(&rom, chests::TREASURE_TEXT_GROUP, ti, &subs)
+                .map(|d| d.plain_text)
+                .unwrap_or_default(),
+            None => String::new(),
+        };
+        println!(
+            "  r{:02X} tile=0x{:02X} treasure=0x{:02X}:0x{:02X} param=0x{:02X} cm={} gfx=0x{:02X} text={:?}",
+            c.room_id, c.tile_pos, c.treasure_id, c.treasure_subid, info.param, info.collect_mode, info.gfx_index, txt
+        );
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let Some(cmd) = args.get(1).map(String::as_str) else {
@@ -598,6 +666,9 @@ fn main() -> ExitCode {
         "objects" => cmd_objects(&args[2..]),
         "room" => cmd_room(&args[2..]),
         "tileset" => cmd_tileset(&args[2..]),
+        "text" => cmd_text(&args[2..]),
+        "font" => cmd_font(&args[2..]),
+        "chests" => cmd_chests_and_signs(&args[2..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())

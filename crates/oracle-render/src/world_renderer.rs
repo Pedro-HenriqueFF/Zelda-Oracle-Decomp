@@ -143,6 +143,8 @@ pub struct LinkDrawInfo {
     pub in_tall_grass: bool,
     pub pushing: bool,
     pub death_timer: u8,
+    /// `Some(false)` = 1-hand item hold-up (`1A:4DA0`), `Some(true)` = 2-hand (`1A:4DE0`).
+    pub item_hold_pose: Option<bool>,
 }
 
 /// Link directional sprite textures for a single GBC OBJ palette slot (`OBJ[0]` normal green tunic
@@ -372,6 +374,7 @@ struct LinkGpuSprites {
     pal_sets: [LinkPaletteSetBgs; 2],
     pit_fall_bgs: [wgpu::BindGroup; 3],
     water_splash_bgs: [wgpu::BindGroup; 2],
+    get_item_bgs: [wgpu::BindGroup; 2],
     shadow_bg: wgpu::BindGroup,
     ripple_bgs: [wgpu::BindGroup; 2],
     grass_bgs: [wgpu::BindGroup; 2],
@@ -795,6 +798,12 @@ impl WorldRenderer {
         }
         let water_splash_bgs: [wgpu::BindGroup; 2] = splash_vec.try_into().ok().unwrap();
 
+        let (gi1_tex, gi1_bg) = self.upload_sprite_tex(device, queue, &decoded_normal.get_item_1hand);
+        textures.push(gi1_tex);
+        let (gi2_tex, gi2_bg) = self.upload_sprite_tex(device, queue, &decoded_normal.get_item_2hand);
+        textures.push(gi2_tex);
+        let get_item_bgs = [gi1_bg, gi2_bg];
+
         let shadow_rgba = build_ground_shadow_16x16();
         let (shadow_tex, shadow_bg) = self.upload_sprite_tex(device, queue, &shadow_rgba);
         textures.push(shadow_tex);
@@ -839,6 +848,7 @@ impl WorldRenderer {
                 pal_sets,
                 pit_fall_bgs,
                 water_splash_bgs,
+                get_item_bgs,
                 shadow_bg,
                 ripple_bgs,
                 grass_bgs,
@@ -1876,6 +1886,9 @@ fn select_link_body_bg(
     }
     if let Some(sf) = ld.drown_splash_frame {
         return &link_gpu.water_splash_bgs[sf & 1];
+    }
+    if let Some(two_hand) = ld.item_hold_pose {
+        return &link_gpu.get_item_bgs[usize::from(two_hand)];
     }
     // Exact SM83 `05:4244..05:424d` S / `05:4286..05:428f` A hit-flash: swap to `OBJ[5]` every 4 ticks.
     let flash_active = (ld.invuln_timer > 0 && (ld.invuln_timer & 4) != 0)

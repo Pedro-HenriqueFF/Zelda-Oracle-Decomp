@@ -435,8 +435,27 @@ impl WorldSim {
         let action_a_pressed = input.action_a && !prev_action_a;
         link.prev_action_a = input.action_a;
 
+        // Check if rising A-press is interacting with a Chest (`0xF1`) or Signpost (`0xF2`)
+        // BEFORE stepping Link so he never starts a sword swing on the interaction frame.
+        let mut step_input = input;
+        if action_a_pressed
+            && link.death_timer == 0
+            && link.pit_fall_timer == 0
+            && link.drown_timer == 0
+            && link.item_hold_timer == 0
+        {
+            let (pdx, pdy) = facing_tile_probe(link.facing);
+            if let Some((_, _, _, tid)) =
+                world.tile_at_world_px(link.pos.pixel_x() + pdx, link.pos.pixel_y() + pdy)
+            {
+                if tid == 0xF1 || tid == 0xF2 {
+                    step_input.action_a = false;
+                }
+            }
+        }
+
         // 1. Step Link physics & timers (with full tile/water/pit/ROM cliff-ledge awareness).
-        link.step_with_sim_data(input, world, data);
+        link.step_with_sim_data(step_input, world, data);
         if link.sword_timer == 0 {
             self.cut_tiles_this_swing.clear();
         }
@@ -484,48 +503,116 @@ impl WorldSim {
             let tiles_w = (rw / 16) as u8;
             let tiles_h = (rh / 16) as u8;
 
-            // Floor switch under Link's feet (`0x0C` unpressed -> `0x0B` pressed).
-            if let Some((room, col, row, tid)) = world.tile_at_world_px(foot_x, foot_y) {
-                if tid == 0x0C {
-                    emitted.push(SimEvent::ReplaceTile {
-                        room,
-                        col,
-                        row,
-                        new_tile_id: 0x0B,
-                    });
-                    emitted.push(SimEvent::SetRoomFlag {
-                        room,
-                        flag_mask: ROOMFLAG_BIT_KEYBLOCK,
-                    });
-                    emitted.push(SimEvent::PlaySfx(0x57));
-                }
-            }
+            // Dungeon/indoor-only tiles (`0x0C` floor switch, `0x18..=0x1D` pushable blocks,
+            // `0x70..=0x73` locked doors, `0x1E` keyblocks, `0x08` torches) must NEVER fire on
+            // Overworld, where e.g. Ages `0x0C` is the Lynna City brick path and `0x0B` is a
+            // right-facing cliff ledge!
+            let is_dungeon_or_indoor = !region.is_outdoor_overworld();
 
-            // Treasure chest (`0xF1` closed -> `0xF0` open) on rising A-press facing chest.
-            if action_a_pressed {
-                if let Some((room, col, row, tid)) = world.tile_at_world_px(probe_x, probe_y) {
-                    if tid == 0xF1 {
-                        link.sword_timer = 0;
+            // Floor switch under Link's feet (`0x0C` unpressed -> `0x0B` pressed, dungeons/indoors only).
+            if is_dungeon_or_indoor {
+                if let Some((room, col, row, tid)) = world.tile_at_world_px(foot_x, foot_y) {
+                    if tid == 0x0C {
                         emitted.push(SimEvent::ReplaceTile {
                             room,
                             col,
                             row,
-                            new_tile_id: 0xF0,
+                            new_tile_id: 0x0B,
                         });
                         emitted.push(SimEvent::SetRoomFlag {
                             room,
-                            flag_mask: ROOMFLAG_BIT_ITEM,
+                            flag_mask: ROOMFLAG_BIT_KEYBLOCK,
                         });
-                        emitted.push(SimEvent::GiveLinkKeys(1));
-                        emitted.push(SimEvent::GiveLinkRupees(20));
-                        emitted.push(SimEvent::PlaySfx(0x4D));
+                        emitted.push(SimEvent::PlaySfx(0x57));
+                    }
+                }
+            }
+
+            // Treasure chest (`0xF1` -> `0xF0`, `06:402D..06:40B3`) & Signpost (`0xF2`, `06:40B4..06:40EE`)
+            // on rising A-press facing the tile.
+            if action_a_pressed {
+                if let Some((room, col, row, tid)) = world.tile_at_world_px(probe_x, probe_y) {
+                    if tid == 0xF2 {
+                        link.sword_timer = 0;
+                        if link.facing == Facing::Up {
+                            let tile_pos = (row << 4) | (col & 0x0F);
+                            let (tg, ti) =
+                                data.signpost_text(region.group(), room.to_room_index(), tile_pos);
+                            emitted.push(SimEvent::ShowText {
+                                group: tg,
+                                index: ti,
+                                item_get: false,
+                            });
+                        } else {
+                            emitted.push(SimEvent::ShowText {
+                                group: oracle_rom::chests::SIGNPOST_WRONG_SIDE_TEXT.0,
+                                index: oracle_rom::chests::SIGNPOST_WRONG_SIDE_TEXT.1,
+                                item_get: false,
+                            });
+                        }
+                    } else if tid == 0xF1 {
+                        link.sword_timer = 0;
+                        if link.facing != Facing::Up {
+                            emitted.push(SimEvent::ShowText {
+                                group: oracle_rom::chests::CHEST_WRONG_SIDE_TEXT.0,
+                                index: oracle_rom::chests::CHEST_WRONG_SIDE_TEXT.1,
+                                item_get: false,
+                            });
+                        } else {
+                            emitted.push(SimEvent::ReplaceTile {
+                                room,
+                                col,
+                                row,
+                                new_tile_id: 0xF0,
+                            });
+                            emitted.push(SimEvent::SetRoomFlag {
+                                room,
+                                flag_mask: ROOMFLAG_BIT_ITEM,
+                            });
+                            emitted.push(SimEvent::PlaySfx(oracle_rom::chests::OPEN_CHEST_SFX_ID));
+                            let chest_wx = (i32::from(room.col) * rw + i32::from(col) * 16 + 8) as f32;
+                            let chest_wy = (i32::from(room.row) * rh + i32::from(row) * 16 + 4) as f32;
+                            if let Some(reward) =
+                                data.chest_reward(region.group(), room.to_room_index())
+                            {
+                                if reward.rupees > 0 {
+                                    emitted.push(SimEvent::GiveLinkRupees(reward.rupees));
+                                }
+                                if reward.keys > 0 {
+                                    emitted.push(SimEvent::GiveLinkKeys(reward.keys));
+                                }
+                                link.item_hold_timer = if reward.text_index.is_some() { 1 } else { 30 };
+                                link.item_hold_pose = reward.hold_up_pose;
+                                link.item_hold_gfx_id = Some(reward.gfx_index);
+                                link.item_hold_world_pos = if reward.hold_up_pose.is_none() {
+                                    Some((chest_wx, chest_wy - 8.0))
+                                } else {
+                                    None
+                                };
+                                if let Some(ti) = reward.text_index {
+                                    emitted.push(SimEvent::ShowText {
+                                        group: oracle_rom::chests::TREASURE_TEXT_GROUP,
+                                        index: ti,
+                                        item_get: true,
+                                    });
+                                }
+                            } else {
+                                // Synthetic test fallback when no ROM is attached.
+                                emitted.push(SimEvent::GiveLinkKeys(1));
+                                emitted.push(SimEvent::GiveLinkRupees(20));
+                                link.item_hold_timer = 30;
+                                link.item_hold_pose = None;
+                                link.item_hold_gfx_id = Some(0x2B);
+                                link.item_hold_world_pos = Some((chest_wx, chest_wy - 8.0));
+                            }
+                        }
                     }
                 }
             }
 
             // Pushable blocks (`0x18..=0x1D`, 16-tick delay) and Locked Doors (`0x70..=0x73`) /
-            // Key Blocks (`0x1E`, 8-tick delay with Small Key consumption).
-            if link.pushing {
+            // Key Blocks (`0x1E`, 8-tick delay with Small Key consumption) — dungeons/indoors only.
+            if link.pushing && is_dungeon_or_indoor {
                 if let Some((room, col, row, tid)) = world.tile_at_world_px(probe_x, probe_y) {
                     if is_pushable_block_for_dir(tid, link.facing) {
                         link.push_block_timer = link.push_block_timer.saturating_add(1);
@@ -632,8 +719,8 @@ impl WorldSim {
                 if self.cut_tiles_this_swing.contains(&(room, col, row)) {
                     continue;
                 }
-                // Unlit torch/brazier (`0x08` -> `0x09` lit) ignites on strike/interaction.
-                if tile_id == 0x08 {
+                // Unlit torch/brazier (`0x08` -> `0x09` lit) ignites on strike/interaction (dungeons/indoors only).
+                if tile_id == 0x08 && !region.is_outdoor_overworld() {
                     self.cut_tiles_this_swing.insert((room, col, row));
                     emitted.push(SimEvent::ReplaceTile {
                         room,
@@ -858,7 +945,8 @@ impl WorldSim {
                 other @ (SimEvent::ReplaceTile { .. }
                 | SimEvent::SetRoomFlag { .. }
                 | SimEvent::SetGlobalFlag(_)
-                | SimEvent::PlaySfx(_)) => {
+                | SimEvent::PlaySfx(_)
+                | SimEvent::ShowText { .. }) => {
                     host_events.push(other);
                 }
             }

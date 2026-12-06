@@ -7,7 +7,7 @@
 ## Completed Foundation (Verified Against Both `AZ7E` & `AZ8E`)
 - **ROM & Forensics (`oracle-rom`):** SHA-256 verification, Capcom decompression (modes 0–3), all 4,096 room layouts/tilesets/palettes/animations, Bank `04`/`01` warps, Bank `05` cliff ledges, room object lists, Bank `3F` enemy stats & drops, breakable tiles, OAM metasprites, and `oracle-inspect` CLI (`info`, `banks`, `hex`, `disasm`, `ptrs`, `dump-map`, `objects`, `room`).
 - **Widescreen Engine (`oracle-world`, `oracle-render`, `oracle-app`):** Per-room isolated `wgpu` rendering for clash-free true widescreen (16:9/21:9), real ROM-tile border extension, multi-pass compositor (Day/Night lighting, water reflections, cloud shadows, Fog-of-War, CRT), authentic ROM 4-corner HUD + in-game minimap, framed PiP cave/house overlays with live interior NPCs, and `F1` Dev Inspector.
-- **Core Simulation (`oracle-sim`):** 60 Hz deterministic multi-room `WorldSim`, exact SM83 `$DB00` Link (`00:1523`) & Enemy (`00:1507`) collisions, `05:4AC3` warp spawn & walk-in/stairs/drop-in choreography, Bank `06` passive/raised Wooden Shield & wall-pushing OAM frames, `05:6DF0`/`05:5A3B` cliff-ledge jump (`v0=$180`, gravity `$20`, jump sprite + ground shadow), `05:5DD9` pit-center suction + 3-frame Bank `1A` pit-fall animation, `05:7BAD`/`05:7C6E` deep-water drowning & shallow-water (`0x11`) wading ripples, authentic GBC `OBJ[5]`/`OBJ[2]` hit-flash palette cycling, smooth 16 px sliding pushable blocks, floor switches, torches, chests, locked doors/keyblocks, persistent `wRoomFlags`/`wGlobalFlags` & binary `SaveSlot`s, Wooden Sword 17-tick ROM animation & breakable-tile cutting, vertical-slice enemy AI + fluttering Fairies, and **108 passing tests**.
+- **Core Simulation (`oracle-sim`):** 60 Hz deterministic multi-room `WorldSim`, exact SM83 `$DB00` Link (`00:1523`) & Enemy (`00:1507`) collisions, `05:4AC3` warp spawn & walk-in/stairs/drop-in choreography, Bank `06` passive/raised Wooden Shield, wall-pushing & item hold-up (`1A:4DA0`/`4DE0`) OAM frames, `05:6DF0`/`05:5A3B` cliff-ledge jump (`v0=$180`, gravity `$20`, jump sprite + ground shadow), `05:5DD9` pit-center suction + 3-frame Bank `1A` pit-fall animation, `05:7BAD`/`05:7C6E` deep-water drowning & shallow-water (`0x11`) wading ripples, authentic GBC `OBJ[5]`/`OBJ[2]` hit-flash palette cycling, smooth 16 px sliding pushable blocks, floor switches, torches, real ROM `chestData`/`treasureObjectData` chests, Bank `06` signposts, locked doors/keyblocks, persistent `wRoomFlags`/`wGlobalFlags` & binary `SaveSlot`s, Capcom compressed ROM text + Bank `1C` 8×16 font framed dialogue boxes, Wooden Sword 17-tick ROM animation & breakable-tile cutting, vertical-slice enemy AI + fluttering Fairies, and **111 passing tests**.
 
 ---
 
@@ -30,9 +30,10 @@ Finish **100% SM83-accurate Link** and persistent world interactivity before bui
 
 ### Track B — Dialogue, Menus & Oracle Script Bytecode VM *(2 Sessions)*
 Brings NPCs, shops, signs, cutscenes, and equipment management to life in both games.
-- **Session B1 — Compressed Text & ROM Font Renderer:**
-  - Decode Capcom's Huffman/dictionary text compression tables and 8×8 ROM font tiles in both `AZ7E` and `AZ8E`.
-  - Render authentic framed widescreen dialogue boxes (choices, item-get banners, signposts).
+- **Session B1 — Compressed Text & ROM Font Renderer *(Completed)*:**
+  - [x] Disassembled & implemented Capcom's compressed ROM text decoder (`3F:4F88`/`3F:5713` S, `3F:4F59`/`3F:56E4` A: pointer tables, dictionary groups `0..=3`, color codes, substitutions, choices) and authentic Bank `1C` 8×16 ROM font (`1C:4720`/`4000`/`4600`) in both `AZ7E` and `AZ8E`.
+  - [x] Built framed widescreen GBC dialogue & item-get box renderer (`oracle-render::DialogueState`) with typewriter reveal, fast-forward, pagination, and choice cursors using only authentic ROM font glyphs.
+  - [x] Wired Bank `06` signpost reading (`0xF2`, `06:7552` S / `06:7784` A) and real ROM `chestData` (`15:4F6C` S / `16:5108` A) + `treasureObjectData` (`15:5129` S / `16:5332` A) chest rewards, Link 1-hand/2-hand item hold-up poses (`1A:4DA0`/`4DE0`), and item-get banners.
 - **Session B2 — Oracle Script Bytecode VM & Inventory Subscreen:**
   - Disassemble & implement the Oracle Script VM opcodes (`showtext`, `checkflag`, `setflag`, `giveitem`, `spawn`, NPC movement/dialogue, shop purchases, cutscene locks).
   - Implement interactive equipment/inventory subscreen (assigning items to quick-equip slots).

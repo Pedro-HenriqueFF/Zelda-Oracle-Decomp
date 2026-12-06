@@ -1518,3 +1518,203 @@ fn t3_14_cli_hex_enemy_stat_table_matches_lookup_enemy_stats_both_roms() {
         }
     }
 }
+
+#[test]
+fn b1_rom_font_and_compressed_text_decoder_both_roms() {
+    use oracle_rom::chests::{
+        load_group_chests, load_group_signposts, lookup_room_chest, lookup_rupee_value,
+        lookup_signpost_text, lookup_treasure_object, CHEST_WRONG_SIDE_TEXT,
+        SIGNPOST_WRONG_SIDE_TEXT, TREASURE_TEXT_GROUP,
+    };
+    use oracle_rom::sprites::LinkSprites;
+    use oracle_rom::text::{decode_text, RomFont, TextSubstitutions};
+
+    let (seasons, ages) = discover_both_roms();
+    let subs = TextSubstitutions::default();
+
+    for rom in [&seasons, &ages] {
+        // 1. Authentic Bank 1C 8x16 ROM font glyphs
+        let font = RomFont::load_from_rom(rom).expect("load Bank 1C ROM font");
+        for ch in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!?" {
+            let mut lit = 0usize;
+            for y in 0..RomFont::GLYPH_H {
+                for x in 0..RomFont::GLYPH_W {
+                    if font.glyph_pixel(*ch, x, y) {
+                        lit += 1;
+                    }
+                }
+            }
+            assert!(
+                lit >= 6,
+                "{} font glyph '{}' (0x{:02X}) had only {lit} lit pixels",
+                rom.game_id(),
+                *ch as char,
+                ch
+            );
+        }
+        // Space (0x20) must be blank.
+        let space_lit = (0..RomFont::GLYPH_H)
+            .flat_map(|y| (0..RomFont::GLYPH_W).map(move |x| (x, y)))
+            .filter(|&(x, y)| font.glyph_pixel(b' ', x, y))
+            .count();
+        assert_eq!(space_lit, 0, "{} space glyph should be blank", rom.game_id());
+
+        // 2. Wrong-side chest & signpost texts (`TX_510D` / `TX_510E`)
+        let wrong_chest =
+            decode_text(rom, CHEST_WRONG_SIDE_TEXT.0, CHEST_WRONG_SIDE_TEXT.1, &subs).unwrap();
+        assert!(
+            wrong_chest.plain_text.contains("open"),
+            "{} TX_510D unexpected: {:?}",
+            rom.game_id(),
+            wrong_chest.plain_text
+        );
+        let wrong_sign =
+            decode_text(rom, SIGNPOST_WRONG_SIDE_TEXT.0, SIGNPOST_WRONG_SIDE_TEXT.1, &subs)
+                .unwrap();
+        assert!(
+            wrong_sign.plain_text.contains("read"),
+            "{} TX_510E unexpected: {:?}",
+            rom.game_id(),
+            wrong_sign.plain_text
+        );
+
+        // 3. Link 1-hand & 2-hand item hold-up poses (`1A:4DA0`, `1A:4DE0`)
+        let link = LinkSprites::load_from_rom(rom, 0).unwrap();
+        let h1_opaque = link
+            .get_item_1hand
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 0)
+            .count();
+        let h2_opaque = link
+            .get_item_2hand
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[3] > 0)
+            .count();
+        assert!(h1_opaque > 60 && h2_opaque > 60);
+
+        // 4. Overworld signposts & dungeon chests decode cleanly
+        let signs = load_group_signposts(rom, 0).unwrap();
+        assert!(signs.len() >= 15, "{} expected >= 15 overworld signposts", rom.game_id());
+        let chests_g4 = load_group_chests(rom, 4).unwrap();
+        assert!(chests_g4.len() >= 40, "{} expected >= 40 group-4 chests", rom.game_id());
+        for c in &chests_g4 {
+            let info = lookup_treasure_object(rom, c.treasure_id, c.treasure_subid).unwrap();
+            if let Some(ti) = info.text_index {
+                let txt = decode_text(rom, TREASURE_TEXT_GROUP, ti, &subs).unwrap();
+                assert!(!txt.plain_text.is_empty());
+            }
+        }
+    }
+
+    // 5. Game-specific real ROM ground truth checks
+    // Seasons Horon Village Maku Tree Gate signpost (`g0 rD9 tile 0x43`)
+    let (sg, si) = lookup_signpost_text(&seasons, 0, 0xD9, 0x43).unwrap();
+    let s_sign = decode_text(&seasons, sg, si, &subs).unwrap();
+    assert!(s_sign.plain_text.contains("Maku Tree Gate"));
+
+    // Seasons D1 Gnarled Root Dungeon Wooden Sword chest (`g4 r06`) & 20-Rupee overworld chest (`g0 rF5`)
+    let s_chest = lookup_room_chest(&seasons, 0, 0xF5).unwrap().unwrap();
+    let s_info = lookup_treasure_object(&seasons, s_chest.treasure_id, s_chest.treasure_subid).unwrap();
+    assert_eq!(s_chest.treasure_id, 0x28);
+    assert_eq!(lookup_rupee_value(&seasons, s_info.param).unwrap(), 20);
+    let s_txt = decode_text(&seasons, TREASURE_TEXT_GROUP, s_info.text_index.unwrap(), &subs).unwrap();
+    assert!(s_txt.plain_text.contains("20 Rupees"));
+
+    // Ages Lynna City signpost (`g0 r2A tile 0x35`) & D1 Spirit's Grave Small Key chest (`g4 r1A`)
+    let (ag, ai) = lookup_signpost_text(&ages, 0, 0x2A, 0x35).unwrap();
+    let a_sign = decode_text(&ages, ag, ai, &subs).unwrap();
+    assert!(a_sign.plain_text.contains("Lynna City"));
+
+    let a_chest = lookup_room_chest(&ages, 4, 0x1A).unwrap().unwrap();
+    let a_info = lookup_treasure_object(&ages, a_chest.treasure_id, a_chest.treasure_subid).unwrap();
+    assert_eq!(a_chest.treasure_id, 0x30); // Small Key
+    let a_txt = decode_text(&ages, TREASURE_TEXT_GROUP, a_info.text_index.unwrap(), &subs).unwrap();
+    assert!(a_txt.plain_text.contains("Small Key"));
+
+    // 6. Big 200-Rupee (`Interaction 0x60`, subid `0x2E`) must decode full 16x16 OAM shape (`anim_idx = 3`).
+    for rom in [&seasons, &ages] {
+        let big_rupee = oracle_rom::metasprites::load_object_sprite_sequence(
+            rom,
+            oracle_rom::objects::ObjectKind::Interaction,
+            0x60,
+            0x2E,
+            0,
+            oracle_rom::sprites::Facing::Down,
+        )
+        .unwrap();
+        assert_eq!(
+            (big_rupee.frames[0].width, big_rupee.frames[0].height),
+            (16, 16),
+            "{}: Big 200-Rupee (Interaction 0x60 subid 0x2E) must be 16x16, not sliced 8x16",
+            rom.game_id()
+        );
+    }
+}
+
+#[test]
+fn b1_audit_all_signposts_across_every_room_in_both_roms() {
+    use oracle_rom::chests::{load_group_signposts, lookup_signpost_text, SIGNPOST_FALLBACK_TEXT};
+    use oracle_rom::text::{decode_text, TextSubstitutions};
+    use oracle_rom::world_data::{load_room_layout, load_room_tileset_id, load_tileset_header};
+
+    let (seasons, ages) = discover_both_roms();
+    let subs = TextSubstitutions::default();
+
+    for rom in [&seasons, &ages] {
+        // 1. Every entry in Bank 06 signpostTextTable (`06:7552` S / `06:7784` A) must decode cleanly.
+        let mut table_entries = 0usize;
+        for group in 0..=5u8 {
+            let entries = load_group_signposts(rom, group).unwrap();
+            for e in entries {
+                table_entries += 1;
+                let dec = decode_text(rom, e.text_group, e.text_index, &subs)
+                    .unwrap_or_else(|err| panic!("{} g{group} r{:02X}: {err}", rom.game_id(), e.room_id));
+                assert!(
+                    !dec.plain_text.trim().is_empty(),
+                    "{} signpost g{group} r{:02X} tile=0x{:02X} decoded empty",
+                    rom.game_id(),
+                    e.room_id,
+                    e.tile_pos
+                );
+            }
+        }
+        assert!(table_entries >= 15, "{} expected >= 15 signpost entries", rom.game_id());
+
+        // 2. Scan every single room in groups 0..=5 for tile 0xF2 and verify lookup_signpost_text.
+        let mut f2_tiles = 0usize;
+        let mut matched_exact = 0usize;
+        let mut fallback_used = 0usize;
+        for group in 0..=5u8 {
+            for room_id in 0..=255u8 {
+                let ts_id = load_room_tileset_id(rom, group, room_id).unwrap();
+                let header = load_tileset_header(rom, ts_id, 0).unwrap();
+                let layout = load_room_layout(rom, header.layout_group, room_id).unwrap();
+                for row in 0..layout.height {
+                    for col in 0..layout.width {
+                        if layout.get(col, row) == 0xF2 {
+                            f2_tiles += 1;
+                            let tile_pos = ((row as u8) << 4) | (col as u8);
+                            let (tg, ti) = lookup_signpost_text(rom, group, room_id, tile_pos).unwrap();
+                            let dec = decode_text(rom, tg, ti, &subs).unwrap();
+                            assert!(!dec.plain_text.trim().is_empty());
+                            if (tg, ti) == SIGNPOST_FALLBACK_TEXT {
+                                fallback_used += 1;
+                            } else {
+                                matched_exact += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "{}: signpostTable entries={table_entries}, room 0xF2 tiles={f2_tiles} (exact={matched_exact}, fallback={fallback_used})",
+            rom.game_id()
+        );
+        assert!(matched_exact >= 15);
+    }
+}

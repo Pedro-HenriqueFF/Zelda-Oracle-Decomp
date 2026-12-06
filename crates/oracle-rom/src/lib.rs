@@ -2,6 +2,7 @@
 //! Capcom compression codecs, graphics/palette decoding, and world/room extraction for
 //! The Legend of Zelda: Oracle of Ages (AZ8E) and Oracle of Seasons (AZ7E).
 
+pub mod chests;
 pub mod compress;
 pub mod drops;
 pub mod enemies;
@@ -13,6 +14,7 @@ pub mod sha256;
 pub mod sm83;
 pub mod sprites;
 pub mod tables;
+pub mod text;
 pub mod tiles_breakable;
 pub mod ui_assets;
 pub mod warps;

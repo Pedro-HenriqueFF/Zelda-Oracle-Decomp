@@ -59,6 +59,10 @@ pub struct LinkSprites {
     /// and Bank 12 OAM piece lists (`12:4F69..12:5015`):
     /// `0=Up, 1=UpRight, 2=Right, 3=DownRight, 4=Down, 5=DownLeft, 6=Left, 7=UpLeft`.
     pub sword_blades: [[u8; 16 * 16 * 4]; 8],
+    /// Link 1-hand item hold-up pose (`Anim 0x0E`, `06:5748` S / `06:59C0` A -> `1A:4DA0`, `oam=00`).
+    pub get_item_1hand: [u8; 16 * 16 * 4],
+    /// Link 2-hand item hold-up pose (`Anim 0x0F`, `06:574B` S / `06:59C3` A -> `1A:4DE0`, `oam=04` mirrored).
+    pub get_item_2hand: [u8; 16 * 16 * 4],
 }
 
 /// Complete per-frame visual state for Link's authentic 17-tick Wooden Sword swing
@@ -230,6 +234,12 @@ impl LinkSprites {
         let sword_down_right =
             decode_16x16_obj_hv(rom, sword_base.offset(0x60), &sword_pal, true, true)?;
 
+        // Verified exact Bank 06 (`06:5748`/`06:574B` S, `06:59C0`/`06:59C3` A) item hold-up poses:
+        //   1-hand (`Anim 0x0E`, frame 0x05): `00 a4 4d` -> `1A:4DA0` (16x16 unflipped)
+        //   2-hand (`Anim 0x0F`, frame 0x06): `04 e2 4d` -> `1A:4DE0` (8x16 H-mirrored)
+        let get_item_1hand = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4DA0), &link_pal, false)?;
+        let get_item_2hand = decode_8x16_mirrored(rom, BankAddr::new(0x1A, 0x4DE0), &link_pal)?;
+
         Ok(Self {
             walk: [
                 [up_a, up_b],
@@ -270,6 +280,8 @@ impl LinkSprites {
                 sword_left,
                 sword_up_left,
             ],
+            get_item_1hand,
+            get_item_2hand,
         })
     }
 

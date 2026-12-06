@@ -54,11 +54,11 @@
 
 ## 4. Interactive World Objects & Persistent Flags
 - [x] **Persistent Room Flags (`wRoomFlags[group][room]`):** Exact 4-page `00:09A8` (S) / `00:09CC` (A) layout (`$C700..$CAFF`) tracking opened chests (`bit 5`), unlocked doors (`bits 0..3`), switches/keyblocks (`bit 6`), visited rooms (`bit 4`), and room events (`bit 7`).
-- [x] **Treasure Chests:** Closed (`0xF1`) -> open (`0xF0`) tile state, `ROOMFLAG_BIT_ITEM`, Small Key + Rupee grant, chest SFX (`0x4D`). *(Item hold-up pose & text banner come in Track B.)*
+- [x] **Treasure Chests:** Closed (`0xF1`) -> open (`0xF0`) tile state (`06:402D`, front-side check `TX_510D`), `ROOMFLAG_BIT_ITEM`, real ROM `chestData` (`15:4F6C` S / `16:5108` A) + `treasureObjectData` (`15:5129` S / `16:5332` A) rewards, Link 1-hand/2-hand item hold-up pose (`1A:4DA0`/`4DE0`), real ROM item-get text banner, and chest SFX (`0x6C`).
 - [x] **Locked Doors & Keyblocks:** `0x70..=0x73` & `0x1E` small-key consumption, open tile replacement, `wRoomFlags` persistence, unlock SFX (`0x56`). *(Boss doors & room-clear shutters come in Track C.)*
 - [x] **Pushable Blocks & Floor Switches:** `0x18..=0x1D` 16-tick push + 16 px slide, `0x0C` -> `0x0B` floor switch trigger by Link or pushed block + `ROOMFLAG_BIT_KEYBLOCK`.
 - [x] **Torches & Braziers:** Unlit (`0x08`) -> lit (`0x09`) ignition + live flickering point light in compositor.
-- [ ] **Signposts, Owl Statues & Cracked Walls/Blocks:** Read on A-press, Mystery Seed on owls, Bomb on cracked tiles.
+- [~] **Signposts, Owl Statues & Cracked Walls/Blocks:** Signposts (`0xF2`, `06:7552` S / `06:7784` A, front-side check `TX_510E`) read real decoded ROM text on A-press; Mystery Seed on owls & Bomb on cracked tiles remain for Track C.
 - [~] **Save Slots & Linked Game Secrets:** Checksummed binary `SaveSlot` serialization for separate Seasons & Ages campaigns (`wRoomFlags`, `wGlobalFlags`, inventory/position); direct save-slot linking & classic GBC passwords remain for Track F.
 
 ## 5. Enemies, Combat, Drops & Bosses
@@ -72,8 +72,8 @@
 - [ ] **Dungeon Mini-Bosses & Bosses (D1–D8 + Onox / Veran / Twinrova / Ganon):** Multi-phase AI, weak-point hitboxes, Heart Container + Essence of Nature/Time pedestals.
 
 ## 6. Dialogue, Menus & Oracle Script VM
-- [ ] **Compressed ROM Text Decoder & 8×8 Font:** Capcom Huffman/dictionary decompression for both `AZ7E` and `AZ8E`, text control codes (color, pauses, choices, player name).
-- [ ] **Framed Dialogue & Item-Get Boxes:** Typewriter text reveal, button advance, yes/no & shop choice cursors.
+- [x] **Compressed ROM Text Decoder & Bank `1C` ROM Font:** Capcom dictionary decompression (`3F:4F88`/`3F:5713` S, `3F:4F59`/`3F:56E4` A), control codes (color, newline, pause, choices, player name), and authentic 8×16 Bank `1C` ROM font (`1C:4720`/`4000`/`4600`) for both `AZ7E` and `AZ8E`.
+- [x] **Framed Dialogue & Item-Get Boxes:** Pixel-perfect GBC framed box (`160×52` native), typewriter text reveal, button advance/fast-forward, pagination, and choice cursors using only ROM font pixels.
 - [ ] **Oracle Script Bytecode VM:** Full opcode interpreter (`showtext`, `checkflag`, `setflag`, `giveitem`, `spawn`, NPC movement, cutscene locks, shop purchases).
 - [ ] **Inventory / Equipment / Map / Save Subscreens:** Assign items to A/B slots, view Essences, Rings, Dungeon Map & Compass.
 
@@ -91,6 +91,6 @@
 ## 9. Known Simplifications & SM83 Bit-Exact Audit Backlog
 > Items below work and pass E2E tests today, but still use clean approximations that must be audited instruction-for-instruction against `AZ7E` and `AZ8E` before claiming 100% 1:1 parity:
 - [ ] **Bank `3F` Enemy ID-to-Species Audit (`oracle-sim/src/behaviors/mod.rs`):** Audit all enemy ID constants & behavior registrations against both ROMs (`0x0B` is Leever, `0x12` is Gibdo, `0x1B` is Hardhat Beetle, `0x31` is Stalfos — misnamed constants from early vertical slice) and port exact Bank `0C`/`0D` state timers & `wRandomSeed` RNG.
-- [ ] **ROM Chest Contents Table (`chestData`):** Replace Session A2's placeholder `+1 Key / +20 Rupees` chest grant with the disassembled per-room `chestData` + `treasureObjectData` tables in both ROMs, plus Link's item hold-up pose & text banner (scheduled for Session B1).
+- [x] **ROM Chest Contents Table (`chestData`):** Implemented disassembled per-room `chestData` (`15:4F6C` S / `16:5108` A) + `treasureObjectData` (`15:5129` S / `16:5332` A) in both ROMs, plus Link's 1-hand/2-hand item hold-up pose (`1A:4DA0`/`4DE0`) and real ROM item-get text banner (Session B1).
 - [ ] **Interactive Tile Edge Parity:** Lock Link's movement during the 16-tick pushable-block slide and wire room-specific puzzle scripts; switch torch (`0x08` -> `0x09`) ignition from the sandbox sword-strike hook to authentic Ember Seeds / fire projectiles in Session C1.
 - [ ] **Link & Pickup Micro-Physics Audit:** Audit corner-nudging (`160` subpx), shield-walk speed (`3/4`), and Fairy (`Part 0x01, subid 0x00`) wandering flight curve instruction-for-instruction against Bank `05` (`05:5600..05:5A00`) and `Part 0x01` in both ROMs.

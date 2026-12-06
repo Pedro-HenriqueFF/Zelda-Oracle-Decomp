@@ -4,6 +4,10 @@
 
 use std::collections::HashMap;
 
+use oracle_rom::chests::{
+    lookup_room_chest, lookup_rupee_value, lookup_signpost_text, lookup_treasure_object,
+    SIGNPOST_FALLBACK_TEXT,
+};
 use oracle_rom::drops::{
     lookup_enemy_drop_spec, lookup_tile_drop_spec, part01_pickup_info, DropKind, DropSpec,
     PickupInfo,
@@ -40,6 +44,22 @@ pub trait TileWorld: CollisionWorld {
     }
 }
 
+/// Resolved treasure chest reward decoded from `chestData` (`00:109A`/`00:10CC`) +
+/// `treasureObjectData` (`15:5129`/`16:5332`) + `rupeeValues` (`00:176A`/`00:1791`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChestRewardInfo {
+    pub treasure_id: u8,
+    pub treasure_subid: u8,
+    pub param: u8,
+    pub rupees: u16,
+    pub keys: u8,
+    pub text_index: Option<u8>,
+    /// Exact SM83 `09:4211` hold-up pose: `None` = chest-float only (`collect_mode == 0`),
+    /// `Some(false)` = 1-hand (`1A:4DA0`), `Some(true)` = 2-hand (`1A:4DE0`).
+    pub hold_up_pose: Option<bool>,
+    pub gfx_index: u8,
+}
+
 /// Abstract read-only provider for ROM gameplay data (enemy stats, drop tables, pickup rewards,
 /// breakable tile rules, and sword tile probes) so `oracle-sim` works both directly against live
 /// `.gbc` ROMs and in standalone synthetic unit tests.
@@ -68,6 +88,15 @@ pub trait SimDataProvider {
         } else {
             TileHazard::None
         }
+    }
+    /// Looks up `(text_group, text_index)` for a signpost (`0xF2`) at `(group, room_id, tile_pos)`
+    /// (`06:40BC..06:40EE`).
+    fn signpost_text(&self, _group: u8, _room_id: u8, _tile_pos: u8) -> (u8, u8) {
+        SIGNPOST_FALLBACK_TEXT
+    }
+    /// Looks up the real ROM chest contents for `(group, room_id)` (`00:109A` S / `00:10CC` A).
+    fn chest_reward(&self, _group: u8, _room_id: u8) -> Option<ChestRewardInfo> {
+        None
     }
 }
 
@@ -140,6 +169,40 @@ impl SimDataProvider for RomSimProvider<'_> {
     fn tile_hazard(&self, collision_group: u8, tile_id: u8) -> TileHazard {
         oracle_rom::warps::tile_hazard(self.rom, collision_group, tile_id)
             .unwrap_or(TileHazard::None)
+    }
+
+    fn signpost_text(&self, group: u8, room_id: u8, tile_pos: u8) -> (u8, u8) {
+        lookup_signpost_text(self.rom, group, room_id, tile_pos).unwrap_or(SIGNPOST_FALLBACK_TEXT)
+    }
+
+    fn chest_reward(&self, group: u8, room_id: u8) -> Option<ChestRewardInfo> {
+        // Mirror `00:109A` / `00:10CC`: if room isn't in `chestData` (e.g. sandbox room 0xCC),
+        // fall back to `0x28:0x03` (20 Rupees) so chests always show real ROM item-get text!
+        let (treasure_id, treasure_subid) = match lookup_room_chest(self.rom, group, room_id) {
+            Ok(Some(c)) => (c.treasure_id, c.treasure_subid),
+            _ => (0x28, 0x03),
+        };
+        let info = lookup_treasure_object(self.rom, treasure_id, treasure_subid).ok()?;
+        let rupees = if treasure_id == 0x28 {
+            lookup_rupee_value(self.rom, info.param).unwrap_or(20)
+        } else {
+            0
+        };
+        let keys = if treasure_id == 0x30 {
+            info.param.max(1)
+        } else {
+            0
+        };
+        Some(ChestRewardInfo {
+            treasure_id,
+            treasure_subid,
+            param: info.param,
+            rupees,
+            keys,
+            text_index: info.text_index,
+            hold_up_pose: info.link_hold_up_pose(),
+            gfx_index: info.gfx_index,
+        })
     }
 }
 

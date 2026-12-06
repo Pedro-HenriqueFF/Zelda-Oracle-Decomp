@@ -19,12 +19,13 @@ use egui::{
     TextureHandle, TextureOptions,
 };
 use oracle_render::{
-    region_for_group, DebugSandboxKind, EntityDrawInfo, FrameStats, LinkDrawInfo, PointLightGpu,
-    SceneCompositor, SlidingBlockDrawInfo, VisualSettings, WidescreenCamera, WorldRenderer,
-    MAX_POINT_LIGHTS,
+    region_for_group, DebugSandboxKind, DialogueState, EntityDrawInfo, FrameStats, LinkDrawInfo,
+    PointLightGpu, SceneCompositor, SlidingBlockDrawInfo, VisualSettings, WidescreenCamera,
+    WorldRenderer, DIALOGUE_BOX_H, DIALOGUE_BOX_W, MAX_POINT_LIGHTS,
 };
 use oracle_rom::objects::{load_room_objects, RoomObjectList};
 use oracle_rom::sprites::Facing;
+use oracle_rom::text::{decode_text, RomFont, TextSubstitutions};
 use oracle_rom::ui_assets::{load_ingame_minimap, HudAssets};
 use oracle_rom::warps::{WarpChoreography, WarpTrigger};
 use oracle_rom::{GameId, OracleRom, RomSet};
@@ -194,6 +195,11 @@ struct OracleApp {
     world_sim: WorldSim,
     sim_world_key: (GameId, u8, u8),
     cave_overlay: Option<CaveOverlayState>,
+    rom_fonts: HashMap<GameId, RomFont>,
+    dialogue: DialogueState,
+    dialogue_tex: Option<TextureHandle>,
+    /// Suppresses `action_a` until released after closing/opening dialogue so Link never swings his sword.
+    suppress_action_a: bool,
     menu_open: bool,
     sim_clock: SimulationClock,
     day_night: DayNightClock,
@@ -236,6 +242,12 @@ impl OracleApp {
             GameId::Ages,
             SaveSlot::new_campaign(GameId::Ages, 0, "Link"),
         );
+        let mut rom_fonts = HashMap::new();
+        for rom in roms.iter() {
+            if let Ok(font) = RomFont::load_from_rom(rom) {
+                rom_fonts.insert(rom.game_id(), font);
+            }
+        }
         let mut app = Self {
             roms,
             gpu: None,
@@ -247,6 +259,10 @@ impl OracleApp {
             world_sim: WorldSim::new(),
             sim_world_key: (active_game, 0, 0),
             cave_overlay: None,
+            rom_fonts,
+            dialogue: DialogueState::default(),
+            dialogue_tex: None,
+            suppress_action_a: false,
             menu_open: false,
             sim_clock: SimulationClock::new(),
             day_night: DayNightClock::default(),
@@ -633,7 +649,15 @@ impl OracleApp {
             self.world_sim.reset();
             self.sim_world_key = current_world_key;
         }
-        let input = self.sample_input();
+        let mut input = self.sample_input();
+        let raw_action_a = input.action_a;
+        if self.suppress_action_a {
+            if !raw_action_a {
+                self.suppress_action_a = false;
+            } else {
+                input.action_a = false;
+            }
+        }
 
         let Some(rom) = self.roms.get(self.active_game).cloned() else {
             return;
@@ -756,7 +780,13 @@ impl OracleApp {
                 let mut exit_cave_pos: Option<WorldPos> = None;
                 let mut full_warp_target: Option<(u8, u8, i32, i32, WarpChoreography)> = None;
 
+                let mut pending_dialogue: Option<(u8, u8, bool)> = None;
+
                 render_alpha = self.sim_clock.advance(dt, |_| {
+                    if self.dialogue.active {
+                        self.dialogue.tick(raw_action_a);
+                        return;
+                    }
                     if let Some(cave) = self.cave_overlay.as_mut() {
                         let cave_region = region_for_group(active_game, cave.group, 0);
                         let (_, cave_rh) = cave_region.room_pixel_size();
@@ -775,15 +805,24 @@ impl OracleApp {
                             &sim_data,
                         );
                         for ev in cave_events {
-                            if let SimEvent::ReplaceTile {
-                                room,
-                                col,
-                                row,
-                                new_tile_id,
-                            } = ev
-                            {
-                                pending_cave_tile_replacements
-                                    .push((cave.group, room, col, row, new_tile_id));
+                            match ev {
+                                SimEvent::ReplaceTile {
+                                    room,
+                                    col,
+                                    row,
+                                    new_tile_id,
+                                } => {
+                                    pending_cave_tile_replacements
+                                        .push((cave.group, room, col, row, new_tile_id));
+                                }
+                                SimEvent::ShowText {
+                                    group,
+                                    index,
+                                    item_get,
+                                } => {
+                                    pending_dialogue = Some((group, index, item_get));
+                                }
+                                _ => {}
                             }
                         }
                         if was_dying && cave.link.death_timer == 0 {
@@ -864,6 +903,13 @@ impl OracleApp {
                                     if let Some(slot) = self.save_slots.get_mut(&active_game) {
                                         slot.global_flags.set(flag_id);
                                     }
+                                }
+                                SimEvent::ShowText {
+                                    group,
+                                    index,
+                                    item_get,
+                                } => {
+                                    pending_dialogue = Some((group, index, item_get));
                                 }
                                 _ => {}
                             }
@@ -988,6 +1034,25 @@ impl OracleApp {
                     self.camera.center_x = dest_pos.pixel_x() as f32;
                     self.camera.center_y = dest_pos.pixel_y() as f32;
                 }
+                if let Some((tg, ti, item_get)) = pending_dialogue {
+                    let player_name = self
+                        .save_slots
+                        .get(&active_game)
+                        .map(|s| s.hero_name.clone())
+                        .unwrap_or_else(|| "Link".to_string());
+                    let subs = TextSubstitutions {
+                        player_name,
+                        ..Default::default()
+                    };
+                    if let Ok(decoded) = decode_text(&rom, tg, ti, &subs) {
+                        self.dialogue.open(&decoded, item_get);
+                        self.suppress_action_a = true;
+                        self.link.sword_timer = 0;
+                        if let Some(cave) = self.cave_overlay.as_mut() {
+                            cave.link.sword_timer = 0;
+                        }
+                    }
+                }
             }
 
             let (lx, ly) = self.link.interpolated_pos(render_alpha);
@@ -1076,6 +1141,8 @@ impl OracleApp {
         }
 
         let link_interp = self.link.interpolated_pos(render_alpha);
+        let link_holding_item = self.link.item_hold_timer > 0
+            || (self.dialogue.active && self.dialogue.item_get_mode && self.cave_overlay.is_none());
         let link_draw = if self.playable_mode {
             Some(LinkDrawInfo {
                 x: link_interp.0,
@@ -1095,16 +1162,43 @@ impl OracleApp {
                 in_tall_grass: self.link.in_tall_grass,
                 pushing: self.link.pushing,
                 death_timer: self.link.death_timer,
+                item_hold_pose: if link_holding_item {
+                    self.link.item_hold_pose
+                } else {
+                    None
+                },
             })
         } else {
             None
         };
-        let entity_draws: Vec<EntityDrawInfo> = self
+        let mut entity_draws: Vec<EntityDrawInfo> = self
             .world_sim
             .entities()
             .iter()
             .filter_map(|e| EntityDrawInfo::from_entity(e, render_alpha))
             .collect();
+        if link_holding_item {
+            if let Some(gfx_id) = self.link.item_hold_gfx_id {
+                let (ix, iy) = match (self.link.item_hold_world_pos, self.link.item_hold_pose) {
+                    (Some((wx, wy)), None) => (wx, wy),
+                    (_, Some(false)) => (link_interp.0 - 4.0, link_interp.1 - 14.0),
+                    _ => (link_interp.0, link_interp.1 - 14.0),
+                };
+                entity_draws.push(EntityDrawInfo {
+                    kind: EntityKind::Interaction,
+                    rom_id: 0x60,
+                    subid: gfx_id,
+                    state: 0,
+                    anim_frame: 0,
+                    facing: Facing::Down,
+                    x: ix,
+                    y: iy,
+                    z: 0.0,
+                    invuln_timer: 0,
+                    blink_hidden: false,
+                });
+            }
+        }
 
         let visible_rooms_for_lights = if let Some(gpu) = self.gpu.as_ref() {
             let rect = self
@@ -1223,6 +1317,31 @@ impl OracleApp {
                 .iter()
                 .filter_map(|e| EntityDrawInfo::from_entity(e, render_alpha))
                 .collect();
+            let mut cave_entity_draws = cave_entity_draws;
+            let cave_holding_item = cave.link.item_hold_timer > 0
+                || (self.dialogue.active && self.dialogue.item_get_mode);
+            if cave_holding_item {
+                if let Some(gfx_id) = cave.link.item_hold_gfx_id {
+                    let (ix, iy) = match (cave.link.item_hold_world_pos, cave.link.item_hold_pose) {
+                        (Some((wx, wy)), None) => (wx, wy),
+                        (_, Some(false)) => (clx - 4.0, cly - 14.0),
+                        _ => (clx, cly - 14.0),
+                    };
+                    cave_entity_draws.push(EntityDrawInfo {
+                        kind: EntityKind::Interaction,
+                        rom_id: 0x60,
+                        subid: gfx_id,
+                        state: 0,
+                        anim_frame: 0,
+                        facing: Facing::Down,
+                        x: ix,
+                        y: iy,
+                        z: 0.0,
+                        invuln_timer: 0,
+                        blink_hidden: false,
+                    });
+                }
+            }
             gpu.world_renderer.render_framed_cave_overlay(
                 &gpu.device,
                 &gpu.queue,
@@ -1250,6 +1369,11 @@ impl OracleApp {
                     in_tall_grass: cave.link.in_tall_grass,
                     pushing: cave.link.pushing,
                     death_timer: cave.link.death_timer,
+                    item_hold_pose: if cave_holding_item {
+                        cave.link.item_hold_pose
+                    } else {
+                        None
+                    },
                 },
                 &cave_entity_draws,
                 animate_ticks,
@@ -1431,6 +1555,43 @@ impl OracleApp {
                     Stroke::new(2.0_f32, Color32::from_rgb(24, 18, 12)),
                     StrokeKind::Outside,
                 );
+            }
+
+            // Authentic GBC Framed Widescreen Dialogue & Item-Get Box (Bank 1C ROM font only)
+            if self.dialogue.active {
+                if let Some(font) = self.rom_fonts.get(&self.active_game) {
+                    let (dw, dh, rgba) = self.dialogue.render_rgba(font);
+                    let img = ColorImage::from_rgba_unmultiplied([dw as usize, dh as usize], &rgba);
+                    if let Some(tex) = self.dialogue_tex.as_mut() {
+                        tex.set(img, TextureOptions::NEAREST);
+                    } else {
+                        self.dialogue_tex = Some(ctx.load_texture(
+                            "oracle_dialogue_box",
+                            img,
+                            TextureOptions::NEAREST,
+                        ));
+                    }
+                    if let Some(tex) = self.dialogue_tex.as_ref() {
+                        let scale = ((screen_w * 0.56) / DIALOGUE_BOX_W as f32)
+                            .floor()
+                            .clamp(2.0, 4.0);
+                        let box_w = DIALOGUE_BOX_W as f32 * scale;
+                        let box_h = DIALOGUE_BOX_H as f32 * scale;
+                        let bx = ((screen_w - box_w) * 0.5).round();
+                        let by = match self.dialogue.box_position {
+                            0 => (screen_h * 0.14).round(),
+                            1 => ((screen_h - box_h) * 0.5).round(),
+                            _ => (screen_h - box_h - 24.0).round(),
+                        };
+                        let rect = Rect::from_min_size(Pos2::new(bx, by), egui::vec2(box_w, box_h));
+                        painter.image(
+                            tex.id(),
+                            rect,
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    }
+                }
             }
 
             // =========================================================================
@@ -2121,6 +2282,49 @@ impl ApplicationHandler for OracleApp {
                                     self.menu_open = !self.menu_open;
                                 }
                             } else if !consumed_by_egui {
+                                if self.dialogue.active {
+                                    self.held_keys.insert(code);
+                                    if !event.repeat {
+                                        match code {
+                                            KeyCode::Space
+                                            | KeyCode::KeyZ
+                                            | KeyCode::KeyJ
+                                            | KeyCode::Enter => {
+                                                if self.dialogue.confirm().is_some() {
+                                                    self.suppress_action_a = true;
+                                                    self.link.sword_timer = 0;
+                                                    self.link.prev_action_a = true;
+                                                    self.link.item_hold_timer = 0;
+                                                    self.link.item_hold_pose = None;
+                                                    self.link.item_hold_gfx_id = None;
+                                                    self.link.item_hold_world_pos = None;
+                                                    if let Some(cave) = self.cave_overlay.as_mut() {
+                                                        cave.link.sword_timer = 0;
+                                                        cave.link.prev_action_a = true;
+                                                        cave.link.item_hold_timer = 0;
+                                                        cave.link.item_hold_pose = None;
+                                                        cave.link.item_hold_gfx_id = None;
+                                                        cave.link.item_hold_world_pos = None;
+                                                    }
+                                                }
+                                            }
+                                            KeyCode::ArrowLeft
+                                            | KeyCode::KeyA
+                                            | KeyCode::ArrowUp
+                                            | KeyCode::KeyW => {
+                                                self.dialogue.move_choice(-1);
+                                            }
+                                            KeyCode::ArrowRight
+                                            | KeyCode::KeyD
+                                            | KeyCode::ArrowDown
+                                            | KeyCode::KeyS => {
+                                                self.dialogue.move_choice(1);
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                    return;
+                                }
                                 self.held_keys.insert(code);
                                 if !event.repeat {
                                     match code {

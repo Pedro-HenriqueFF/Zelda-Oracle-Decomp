@@ -13,7 +13,9 @@ pub use entity::{
     BehaviorRegistry, DamageEvent, DamageSource, Entity, EntityBehavior, EntityId, EntityKind,
     EntitySpawnRequest, Hitbox, SimContext, SimEvent,
 };
-pub use tile_world::{DefaultSimProvider, RomSimProvider, SimDataProvider, TileWorld};
+pub use tile_world::{
+    ChestRewardInfo, DefaultSimProvider, RomSimProvider, SimDataProvider, TileWorld,
+};
 pub use world_sim::{RoomObjectProvider, SlidingBlock, WorldSim};
 
 use oracle_rom::sprites::Facing;
@@ -145,7 +147,16 @@ pub struct LinkState {
     pub pushing: bool,
     /// Consecutive ticks pushing a pushable block (`0x18..=0x1D`) or locked door (`0x70..=0x73`/`0x1E`).
     pub push_block_timer: u8,
-    /// Previous tick's `action_a` state for rising-edge chest interaction detection.
+    /// Remaining ticks of Link's item-get presentation lock (`09:4211`).
+    pub item_hold_timer: u8,
+    /// Exact SM83 `09:4211` hold-up pose: `None` = Link stays standing (item floats above chest),
+    /// `Some(false)` = 1-hand (`1A:4DA0`), `Some(true)` = 2-hand (`1A:4DE0`).
+    pub item_hold_pose: Option<bool>,
+    /// `Interaction 0x60` OAM graphic subid of the item being displayed.
+    pub item_hold_gfx_id: Option<u8>,
+    /// Optional fixed world position `(x, y)` for chest-popped items (`collect_mode == 0`).
+    pub item_hold_world_pos: Option<(f32, f32)>,
+    /// Previous tick's `action_a` state for rising-edge chest/signpost interaction detection.
     pub prev_action_a: bool,
     /// Remaining ticks of a 0-heart death/respawn pause (`0` = alive).
     pub death_timer: u8,
@@ -192,6 +203,10 @@ impl LinkState {
             in_tall_grass: false,
             pushing: false,
             push_block_timer: 0,
+            item_hold_timer: 0,
+            item_hold_pose: None,
+            item_hold_gfx_id: None,
+            item_hold_world_pos: None,
             prev_action_a: false,
             death_timer: 0,
             last_safe_pos: pos,
@@ -504,6 +519,21 @@ impl LinkState {
         if self.hearts_quarter == 0 {
             self.death_timer = 45;
             self.moving = false;
+            self.shield_active = false;
+            self.sword_timer = 0;
+            return;
+        }
+
+        // Item hold-up pose lock (`Anim 0x0E`/`0x0F`, `1A:4DA0`/`1A:4DE0`).
+        if self.item_hold_timer > 0 {
+            self.item_hold_timer -= 1;
+            if self.item_hold_timer == 0 {
+                self.item_hold_pose = None;
+                self.item_hold_gfx_id = None;
+                self.item_hold_world_pos = None;
+            }
+            self.moving = false;
+            self.pushing = false;
             self.shield_active = false;
             self.sword_timer = 0;
             return;

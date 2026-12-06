@@ -260,3 +260,62 @@ fn live_replace_tile_updates_layout_collision_and_rendered_pixels_in_both_roms()
         assert!(col_after <= col_before);
     }
 }
+
+#[test]
+fn b1_framed_dialogue_box_renders_real_rom_font_both_roms() {
+    use oracle_render::{DialogueState, DIALOGUE_BOX_H, DIALOGUE_BOX_W};
+    use oracle_rom::chests::{lookup_room_chest, lookup_treasure_object, TREASURE_TEXT_GROUP};
+    use oracle_rom::text::{decode_text, RomFont, TextSubstitutions};
+
+    let subs = TextSubstitutions::default();
+    for rom in load_both_roms() {
+        let font = RomFont::load_from_rom(&rom).expect("load ROM font");
+
+        // Decode a multi-page chest item-get banner from Dungeon 1 in each ROM
+        let (group, room_id) = match rom.game_id() {
+            oracle_rom::GameId::Seasons => (4u8, 0x06u8), // Wooden Sword chest
+            oracle_rom::GameId::Ages => (4u8, 0x1Au8),    // Small Key chest
+        };
+        let chest = lookup_room_chest(&rom, group, room_id).unwrap().unwrap();
+        let info = lookup_treasure_object(&rom, chest.treasure_id, chest.treasure_subid).unwrap();
+        let decoded = decode_text(&rom, TREASURE_TEXT_GROUP, info.text_index.unwrap(), &subs).unwrap();
+
+        let mut dlg = DialogueState::default();
+        dlg.open(&decoded, true);
+        assert!(dlg.active);
+        assert!(dlg.pages.len() >= 2, "{} expected multi-page item-get text", rom.game_id());
+
+        // Typewriter reveal starts at 0 chars and advances over ticks
+        assert_eq!(dlg.revealed_chars, 0);
+        for _ in 0..10 {
+            dlg.tick(false);
+        }
+        assert!(dlg.revealed_chars >= 4);
+
+        // First confirm snaps current page to complete, second confirm advances to page 1
+        assert_eq!(dlg.confirm(), None);
+        assert!(dlg.is_page_complete());
+        let (w, h, rgba) = dlg.render_rgba(&font);
+        assert_eq!((w, h), (DIALOGUE_BOX_W, DIALOGUE_BOX_H));
+        // Count bright foreground glyph pixels rendered from Bank 1C font
+        let bright_px = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 200 && p[1] > 200 && p[3] == 255)
+            .count();
+        assert!(
+            bright_px > 120,
+            "{}: expected visible Bank 1C ROM font pixels in dialogue box, got {bright_px}",
+            rom.game_id()
+        );
+
+        // Advance through all remaining pages until box closes
+        let mut safety = 0;
+        while dlg.active && safety < 20 {
+            let _ = dlg.confirm();
+            safety += 1;
+        }
+        assert!(!dlg.active, "{}: dialogue should close after last page", rom.game_id());
+    }
+}

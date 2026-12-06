@@ -78,5 +78,28 @@
 - **Persistent Room Flags (`wRoomFlags`) & Interactive Dungeon Metatiles:**
   - `getThisRoomFlags` (`00:1956` S / `00:197D` A) indexes 4 canonical 256-byte WRAM pages (`$C700..$CAFF`, 1,024 bytes) via `00:09A8` (S: `[C7, C8, C8, C8, C9, CA, C9, CA]`) and `00:09CC` (A: `[C7, C8, C7, C8, C9, CA, C9, CA]`). Bits: `0..3` = unlocked doors (U/R/D/L), `4` = visited, `5` = chest/item, `6` = keyblock/switch, `7` = room event (`$F4`/`$F5`).
   - Verified interactive metatile IDs in both ROMs (e.g., Seasons D1 `g4 r0A/0E/10/16`, Ages D1 `g4 r19/1A/1C/1D`): Pushable Blocks `0x18..=0x1D` (`0x18`=U, `0x19`=R, `0x1A`=D, `0x1B`=L, `0x1C`/`0x1D`=omni), Keyblock `0x1E`, Locked Doors `0x70..=0x73` (U/R/D/L), Floor Switches `0x0C` (unpressed) -> `0x0B` (pressed), Torches `0x08` (unlit) -> `0x09` (lit), Treasure Chests `0xF1` (closed) -> `0xF0` (open).
-- **Bank `3F` Enemy Stats, Drops & Pickups:** All table addresses live in `crates/oracle-rom/src/tables.rs` (`SEASONS_TABLES` & `AGES_TABLES`) and are verified by 53 E2E ROM tests (`crates/oracle-rom/tests/e2e_rom.rs`).
+- **Bank `3F` Enemy Stats, Drops & Pickups:** All table addresses live in `crates/oracle-rom/src/tables.rs` (`SEASONS_TABLES` & `AGES_TABLES`) and are verified by 54 E2E ROM tests (`crates/oracle-rom/tests/e2e_rom.rs`).
 - **Gameplay Common Particles (`Interaction 0x00..=0x0F`, cut-bush leaves):** Loaded from `gfxHeaderComp[0x83]` (`02:512F` S / `02:5164` A) into VRAM Bank 1 `$8000..=$84DF` (78 tiles).
+
+---
+
+## 5. Compressed Text Engine, Bank `1C` ROM Font, Signposts & Treasure Chests
+- **Compressed Text Lookup (`00:184B`/`3F:4F88` S, `00:1872`/`3F:4F59` A):**
+  - `showText` adds `+4` to logical group `b` (`raw_group = group + 4`) because raw groups `0x00..=0x03` are the 4 dictionary tables.
+  - Pointer table base: **`1C:5C00`** (S) / **`1D:4000`** (A).
+  - Text data base (`raw_group < 0x2C`): **`1C + $3382`** (`3F:4FE2` S) / **`1D + $1ED8`** (`3F:4FB3` A).
+  - Text data base (`raw_group >= 0x2C`): **`1F + $07BC`** (`3F:4FFA` S) / **`21 + $058E`** (`3F:4FCB` A).
+- **Control Code Dispatcher (`3F:5713` S / `3F:56E4` A):**
+  - `0x00`: End string / pop dictionary stack; `0x01`: Newline; `0x02..=0x05 xx`: Dictionary groups `0..=3`; `0x06 xx`: Special 1bpp symbol (`<0x80` -> `1C:4000`) or 2bpp icon (`>=0x80` -> `1C:4600`); `0x07 xx`: Jump within group; `0x08`: Pause; `0x09 xx`: Color (`3F:5804`: `0`=White, `1`=Red, `2`=Orange, `3`=Blue, `4`=Green); `0x0A xx`: Dynamic substitution (`0`=LinkName, `1`=KidName, `2`=Secret, `3`=Number); `0x0B xx`: Play SFX; `0x0C xx`: Extended (`0x00..0x07` choice cursor, `0x08..0x0F` speed, `0x10..0x17` wait, `0x20..0x27` box pos); `0x0D xx`: Wait frames; `0x0E xx`: Text speed/sound; `0x0F xx`: Call subtext.
+- **Authentic Bank `1C` 8×16 ROM Font (`00:18A8` S / `00:18CF` A, identical in both ROMs):**
+  - Main font (1bpp inverted, 16 bytes = 8×16 per glyph): **`1C:4720 + ch * 16`** (`0x20..=0x7F` ASCII-compatible).
+  - Special 1bpp symbols: **`1C:4000`**; Special 2bpp icons (32 bytes): **`1C:4600`**.
+- **Signposts (`0xF2`, `06:40B4..06:40EE` in both ROMs):**
+  - Must face Up (`06:40B4`), else shows `TX_510E` (`"You can't read\nit from here!"`).
+  - Group pointer table: **`06:7552`** (S) / **`06:7784`** (A) -> 3-byte `[tile_pos, room_id, text_idx]` terminated by `0x00` -> displays `TX_2E<text_idx>` (fallback `TX_0901`).
+- **Treasure Chests (`0xF1` -> `0xF0`, `06:402D..06:40B3` in both ROMs):**
+  - Must face Up (`06:402D`), else shows `TX_510D` (`"You can't open\nit from here!"`). Replaces tile with `0xF0`, sets `ROOMFLAG_BIT_ITEM`, plays `SFX 0x6C`.
+  - Per-room `chestData` (`00:109A` S / `00:10CC` A): **`15:4F6C`** (S) / **`16:5108`** (A) -> 4-byte `[tile_pos, room_id, treasure_id, treasure_subid]` terminated by `0xFF`.
+  - `treasureObjectData` (`15:463F` S / `16:4525` A): **`15:5129`** (S) / **`16:5332`** (A) -> 4-byte `[modes, param, text_idx_in_TX00, gfx_idx]` (bit 7 of byte 0 follows 16-bit LE subid pointer).
+  - `Interaction 0x60` `collect_mode` (`09:4211..09:425E` S): `0` = item floats above open chest (Link stays facing Up in standing pose — used for Rupees, Small Keys, Rings, Bombs, Compass, Boss Key); `1 | 4` = 1-hand hold-up (`1A:4DA0`, item at `(-4, -14)`); `2 | 3 | 5` = 2-hand hold-up (`1A:4DE0`, item at `(0, -14)`).
+  - Link item hold-up poses (`06:5748`/`06:574B` S, `06:59C0`/`06:59C3` A): 1-hand (`Anim 0x0E`, `1A:4DA0`, `oam=00`), 2-hand (`Anim 0x0F`, `1A:4DE0`, `oam=04` H-mirrored).

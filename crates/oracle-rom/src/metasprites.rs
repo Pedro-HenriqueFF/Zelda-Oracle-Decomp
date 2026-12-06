@@ -352,7 +352,15 @@ pub fn load_object_sprite_sequence_with_palettes(
                     }
                     load_object_gfx_chain(rom, gfx_id)?
                 };
-                let anim_idx = if rom_id <= 0x01 { 0 } else { state };
+                let anim_idx = if rom_id <= 0x01 {
+                    0
+                } else if rom_id == 0x60 && state == 0 {
+                    // `INTERAC_TREASURE` (`0x60`): low nibble of `resolved[2]` selects the
+                    // exact OAM shape animation (e.g. `0` = 8x16 small rupee, `3` = 16x16 big rupee).
+                    resolved[2] & 0x0F
+                } else {
+                    state
+                };
                 (
                     tiles,
                     oam_tile_base,
