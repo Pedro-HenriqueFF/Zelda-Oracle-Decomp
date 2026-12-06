@@ -549,6 +549,37 @@ fn cmd_room(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_tileset(args: &[String]) -> Result<(), String> {
+    let rom = load_game(args)?;
+    let group = get_flag(args, "--group")
+        .ok_or_else(|| "missing --group <0..5>".to_string())
+        .and_then(|s| parse_num(&s))? as u8;
+    let room_id = get_flag(args, "--room")
+        .ok_or_else(|| "missing --room <hex>".to_string())
+        .and_then(|s| parse_num(&s))? as u8;
+    let season = match get_flag(args, "--season") {
+        Some(s) => parse_num(&s)? as u8,
+        None => 0,
+    };
+    let out_path = PathBuf::from(get_flag(args, "--out").ok_or("missing --out <file.png>")?);
+    let raw_ts =
+        world_data::load_room_tileset_id(&rom, group, room_id).map_err(|e| e.to_string())?;
+    let ts = world_data::load_tileset(&rom, raw_ts, season).map_err(|e| e.to_string())?;
+    let layout = world_data::RoomLayout {
+        width: 16,
+        height: 16,
+        tiles: (0..=255u8).collect(),
+    };
+    let (w, h, rgba) = world_data::render_room_rgba(&ts, &layout);
+    write_png_rgba(&out_path, w, h, &rgba)?;
+    println!(
+        "Wrote {} ({w}x{h}, ts=0x{raw_ts:02X}, col_type={})",
+        out_path.display(),
+        ts.header.collision_type
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let Some(cmd) = args.get(1).map(String::as_str) else {
@@ -566,6 +597,7 @@ fn main() -> ExitCode {
         "dump-ui" => cmd_dump_ui(&args[2..]),
         "objects" => cmd_objects(&args[2..]),
         "room" => cmd_room(&args[2..]),
+        "tileset" => cmd_tileset(&args[2..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())

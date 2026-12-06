@@ -399,6 +399,24 @@ pub fn decode_object_sprite_frame(
     rom: &OracleRom,
     key: SpriteLookupKey,
 ) -> Result<DecodedSpriteFrame, RomError> {
+    decode_object_sprite_frame_impl(rom, key, false)
+}
+
+/// Decodes a single `DecodedSpriteFrame` using Capcom's exact GBC hit-flash OBJ palette swap
+/// (`00:2EC9..00:2ED9` S / `00:2EE8..00:2EF8` A): remaps every palette slot to `OBJ[5]`, or to
+/// `OBJ[2]` if the sprite's base palette is already `OBJ[5]`.
+pub fn decode_object_sprite_frame_hit_flash(
+    rom: &OracleRom,
+    key: SpriteLookupKey,
+) -> Result<DecodedSpriteFrame, RomError> {
+    decode_object_sprite_frame_impl(rom, key, true)
+}
+
+fn decode_object_sprite_frame_impl(
+    rom: &OracleRom,
+    key: SpriteLookupKey,
+    hit_flash: bool,
+) -> Result<DecodedSpriteFrame, RomError> {
     if key.game != rom.game_id() {
         return Err(RomError::InvalidFormat(format!(
             "SpriteLookupKey game {:?} does not match ROM {:?}",
@@ -406,14 +424,38 @@ pub fn decode_object_sprite_frame(
             rom.game_id()
         )));
     }
-    let seq = load_object_sprite_sequence(
-        rom,
-        key.kind,
-        key.rom_id,
-        key.subid,
-        key.state,
-        key.facing,
-    )?;
+    let seq = if hit_flash {
+        let spec = tables_for(rom.game_id());
+        let mut palettes = PaletteSet::default();
+        apply_palette_header(rom, spec.base_palette_header, &mut palettes)?;
+        // Exact `00:2EC9..00:2ED9` S / `00:2EE8..00:2EF8` A hit-flash palette rule:
+        // base palette != 5 -> OBJ[5]; base palette == 5 -> OBJ[2].
+        let flash_obj: [Palette; 8] = std::array::from_fn(|i| {
+            if i == 5 {
+                palettes.obj[2]
+            } else {
+                palettes.obj[5]
+            }
+        });
+        load_object_sprite_sequence_with_palettes(
+            rom,
+            key.kind,
+            key.rom_id,
+            key.subid,
+            key.state,
+            key.facing,
+            &flash_obj,
+        )?
+    } else {
+        load_object_sprite_sequence(
+            rom,
+            key.kind,
+            key.rom_id,
+            key.subid,
+            key.state,
+            key.facing,
+        )?
+    };
     if seq.frames.is_empty() {
         return Err(RomError::InvalidFormat(format!(
             "empty sprite sequence for {:?} id=0x{:02X}",
@@ -486,12 +528,14 @@ fn enemy_anim_index(enemy_id: u8, state: u8, facing: Facing) -> u8 {
     match enemy_id {
         // Directional 4-facing enemies (Octorok, Boomerang/Arrow/Masked Moblins)
         0x09 | 0x0A | 0x0C | 0x20 | 0x21 | 0x22 => facing.index() as u8,
-        // Non-directional multi-anim enemies: Moblin 0x0B has 3 anims (0..=2), Gel 0x31 has 2 (0..=1)
-        0x0B => state.min(2),
+        // Leever (`0x0B`): `anim 1` is continuous spinning/moving (`anim 0` = emerge, `anim 2` = burrow).
+        0x0B => 1,
+        // Gel/Stalfos (`0x31`): 2-frame move (`anim 0`/`1`).
         0x31 => state.min(1),
-        // Keese (0x32): 0=rest, 1=fly
+        // Keese (0x32): 0=rest, 1=fly; Red Zol (0x12): 0=wobble, 1=split shake (`state == 0x0A`)
         0x32 => u8::from(state > 0),
-        // Non-directional single/primary anim (Zol 0x12, Stalfos 0x1B, etc.)
+        0x12 => u8::from(state == 0x0A),
+        // Non-directional single/primary anim (Stalfos 0x1B, etc.)
         _ => 0,
     }
 }

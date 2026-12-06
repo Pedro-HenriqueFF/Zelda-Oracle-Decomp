@@ -7,6 +7,8 @@
 *.gb
 *.sav
 *.srm
+*.zora
+/saves/
 
 # Local debug dumps & temporary renders
 /dumps/

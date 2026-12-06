@@ -25,13 +25,19 @@ impl Facing {
     }
 }
 
+/// Authentic GBC OAM palette slot used for Link hit-flash (`05:424d` S / `05:428f` A: `ld (hl), $0d` -> `OBJ[5]`).
+pub const LINK_HIT_FLASH_PALETTE_SLOT: usize = 5;
+
 /// Decoded 16x16 RGBA8 Link directional walk frames, passive & raised Wooden Shield frames,
-/// cliff-ledge jump poses, 3-frame pit-fall & 2-frame water-splash sprites, 2-pose sword-swing
-/// frames, and hand-drawn Wooden Sword blade sprites straight from ROM Bank 1A.
+/// pushing frames, cliff-ledge jump poses, 3-frame pit-fall & 2-frame water-splash sprites,
+/// 2-pose sword-swing frames, and hand-drawn Wooden Sword blade sprites straight from ROM Bank 1A.
 #[derive(Debug, Clone)]
 pub struct LinkSprites {
     /// Walk frames: `[dir_idx][walk_frame]` (0=Up, 1=Right, 2=Down, 3=Left; step 0..2).
     pub walk: [[[u8; 16 * 16 * 4]; 2]; 4],
+    /// Pushing frames (`Anim 0x05`/`0x06`, Bank `06` `0x5C..0x5F` step 0 & `0x88..0x8B` step 1):
+    /// `[dir_idx][push_step]` (0=Up, 1=Right, 2=Down, 3=Left).
+    pub push: [[[u8; 16 * 16 * 4]; 2]; 4],
     /// Passive Wooden Shield walk/idle frames directly from Bank `06` (`06:5871`/`06:58FB` S,
     /// `06:5AE9`/`06:5B73` A — identical Bank `1A` tiles in both ROMs): `[dir_idx][walk_frame]`.
     pub shield_passive: [[[u8; 16 * 16 * 4]; 2]; 4],
@@ -102,6 +108,18 @@ impl LinkSprites {
         let right_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x40C0), &link_pal, true)?;
         let down_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4200), &link_pal, false)?;
         let down_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4200), &link_pal, true)?;
+
+        // Verified exact Bank 06 (`06:5739` S / `06:59B1` A) Link wall/block pushing sprites:
+        //   Step 0 (`0x64..0x67`): Up 1A:4A00 (00), Right 1A:4B00 (01 H), Down 1A:4AA0 (04 mirr), Left 1A:4B00 (00)
+        //   Step 1 (`0x90..0x93`): Up 1A:4A40 (00), Right 1A:4B40 (01 H), Down 1A:4AC0 (04 mirr), Left 1A:4B40 (00)
+        let push_up_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4A00), &link_pal, false)?;
+        let push_up_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4A40), &link_pal, false)?;
+        let push_right_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4B00), &link_pal, true)?;
+        let push_right_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4B40), &link_pal, true)?;
+        let push_down_a = decode_8x16_mirrored(rom, BankAddr::new(0x1A, 0x4AA0), &link_pal)?;
+        let push_down_b = decode_8x16_mirrored(rom, BankAddr::new(0x1A, 0x4AC0), &link_pal)?;
+        let push_left_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4B00), &link_pal, false)?;
+        let push_left_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4B40), &link_pal, false)?;
 
         // Verified exact Bank 06 (`06:5871`/`06:58FB` S, `06:5AE9`/`06:5B73` A) Passive Wooden
         // Shield walk/idle poses — `oam = 00` (unflipped!) for ALL 4 directions in both ROMs:
@@ -218,6 +236,12 @@ impl LinkSprites {
                 [right_a, right_b],
                 [down_a, down_b],
                 [left_a, left_b],
+            ],
+            push: [
+                [push_up_a, push_up_b],
+                [push_right_a, push_right_b],
+                [push_down_a, push_down_b],
+                [push_left_a, push_left_b],
             ],
             shield_passive: [
                 [passive_up_a, passive_up_b],

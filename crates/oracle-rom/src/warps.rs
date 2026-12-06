@@ -183,8 +183,9 @@ pub fn tile_hazard(
             return Ok(match hazard_id {
                 0x01 | 0x02 => TileHazard::Pit,
                 0x05 => TileHazard::TallGrass,
-                0x06 => TileHazard::ShallowWater,
-                0x07 | 0x11 | 0x17 => TileHazard::DeepWater,
+                0x06 => TileHazard::Other(0x06), // Stairs (`0xD0` overworld, `0x50..0x53` dungeon)
+                0x11 => TileHazard::ShallowWater, // Puddle / shallow wading water (`0xFA` S, `0xF9` A)
+                0x07 | 0x17 => TileHazard::DeepWater, // Deep water (`0xFD` S, `0xFA`/`0xFE`/`0xFF` A)
                 0x08 => TileHazard::Other(0x08),
                 other => TileHazard::Other(other),
             });
@@ -234,8 +235,12 @@ pub fn cliff_ledge_direction(
     if tile_id == 0x00 || collision_group >= 6 {
         return Ok(None);
     }
-    // `05:473E`: tile `0xDD` is a special downward jump ledge in Seasons.
-    if tile_id == 0xDD && rom.game_id() == crate::rom::GameId::Seasons && collision_group == 0 {
+    // `05:473E` (Seasons): tile `0xDD` is a special downward jump ledge.
+    // `05:4763` (Ages): tile `0xD4` is a special downward jump ledge.
+    if collision_group == 0
+        && ((tile_id == 0xDD && rom.game_id() == crate::rom::GameId::Seasons)
+            || (tile_id == 0xD4 && rom.game_id() == crate::rom::GameId::Ages))
+    {
         return Ok(Some(Facing::Down));
     }
     let spec = tables_for(rom.game_id());

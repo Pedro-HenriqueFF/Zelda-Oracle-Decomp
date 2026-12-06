@@ -8,7 +8,10 @@ use std::collections::HashSet;
 use oracle_rom::objects::{ObjectPosition, RoomObjectList, RoomObjectSpawn};
 use oracle_rom::sprites::Facing;
 use oracle_rom::GameId;
-use oracle_world::{RoomCoord, WorldRegion};
+use oracle_world::{
+    RoomCoord, WorldRegion, ROOMFLAG_BIT_DOOR_DOWN, ROOMFLAG_BIT_DOOR_LEFT,
+    ROOMFLAG_BIT_DOOR_RIGHT, ROOMFLAG_BIT_DOOR_UP, ROOMFLAG_BIT_ITEM, ROOMFLAG_BIT_KEYBLOCK,
+};
 
 use crate::behaviors::{
     register_core_behaviors, INTERACTION_KILL_ENEMY_PUFF, PART_PICKUP,
@@ -31,6 +34,36 @@ pub trait RoomObjectProvider {
     }
 }
 
+/// Active 16-tick smooth-sliding pushable block (`1 px/tick` glide from source to destination tile).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlidingBlock {
+    pub room: RoomCoord,
+    pub from_col: u8,
+    pub from_row: u8,
+    pub to_col: u8,
+    pub to_row: u8,
+    pub tile_id: u8,
+    pub dest_was_switch: bool,
+    pub ticks_remaining: u8,
+}
+
+impl SlidingBlock {
+    /// Returns the interpolated world-space top-left `(x, y)` pixel coordinate of this sliding
+    /// 16×16 block for smooth high-refresh-rate rendering.
+    pub fn interpolated_top_left(&self, region: WorldRegion, alpha: f32) -> (f32, f32) {
+        let (rw, rh) = region.room_pixel_size();
+        let ox = (i32::from(self.room.col) * rw) as f32;
+        let oy = (i32::from(self.room.row) * rh) as f32;
+        let x0 = ox + f32::from(self.from_col) * 16.0;
+        let y0 = oy + f32::from(self.from_row) * 16.0;
+        let x1 = ox + f32::from(self.to_col) * 16.0;
+        let y1 = oy + f32::from(self.to_row) * 16.0;
+        let done = 16.0 - f32::from(self.ticks_remaining);
+        let t = ((done + alpha) / 16.0).clamp(0.0, 1.0);
+        (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+    }
+}
+
 /// Deterministic, multi-room entity & combat coordinator for a single active game world/region.
 pub struct WorldSim {
     pub tick: u64,
@@ -38,6 +71,7 @@ pub struct WorldSim {
     drop_rng: u64,
     active_rooms: HashSet<RoomCoord>,
     cut_tiles_this_swing: HashSet<(RoomCoord, u8, u8)>,
+    sliding_blocks: Vec<SlidingBlock>,
     entities: Vec<Entity>,
     pub registry: BehaviorRegistry,
 }
@@ -58,6 +92,7 @@ impl WorldSim {
             drop_rng: splitmix_seed(0x00A2_7E8E),
             active_rooms: HashSet::new(),
             cut_tiles_this_swing: HashSet::new(),
+            sliding_blocks: Vec::new(),
             entities: Vec::new(),
             registry,
         }
@@ -72,7 +107,12 @@ impl WorldSim {
     pub fn reset(&mut self) {
         self.active_rooms.clear();
         self.cut_tiles_this_swing.clear();
+        self.sliding_blocks.clear();
         self.entities.clear();
+    }
+
+    pub fn sliding_blocks(&self) -> &[SlidingBlock] {
+        &self.sliding_blocks
     }
 
     pub fn entities(&self) -> &[Entity] {
@@ -226,6 +266,35 @@ impl WorldSim {
                 // script actors in Seasons `g0 rA7`) are invisible off-screen until a script moves
                 // them; never let them spill across room borders in widescreen mode!
                 let in_room = i32::from(x) < rw && i32::from(y) < rh;
+                let mut spawn_wx = origin_x + i32::from(x);
+                let mut spawn_wy = origin_y + i32::from(y);
+                // Audit `$F7` exact-position ground enemies (`flags.raw & 0x04 == 0`, non-flying,
+                // non-water, non-spawner): if a seasonal variant or coastal cliff makes the target
+                // tile solid/cliff, nudge to the nearest valid walkable tile inside the room so
+                // monsters never spawn stuck inside walls or cliff ledges.
+                let is_ground_enemy = matches!(kind, EntityKind::Enemy)
+                    && in_room
+                    && (spawn.flags.raw & 0x04) == 0
+                    && !matches!(spawn.id, 0x59 | 0x5A)
+                    && !is_water_enemy(spawn.id)
+                    && !is_flying_enemy(spawn.id);
+                if is_ground_enemy
+                    && !is_valid_land_spawn_px(spawn_wx, spawn_wy, world, data)
+                {
+                    if let Some((nx, ny)) = find_nearest_valid_land_px(
+                        origin_x,
+                        origin_y,
+                        rw,
+                        rh,
+                        spawn_wx,
+                        spawn_wy,
+                        world,
+                        data,
+                    ) {
+                        spawn_wx = nx;
+                        spawn_wy = ny;
+                    }
+                }
                 let req = EntitySpawnRequest {
                     kind,
                     game,
@@ -233,7 +302,7 @@ impl WorldSim {
                     subid: spawn.subid,
                     var03: spawn.var03.unwrap_or(0),
                     home_room: room,
-                    pos: WorldPos::from_pixels(origin_x + i32::from(x), origin_y + i32::from(y)),
+                    pos: WorldPos::from_pixels(spawn_wx, spawn_wy),
                     facing: Facing::Down,
                     flags: spawn.flags,
                 };
@@ -244,6 +313,8 @@ impl WorldSim {
                 let tiles_h = (rh / 16).max(1);
                 let mut used_tiles: Vec<(i32, i32)> = Vec::new();
                 let water_only = matches!(kind, EntityKind::Enemy) && is_water_enemy(spawn.id);
+                let ignore_collision = (spawn.flags.raw & 0x04) != 0
+                    || (matches!(kind, EntityKind::Enemy) && is_flying_enemy(spawn.id));
 
                 for _ in 0..count {
                     let pos = pick_random_spawn_tile(
@@ -252,9 +323,11 @@ impl WorldSim {
                         tiles_w,
                         tiles_h,
                         water_only,
+                        ignore_collision,
                         &used_tiles,
                         rng,
                         world,
+                        data,
                     );
                     if let Some((tx, ty)) = pos {
                         used_tiles.push((tx, ty));
@@ -358,6 +431,10 @@ impl WorldSim {
     ) -> Vec<SimEvent> {
         self.tick = self.tick.wrapping_add(1);
 
+        let prev_action_a = link.prev_action_a;
+        let action_a_pressed = input.action_a && !prev_action_a;
+        link.prev_action_a = input.action_a;
+
         // 1. Step Link physics & timers (with full tile/water/pit/ROM cliff-ledge awareness).
         link.step_with_sim_data(input, world, data);
         if link.sword_timer == 0 {
@@ -366,6 +443,179 @@ impl WorldSim {
 
         let mut emitted: Vec<SimEvent> = Vec::new();
         let active_game = region.game();
+
+        // 1a. Advance any active 16-tick smooth-sliding pushable blocks and settle completed ones.
+        let mut finished_blocks = Vec::new();
+        self.sliding_blocks.retain_mut(|blk| {
+            if blk.ticks_remaining > 1 {
+                blk.ticks_remaining -= 1;
+                true
+            } else {
+                blk.ticks_remaining = 0;
+                finished_blocks.push(*blk);
+                false
+            }
+        });
+        for blk in finished_blocks {
+            emitted.push(SimEvent::ReplaceTile {
+                room: blk.room,
+                col: blk.to_col,
+                row: blk.to_row,
+                new_tile_id: blk.tile_id,
+            });
+            if blk.dest_was_switch {
+                emitted.push(SimEvent::SetRoomFlag {
+                    room: blk.room,
+                    flag_mask: ROOMFLAG_BIT_KEYBLOCK,
+                });
+                emitted.push(SimEvent::PlaySfx(0x57));
+            }
+        }
+
+        // 1b. Interactive tiles: Treasure Chests (`0xF1` -> `0xF0`), Pushable Blocks (`0x18..=0x1D`),
+        // Locked Doors (`0x70..=0x73`) & Key Blocks (`0x1E`), and Floor Switches (`0x0C` -> `0x0B`).
+        if link.death_timer == 0 && link.pit_fall_timer == 0 && link.drown_timer == 0 {
+            let (pdx, pdy) = facing_tile_probe(link.facing);
+            let probe_x = link.pos.pixel_x() + pdx;
+            let probe_y = link.pos.pixel_y() + pdy;
+            let foot_x = link.pos.pixel_x();
+            let foot_y = link.pos.pixel_y() + 2;
+            let (rw, rh) = region.room_pixel_size();
+            let tiles_w = (rw / 16) as u8;
+            let tiles_h = (rh / 16) as u8;
+
+            // Floor switch under Link's feet (`0x0C` unpressed -> `0x0B` pressed).
+            if let Some((room, col, row, tid)) = world.tile_at_world_px(foot_x, foot_y) {
+                if tid == 0x0C {
+                    emitted.push(SimEvent::ReplaceTile {
+                        room,
+                        col,
+                        row,
+                        new_tile_id: 0x0B,
+                    });
+                    emitted.push(SimEvent::SetRoomFlag {
+                        room,
+                        flag_mask: ROOMFLAG_BIT_KEYBLOCK,
+                    });
+                    emitted.push(SimEvent::PlaySfx(0x57));
+                }
+            }
+
+            // Treasure chest (`0xF1` closed -> `0xF0` open) on rising A-press facing chest.
+            if action_a_pressed {
+                if let Some((room, col, row, tid)) = world.tile_at_world_px(probe_x, probe_y) {
+                    if tid == 0xF1 {
+                        link.sword_timer = 0;
+                        emitted.push(SimEvent::ReplaceTile {
+                            room,
+                            col,
+                            row,
+                            new_tile_id: 0xF0,
+                        });
+                        emitted.push(SimEvent::SetRoomFlag {
+                            room,
+                            flag_mask: ROOMFLAG_BIT_ITEM,
+                        });
+                        emitted.push(SimEvent::GiveLinkKeys(1));
+                        emitted.push(SimEvent::GiveLinkRupees(20));
+                        emitted.push(SimEvent::PlaySfx(0x4D));
+                    }
+                }
+            }
+
+            // Pushable blocks (`0x18..=0x1D`, 16-tick delay) and Locked Doors (`0x70..=0x73`) /
+            // Key Blocks (`0x1E`, 8-tick delay with Small Key consumption).
+            if link.pushing {
+                if let Some((room, col, row, tid)) = world.tile_at_world_px(probe_x, probe_y) {
+                    if is_pushable_block_for_dir(tid, link.facing) {
+                        link.push_block_timer = link.push_block_timer.saturating_add(1);
+                        if link.push_block_timer >= crate::PUSH_BLOCK_DELAY_TICKS {
+                            link.push_block_timer = 0;
+                            let (step_c, step_r) = facing_tile_step(link.facing);
+                            let dest_c = i32::from(col) + step_c;
+                            let dest_r = i32::from(row) + step_r;
+                            if dest_c >= 0
+                                && dest_r >= 0
+                                && dest_c < i32::from(tiles_w)
+                                && dest_r < i32::from(tiles_h)
+                            {
+                                let dest_wx = i32::from(room.col) * rw + dest_c * 16 + 8;
+                                let dest_wy = i32::from(room.row) * rh + dest_r * 16 + 8;
+                                let dest_col_byte = world.collision_at_world_px(dest_wx, dest_wy);
+                                let dest_tid = world
+                                    .tile_at_world_px(dest_wx, dest_wy)
+                                    .map(|(_, _, _, t)| t)
+                                    .unwrap_or(0xFF);
+                                let dest_col_type =
+                                    world.collision_type_at_world_px(dest_wx, dest_wy);
+                                if dest_col_byte == 0x00
+                                    && !is_forbidden_land_spawn_tile(dest_tid, dest_col_type)
+                                {
+                                    let floor_tid = world
+                                        .tile_at_world_px(foot_x, foot_y)
+                                        .map(|(_, _, _, t)| {
+                                            if t == 0x0B || t == 0x0C {
+                                                0xA0
+                                            } else {
+                                                t
+                                            }
+                                        })
+                                        .unwrap_or(0xA0);
+                                    emitted.push(SimEvent::ReplaceTile {
+                                        room,
+                                        col,
+                                        row,
+                                        new_tile_id: floor_tid,
+                                    });
+                                    self.sliding_blocks.push(SlidingBlock {
+                                        room,
+                                        from_col: col,
+                                        from_row: row,
+                                        to_col: dest_c as u8,
+                                        to_row: dest_r as u8,
+                                        tile_id: tid,
+                                        dest_was_switch: dest_tid == 0x0C,
+                                        ticks_remaining: 16,
+                                    });
+                                    emitted.push(SimEvent::PlaySfx(0x52));
+                                }
+                            }
+                        }
+                    } else if let Some(door_flag) = locked_door_flag_mask(tid) {
+                        if link.keys > 0 {
+                            link.push_block_timer = link.push_block_timer.saturating_add(1);
+                            if link.push_block_timer >= crate::UNLOCK_DOOR_DELAY_TICKS {
+                                link.push_block_timer = 0;
+                                link.keys -= 1;
+                                let floor_tid = world
+                                    .tile_at_world_px(foot_x, foot_y)
+                                    .map(|(_, _, _, t)| if t == 0x0B || t == 0x0C { 0xA0 } else { t })
+                                    .unwrap_or(0xA0);
+                                emitted.push(SimEvent::ReplaceTile {
+                                    room,
+                                    col,
+                                    row,
+                                    new_tile_id: floor_tid,
+                                });
+                                emitted.push(SimEvent::SetRoomFlag {
+                                    room,
+                                    flag_mask: door_flag,
+                                });
+                                emitted.push(SimEvent::PlaySfx(0x56));
+                            }
+                        } else {
+                            link.push_block_timer = 0;
+                        }
+                    } else {
+                        link.push_block_timer = 0;
+                    }
+                } else {
+                    link.push_block_timer = 0;
+                }
+            } else {
+                link.push_block_timer = 0;
+            }
+        }
 
         // 2. Wooden Sword breakable-tile cutting (bushes, grass, flowers) via ROM probe & action tables.
         if let Some(swing_phase) = link.sword_swing_phase() {
@@ -380,6 +630,18 @@ impl WorldSim {
                     continue;
                 };
                 if self.cut_tiles_this_swing.contains(&(room, col, row)) {
+                    continue;
+                }
+                // Unlit torch/brazier (`0x08` -> `0x09` lit) ignites on strike/interaction.
+                if tile_id == 0x08 {
+                    self.cut_tiles_this_swing.insert((room, col, row));
+                    emitted.push(SimEvent::ReplaceTile {
+                        room,
+                        col,
+                        row,
+                        new_tile_id: 0x09,
+                    });
+                    emitted.push(SimEvent::PlaySfx(0x74));
                     continue;
                 }
                 let Some(rule) = data.breakable_tile(col_group, tile_id) else {
@@ -593,7 +855,10 @@ impl WorldSim {
                 SimEvent::GiveLinkKeys(amount) => {
                     link.keys = link.keys.saturating_add(amount).min(99);
                 }
-                other @ (SimEvent::ReplaceTile { .. } | SimEvent::PlaySfx(_)) => {
+                other @ (SimEvent::ReplaceTile { .. }
+                | SimEvent::SetRoomFlag { .. }
+                | SimEvent::SetGlobalFlag(_)
+                | SimEvent::PlaySfx(_)) => {
                     host_events.push(other);
                 }
             }
@@ -635,11 +900,67 @@ fn next_u32(state: &mut u64) -> u32 {
     ((z ^ (z >> 31)) >> 32) as u32
 }
 
+/// Returns the pixel offset `(dx, dy)` ahead of Link's center used to probe interactive tiles
+/// (chests `0xF1`, pushable blocks `0x18..=0x1D`, locked doors `0x70..=0x73`, keyblocks `0x1E`).
+#[inline]
+const fn facing_tile_probe(facing: Facing) -> (i32, i32) {
+    match facing {
+        Facing::Up => (0, -9),
+        Facing::Right => (9, 0),
+        Facing::Down => (0, 11),
+        Facing::Left => (-9, 0),
+    }
+}
+
+#[inline]
+const fn facing_tile_step(facing: Facing) -> (i32, i32) {
+    match facing {
+        Facing::Up => (0, -1),
+        Facing::Right => (1, 0),
+        Facing::Down => (0, 1),
+        Facing::Left => (-1, 0),
+    }
+}
+
+/// Returns true if `tile_id` is a pushable dungeon/overworld block (`0x18..=0x1D`) pushable in `dir`:
+/// `0x18`=Up, `0x19`=Right, `0x1A`=Down, `0x1B`=Left, `0x1C`/`0x1D`=omni-directional.
+#[inline]
+const fn is_pushable_block_for_dir(tile_id: u8, dir: Facing) -> bool {
+    match tile_id {
+        0x18 => matches!(dir, Facing::Up),
+        0x19 => matches!(dir, Facing::Right),
+        0x1A => matches!(dir, Facing::Down),
+        0x1B => matches!(dir, Facing::Left),
+        0x1C | 0x1D => true,
+        _ => false,
+    }
+}
+
+/// Maps locked door (`0x70..=0x73`) and keyblock (`0x1E`) metatile IDs to their `wRoomFlags` bit.
+#[inline]
+const fn locked_door_flag_mask(tile_id: u8) -> Option<u8> {
+    match tile_id {
+        0x70 => Some(ROOMFLAG_BIT_DOOR_UP),
+        0x71 => Some(ROOMFLAG_BIT_DOOR_RIGHT),
+        0x72 => Some(ROOMFLAG_BIT_DOOR_DOWN),
+        0x73 => Some(ROOMFLAG_BIT_DOOR_LEFT),
+        0x1E => Some(ROOMFLAG_BIT_KEYBLOCK),
+        _ => None,
+    }
+}
+
 /// Water-native enemy IDs that must spawn on water tiles (River Zora `0x08`, Water Tektite `0x2D`,
 /// Cheep-Cheep `0x35`).
 #[inline]
 const fn is_water_enemy(rom_id: u8) -> bool {
     matches!(rom_id, 0x08 | 0x2D | 0x35)
+}
+
+/// Flying / airborne enemy IDs that ignore ground collision on spawn (Keese `0x32`, Peahat `0x22`,
+/// Ghini `0x23`, Crow `0x27`, Wallmaster `0x39`).
+#[inline]
+const fn is_flying_enemy(rom_id: u8) -> bool {
+    matches!(rom_id, 0x22 | 0x23 | 0x27 | 0x32 | 0x39)
 }
 
 /// Returns true if `tile_id` is an overworld/dungeon water tile (`0xFA..=0xFF`, e.g. `0xFD` deep water).
@@ -649,22 +970,85 @@ const fn is_water_tile(tile_id: u8) -> bool {
 }
 
 /// Returns true if `tile_id` is in Capcom's `10:6127` forbidden random-spawn hazard list
-/// (pits `0xF3..=0xF7`, water `0xFA..=0xFF`, spikes/lava/holes `0xD0`, `0x44..=0x45`, `0x59..=0x5F`).
+/// (pits `0xF3..=0xF7`, water/surf `0xFA..=0xFF`, spikes/lava/holes `0xD0`, `0x44..=0x45`, `0x59..=0x5F`).
 #[inline]
-const fn is_forbidden_land_spawn_tile(tile_id: u8, col_group: u8) -> bool {
+const fn is_forbidden_land_spawn_tile(tile_id: u8, col_type: u8) -> bool {
     if tile_id >= 0xF3 {
         return true;
     }
-    if col_group >= 2 {
+    if col_type >= 2 {
         matches!(tile_id, 0xD0 | 0x44..=0x45 | 0x59..=0x5F)
     } else {
         false
     }
 }
 
+/// Validates that `(wx, wy)` is a strictly walkable, non-hazard, non-cliff metatile for a ground
+/// enemy (`10:608a`: `$CE00 == 0x00` + `10:6127` exclusion + Bank `05` cliff-ledge check).
+fn is_valid_land_spawn_px(
+    wx: i32,
+    wy: i32,
+    world: &impl TileWorld,
+    data: &dyn SimDataProvider,
+) -> bool {
+    if world.collision_at_world_px(wx, wy) != 0x00 {
+        return false;
+    }
+    let col_type = world.collision_type_at_world_px(wx, wy);
+    if let Some((_, _, _, tid)) = world.tile_at_world_px(wx, wy) {
+        if is_forbidden_land_spawn_tile(tid, col_type) {
+            return false;
+        }
+        if data.cliff_ledge_direction(col_type, tid).is_some() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Searches expanding 1-tile and 2-tile rings inside the room for the nearest valid walkable tile
+/// when a `$F7` exact-position ground enemy would otherwise spawn inside a wall or cliff tile.
+#[allow(clippy::too_many_arguments)]
+fn find_nearest_valid_land_px(
+    origin_x: i32,
+    origin_y: i32,
+    rw: i32,
+    rh: i32,
+    wx: i32,
+    wy: i32,
+    world: &impl TileWorld,
+    data: &dyn SimDataProvider,
+) -> Option<(i32, i32)> {
+    let tiles_w = (rw / 16).max(1);
+    let tiles_h = (rh / 16).max(1);
+    let base_tx = ((wx - origin_x) / 16).clamp(0, tiles_w - 1);
+    let base_ty = ((wy - origin_y) / 16).clamp(0, tiles_h - 1);
+    for radius in 1..=2i32 {
+        for dy in -radius..=radius {
+            for dx in -radius..=radius {
+                if dx.abs() != radius && dy.abs() != radius {
+                    continue;
+                }
+                let tx = base_tx + dx;
+                let ty = base_ty + dy;
+                if tx < 0 || ty < 0 || tx >= tiles_w || ty >= tiles_h {
+                    continue;
+                }
+                let cx = origin_x + tx * 16 + 8;
+                let cy = origin_y + ty * 16 + 8;
+                if is_valid_land_spawn_px(cx, cy, world, data) {
+                    return Some((cx, cy));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Picks a valid interior metatile `(tx, ty)` inside a room for `$F6` random-position enemies,
-/// matching SM83 `10:6064` + `10:608A` (`col == 0x00` strictly + `10:6127` hazard-tile exclusion,
-/// and water-tile placement for water-native enemies like River Zora `0x08`).
+/// matching SM83 `10:6064` + `10:607B` (`flags & 0x04` ignore-collision bit) + `10:608A`
+/// (`col == 0x00` strictly + `10:6127` hazard-tile exclusion + cliff-ledge exclusion, and
+/// water-tile placement for water-native enemies like River Zora `0x08`).
 #[allow(clippy::too_many_arguments)]
 fn pick_random_spawn_tile(
     origin_x: i32,
@@ -672,9 +1056,11 @@ fn pick_random_spawn_tile(
     tiles_w: i32,
     tiles_h: i32,
     water_only: bool,
+    ignore_collision: bool,
     used: &[(i32, i32)],
     rng: &mut u64,
     world: &impl TileWorld,
+    data: &dyn SimDataProvider,
 ) -> Option<(i32, i32)> {
     let min_x = 1;
     let max_x = (tiles_w - 2).max(1);
@@ -682,7 +1068,6 @@ fn pick_random_spawn_tile(
     let max_y = (tiles_h - 2).max(1);
     let span_x = (max_x - min_x + 1) as u32;
     let span_y = (max_y - min_y + 1) as u32;
-    let col_group = world.collision_group();
 
     for _ in 0..64 {
         let tx = min_x + (next_u32(rng) % span_x) as i32;
@@ -690,13 +1075,14 @@ fn pick_random_spawn_tile(
         if used.contains(&(tx, ty)) {
             continue;
         }
+        if ignore_collision {
+            return Some((tx, ty));
+        }
         let wx = origin_x + tx * 16 + 8;
         let wy = origin_y + ty * 16 + 8;
-        let col = world.collision_at_world_px(wx, wy);
-        let tile_id = world.tile_at_world_px(wx, wy).map(|(_, _, _, t)| t);
 
         if water_only {
-            if let Some(tid) = tile_id {
+            if let Some((_, _, _, tid)) = world.tile_at_world_px(wx, wy) {
                 if is_water_tile(tid) {
                     return Some((tx, ty));
                 }
@@ -704,16 +1090,8 @@ fn pick_random_spawn_tile(
             continue;
         }
 
-        // Per SM83 `10:608c..6099`: `$DB00` collision byte MUST be strictly `0x00` (excludes all
-        // walls, trees, bushes, AND cliff/ledge special collisions `>= 0x10`) and tile_id must not
-        // be a pit/water/hazard tile.
-        if col != 0x00 {
+        if !is_valid_land_spawn_px(wx, wy, world, data) {
             continue;
-        }
-        if let Some(tid) = tile_id {
-            if is_forbidden_land_spawn_tile(tid, col_group) {
-                continue;
-            }
         }
         return Some((tx, ty));
     }

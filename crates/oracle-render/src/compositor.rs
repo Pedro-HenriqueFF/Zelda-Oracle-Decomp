@@ -50,11 +50,11 @@ pub struct VisualSettings {
 impl Default for VisualSettings {
     fn default() -> Self {
         Self {
-            dynamic_lighting: true,
-            water_reflections: true,
-            cloud_shadows: true,
-            fog_of_war: true,
-            expand_world_borders: true,
+            dynamic_lighting: false,
+            water_reflections: false,
+            cloud_shadows: false,
+            fog_of_war: false,
+            expand_world_borders: false,
             crt_filter: false,
             ambient_rgb: [1.0, 1.0, 1.0],
             darkness: 0.0,

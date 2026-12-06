@@ -13,7 +13,8 @@ pub use entity_sprites::{
     GpuEntitySprite,
 };
 pub use world_renderer::{
-    region_for_group, FrameStats, GpuRoomChunk, LinkDrawInfo, LoadedCollisionView, WorldRenderer,
+    build_debug_sandbox_layout, region_for_group, DebugSandboxKind, FrameStats, GpuRoomChunk,
+    LinkDrawInfo, LoadedCollisionView, SlidingBlockDrawInfo, WorldRenderer, DEBUG_SANDBOX_ROOM_ID,
 };
 
 /// Virtual vertical resolution in world pixels (matches classic GBC playfield height while expanding

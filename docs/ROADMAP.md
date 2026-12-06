@@ -7,7 +7,7 @@
 ## Completed Foundation (Verified Against Both `AZ7E` & `AZ8E`)
 - **ROM & Forensics (`oracle-rom`):** SHA-256 verification, Capcom decompression (modes 0–3), all 4,096 room layouts/tilesets/palettes/animations, Bank `04`/`01` warps, Bank `05` cliff ledges, room object lists, Bank `3F` enemy stats & drops, breakable tiles, OAM metasprites, and `oracle-inspect` CLI (`info`, `banks`, `hex`, `disasm`, `ptrs`, `dump-map`, `objects`, `room`).
 - **Widescreen Engine (`oracle-world`, `oracle-render`, `oracle-app`):** Per-room isolated `wgpu` rendering for clash-free true widescreen (16:9/21:9), real ROM-tile border extension, multi-pass compositor (Day/Night lighting, water reflections, cloud shadows, Fog-of-War, CRT), authentic ROM 4-corner HUD + in-game minimap, framed PiP cave/house overlays with live interior NPCs, and `F1` Dev Inspector.
-- **Core Simulation (`oracle-sim`):** 60 Hz deterministic multi-room `WorldSim`, exact SM83 `$DB00` Link (`00:1523`) & Enemy (`00:1507`) collisions, `05:4AC3` warp spawn & walk-in/stairs/drop-in choreography, Bank `06` passive & raised Wooden Shield OAM frames, `05:6DF0`/`05:5A3B` cliff-ledge jump (`v0=$180`, gravity `$20`, jump sprite + ground shadow), `05:5DD9` pit-center suction + 3-frame Bank `1A` pit-fall animation, `05:7BAD`/`05:7C6E` deep-water drowning & shallow-water wading ripples, Wooden Sword 17-tick ROM animation & breakable-tile cutting, vertical-slice enemy AI (Octorok, Moblins, Red/Green Zol, Gel, Keese, Stalfos), and **102 passing tests**.
+- **Core Simulation (`oracle-sim`):** 60 Hz deterministic multi-room `WorldSim`, exact SM83 `$DB00` Link (`00:1523`) & Enemy (`00:1507`) collisions, `05:4AC3` warp spawn & walk-in/stairs/drop-in choreography, Bank `06` passive/raised Wooden Shield & wall-pushing OAM frames, `05:6DF0`/`05:5A3B` cliff-ledge jump (`v0=$180`, gravity `$20`, jump sprite + ground shadow), `05:5DD9` pit-center suction + 3-frame Bank `1A` pit-fall animation, `05:7BAD`/`05:7C6E` deep-water drowning & shallow-water (`0x11`) wading ripples, authentic GBC `OBJ[5]`/`OBJ[2]` hit-flash palette cycling, smooth 16 px sliding pushable blocks, floor switches, torches, chests, locked doors/keyblocks, persistent `wRoomFlags`/`wGlobalFlags` & binary `SaveSlot`s, Wooden Sword 17-tick ROM animation & breakable-tile cutting, vertical-slice enemy AI + fluttering Fairies, and **108 passing tests**.
 
 ---
 
@@ -21,9 +21,12 @@ Finish **100% SM83-accurate Link** and persistent world interactivity before bui
   - [x] Implemented exact `05:6DF0`/`05:5A3B` cliff-ledge jump sprite (`Anim 0x19`, `1A:58C0/58E0/5900`) + ground shadow OAM + gravity `$20` (`v0 = $180`, 24-tick arc).
   - [x] Implemented exact `05:5DD9` pit-center suction + 3-frame Bank `1A` fall animation (`Anim 0x0D`, `16+10+10 = 36` ticks, `1A:4100/4140/4160`).
   - [x] Implemented exact `05:7BAD` (S) / `05:7C6E` (A) deep-water drowning (2-frame Bank `1A` splash `1A:4F40/4F60`, ½ heart penalty, `60`-tick invuln, safe-land respawn) & shallow-water wading ripples.
-- **Session A2 — Persistent Room/Global Flags, Save Slots & Interactive Tiles:**
-  - Pushable blocks (`0x1D`/blocks), floor switches, torches/braziers, treasure chests (open animation + item grant), locked doors & small keys.
-  - Per-game persistent room flags, global story flags, and native save slot serialization (separate Seasons & Ages campaigns).
+- **Session A2 — Persistent Room/Global Flags, Save Slots, Combat Polish & Interactive Tiles *(Completed)*:**
+  - [x] Disassembled & implemented authentic GBC hit-flash palette cycling (`05:4237` Link `OBJ[5]`, `00:2EB2` S / `00:2ED1` A Enemy `OBJ[5]`/`OBJ[2]`, 4-tick cadence) replacing multiplicative red tint.
+  - [x] Audited `$F6` (`10:607B`/`10:608A`) & `$F7` (`11:5A37` S / `12:572D` A) enemy spawn collision rules and pre-loaded streamed room chunks so ground monsters never spawn stuck inside walls or cliff tiles.
+  - [x] Implemented Link Bank `06` pushing sprites (`0x5C..0x5F`, `0x88..0x8B`), pushable blocks (`0x18..=0x1D`, 16-tick delay + 16 px slide), floor switches (`0x0C`->`0x0B`), torches (`0x08`->`0x09` + live point lights), treasure chests (`0xF1`->`0xF0` + item grant), and locked doors (`0x70..=0x73`) / keyblocks (`0x1E`) + small key consumption.
+  - [x] Implemented per-game persistent `wRoomFlags` (`00:09A8` S / `00:09CC` A 4-page layout), 128 global story flags (`wGlobalFlags`), and checksummed native binary `SaveSlot` serialization (separate Seasons & Ages campaigns).
+  - [x] Added toggleable F1 Dev Inspector Interactive Mechanics Debug Sandbox (Overworld & Dungeon presets using real ROM tilesets/metatiles for both Seasons & Ages).
 
 ### Track B — Dialogue, Menus & Oracle Script Bytecode VM *(2 Sessions)*
 Brings NPCs, shops, signs, cutscenes, and equipment management to life in both games.

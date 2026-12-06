@@ -1642,14 +1642,14 @@ fn real_rom_warp_choreography_and_hazard_tables_match_both_roms() {
     assert_eq!(tile_hazard(seasons, 0, 0xF3).unwrap(), TileHazard::Pit);
     assert_eq!(tile_hazard(seasons, 0, 0xF8).unwrap(), TileHazard::TallGrass);
     assert_eq!(tile_hazard(seasons, 0, 0xF9).unwrap(), TileHazard::TallGrass);
-    assert_eq!(tile_hazard(seasons, 0, 0xD0).unwrap(), TileHazard::ShallowWater);
-    assert_eq!(tile_hazard(seasons, 0, 0xFA).unwrap(), TileHazard::DeepWater);
+    assert_eq!(tile_hazard(seasons, 0, 0xD0).unwrap(), TileHazard::Other(0x06)); // Stairs
+    assert_eq!(tile_hazard(seasons, 0, 0xFA).unwrap(), TileHazard::ShallowWater);
     assert_eq!(tile_hazard(seasons, 0, 0xFD).unwrap(), TileHazard::DeepWater);
 
     assert_eq!(tile_hazard(ages, 0, 0xF3).unwrap(), TileHazard::Pit);
     assert_eq!(tile_hazard(ages, 0, 0xF8).unwrap(), TileHazard::TallGrass);
-    assert_eq!(tile_hazard(ages, 0, 0xD0).unwrap(), TileHazard::ShallowWater);
-    assert_eq!(tile_hazard(ages, 0, 0xF9).unwrap(), TileHazard::DeepWater); // Ages 0xF9 is deep water!
+    assert_eq!(tile_hazard(ages, 0, 0xD0).unwrap(), TileHazard::Other(0x06)); // Stairs
+    assert_eq!(tile_hazard(ages, 0, 0xF9).unwrap(), TileHazard::ShallowWater); // Ages 0xF9 is shallow water!
     assert_eq!(tile_hazard(ages, 0, 0xFA).unwrap(), TileHazard::DeepWater);
 
     // 2. Verify `05:4AC3` / `05:4A5E` WalkIn choreography on Horon Shop (`rE8`) & Lynna Shop (`r58`).
@@ -1677,5 +1677,299 @@ fn real_rom_warp_choreography_and_hazard_tables_match_both_roms() {
                 link.pos.pixel_y()
             );
         }
+    }
+}
+
+#[test]
+fn interactive_tiles_push_block_switch_chest_locked_door_and_torch_in_both_roms() {
+    use oracle_world::{ROOMFLAG_BIT_DOOR_UP, ROOMFLAG_BIT_ITEM, ROOMFLAG_BIT_KEYBLOCK};
+
+    for rom in load_both_roms() {
+        let region = WorldRegion::Dungeon {
+            game: rom.game_id(),
+            group: 4,
+        };
+        let data = RomSimProvider::new(&rom);
+        let room = RoomCoord::new(0, 0);
+        let mut world = TestTileWorld::new(region);
+        // Set up dungeon floor (`0xA0`), pushable block (`0x1D`) next to floor switch (`0x0C`),
+        // closed treasure chest (`0xF1`), locked door (`0x70`), and unlit torch (`0x08`).
+        for r in 0..11u8 {
+            for c in 0..15u8 {
+                world.set_tile(room, c, r, 0xA0, 0x00);
+            }
+        }
+        world.set_tile(room, 5, 5, 0x1D, 0x0F); // pushable block
+        world.set_tile(room, 6, 5, 0x0C, 0x00); // floor switch right next to it
+        world.set_tile(room, 3, 3, 0xF1, 0x0F); // closed chest
+        world.set_tile(room, 7, 1, 0x70, 0x0F); // locked door up
+        world.set_tile(room, 9, 5, 0x08, 0x0F); // unlit torch
+
+        let mut sim = WorldSim::new();
+
+        // 1. Open Treasure Chest (`0xF1` -> `0xF0`, grants Small Key + 20 Rupees + ROOMFLAG_BIT_ITEM).
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(3 * 16 + 8, 4 * 16 + 2));
+        link.facing = Facing::Up;
+        let evs = sim.step_with_world(
+            &mut link,
+            PlayerInput {
+                action_a: true,
+                ..Default::default()
+            },
+            region,
+            &world,
+            &data,
+        );
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            SimEvent::ReplaceTile { col: 3, row: 3, new_tile_id: 0xF0, .. }
+        )));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            SimEvent::SetRoomFlag { flag_mask, .. } if (*flag_mask & ROOMFLAG_BIT_ITEM) != 0
+        )));
+        assert_eq!(link.keys, 1, "{}: opening chest must grant 1 Small Key", rom.game_id());
+        assert_eq!(link.rupees, 20, "{}: opening chest must grant 20 Rupees", rom.game_id());
+
+        // 2. Push Block (`0x1D`) Right for 16 ticks -> enters smooth 16-tick slide -> settles on Switch (`0x0C`).
+        link.pos = WorldPos::from_pixels(4 * 16 + 12, 5 * 16 + 8);
+        link.prev_pos = link.pos;
+        link.facing = Facing::Right;
+        let mut saw_sliding = false;
+        let mut pushed_block = false;
+        let mut hit_switch = false;
+        for _ in 0..48 {
+            let evs = sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    right: !saw_sliding,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &data,
+            );
+            if !sim.sliding_blocks().is_empty() {
+                saw_sliding = true;
+            }
+            for ev in evs {
+                match ev {
+                    SimEvent::ReplaceTile {
+                        col: 6,
+                        row: 5,
+                        new_tile_id: 0x1D,
+                        ..
+                    } => pushed_block = true,
+                    SimEvent::SetRoomFlag { flag_mask, .. }
+                        if (flag_mask & ROOMFLAG_BIT_KEYBLOCK) != 0 =>
+                    {
+                        hit_switch = true;
+                    }
+                    _ => {}
+                }
+            }
+            if pushed_block {
+                break;
+            }
+        }
+        assert!(saw_sliding, "{}: pushable block 0x1D must animate smoothly over 16 ticks", rom.game_id());
+        assert!(pushed_block, "{}: 16-tick push + 16-tick slide must settle block 0x1D onto (6,5)", rom.game_id());
+        assert!(hit_switch, "{}: sliding block onto switch 0x0C must set keyblock flag", rom.game_id());
+
+        // 3. Push against Locked Door (`0x70`) with 1 Small Key -> unlocks & consumes key.
+        link.pos = WorldPos::from_pixels(7 * 16 + 8, 2 * 16 + 2);
+        link.prev_pos = link.pos;
+        link.facing = Facing::Up;
+        let mut unlocked = false;
+        for _ in 0..16 {
+            let evs = sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    up: true,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &data,
+            );
+            if evs.iter().any(|e| matches!(
+                e,
+                SimEvent::SetRoomFlag { flag_mask, .. } if (*flag_mask & ROOMFLAG_BIT_DOOR_UP) != 0
+            )) {
+                unlocked = true;
+                break;
+            }
+        }
+        assert!(unlocked, "{}: locked door 0x70 must unlock when Link has a key", rom.game_id());
+        assert_eq!(link.keys, 0, "{}: unlocking door must consume 1 Small Key", rom.game_id());
+
+        // 4. Strike Unlit Torch (`0x08` -> `0x09`).
+        link.pos = WorldPos::from_pixels(8 * 16 + 8, 5 * 16 + 8);
+        link.prev_pos = link.pos;
+        link.facing = Facing::Right;
+        link.prev_action_a = false;
+        link.sword_timer = 0;
+        let mut lit_torch = false;
+        for tick in 0..18 {
+            let evs = sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    action_a: tick == 0,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &data,
+            );
+            if evs.iter().any(|e| matches!(
+                e,
+                SimEvent::ReplaceTile { col: 9, row: 5, new_tile_id: 0x09, .. }
+            )) {
+                lit_torch = true;
+                break;
+            }
+        }
+        assert!(lit_torch, "{}: striking unlit torch 0x08 must ignite it to 0x09", rom.game_id());
+    }
+}
+
+#[test]
+fn f6_and_f7_enemy_spawns_avoid_solid_walls_and_cliffs_in_both_roms() {
+    use oracle_rom::objects::{
+        EventPhase, ObjectKind, ObjectPosition, RoomObjectList, RoomObjectSpawn,
+    };
+    use oracle_rom::BankAddr;
+    use oracle_sim::RoomObjectProvider;
+
+    struct SingleListProvider {
+        game: GameId,
+        list: RoomObjectList,
+    }
+    impl RoomObjectProvider for SingleListProvider {
+        fn game_id(&self) -> GameId {
+            self.game
+        }
+        fn room_objects(&self, _room: RoomCoord) -> Option<RoomObjectList> {
+            Some(self.list.clone())
+        }
+    }
+
+    for rom in load_both_roms() {
+        let region = overworld_region(rom.game_id());
+        let data = RomSimProvider::new(&rom);
+        let room = RoomCoord::new(0, 0);
+        let mut world = TestTileWorld::new(region);
+        // Place solid cliff wall on top half (rows 0..4) and walkable sand on bottom half (rows 4..7).
+        for r in 0..8u8 {
+            for c in 0..10u8 {
+                if r < 4 {
+                    world.set_tile(room, c, r, 0x52, 0x0F);
+                } else {
+                    world.set_tile(room, c, r, 0xAF, 0x00);
+                }
+            }
+        }
+        // Spawn a `$F7` exact-position Leever (`0x1A`) overlapping the cliff wall at `(5, 3)`,
+        // plus two `$F6` random-position Leevers. None may end up inside a solid tile!
+        let provider = SingleListProvider {
+            game: rom.game_id(),
+            list: RoomObjectList {
+                group: 0,
+                room_id: 0,
+                stream_addr: BankAddr::new(0x11, 0x4000),
+                spawns: vec![
+                    RoomObjectSpawn {
+                        kind: ObjectKind::Enemy,
+                        id: 0x1A,
+                        subid: 0,
+                        var03: None,
+                        position: ObjectPosition::Exact {
+                            x: 5 * 16 + 8,
+                            y: 3 * 16 + 8,
+                        },
+                        flags: EnemySpawnFlags::default(),
+                        condition_mask: 0xFF,
+                        event_phase: EventPhase::Always,
+                        source_opcode: 0xF7,
+                    },
+                    RoomObjectSpawn {
+                        kind: ObjectKind::Enemy,
+                        id: 0x1A,
+                        subid: 0,
+                        var03: None,
+                        position: ObjectPosition::Random { count: 2 },
+                        flags: EnemySpawnFlags::default(),
+                        condition_mask: 0xFF,
+                        event_phase: EventPhase::Always,
+                        source_opcode: 0xF6,
+                    },
+                ],
+            },
+        };
+        let mut sim = WorldSim::new();
+        let link = LinkState::spawn_at(WorldPos::from_pixels(80, 96));
+        sim.sync_active_rooms_with_data(region, &[room], 0, &link, &provider, &world, &data);
+        assert_eq!(sim.entities().len(), 3);
+        for ent in sim.entities() {
+            let col = world.collision_at_world_px(ent.pos.pixel_x(), ent.pos.pixel_y());
+            assert_eq!(
+                col, 0x00,
+                "{}: ground enemy 0x{:02X} spawned on solid tile (col=0x{col:02X}) at ({}, {})",
+                rom.game_id(),
+                ent.rom_id,
+                ent.pos.pixel_x(),
+                ent.pos.pixel_y()
+            );
+        }
+    }
+}
+
+#[test]
+fn overworld_sandbox_all_four_cliff_ledges_jump_in_seasons() {
+    let roms = load_both_roms();
+    let seasons = roms.iter().find(|r| r.game_id() == GameId::Seasons).unwrap();
+    let raw_ts = oracle_rom::world_data::load_room_tileset_id(seasons, 0, 0xE8).unwrap();
+    let ts = oracle_rom::world_data::load_tileset(seasons, raw_ts, 0).unwrap();
+    let region = overworld_region(GameId::Seasons);
+    let data = RomSimProvider::new(seasons);
+    let room = RoomCoord::new(0, 0);
+    let mut world = TestTileWorld::new(region);
+    for r in 0..8u8 {
+        for c in 0..10u8 {
+            world.set_tile(room, c, r, 0x04, ts.metatiles[0x04].collision);
+        }
+    }
+    let ledges: &[(u8, u8, u8, Facing, i32, i32)] = &[
+        (2, 4, 0x2A, Facing::Up, 2 * 16 + 8, 5 * 16 + 8),
+        (4, 4, 0x54, Facing::Down, 4 * 16 + 8, 3 * 16 + 8),
+        (6, 4, 0x25, Facing::Left, 7 * 16 + 8, 4 * 16 + 8),
+        (8, 4, 0x26, Facing::Right, 7 * 16 + 8, 4 * 16 + 8),
+    ];
+    for &(c, r, tid, _, _, _) in ledges {
+        world.set_tile(room, c, r, tid, ts.metatiles[usize::from(tid)].collision);
+    }
+    for &(c, r, tid, dir, sx, sy) in ledges {
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(sx, sy));
+        let input = match dir {
+            Facing::Up => PlayerInput { up: true, ..Default::default() },
+            Facing::Down => PlayerInput { down: true, ..Default::default() },
+            Facing::Left => PlayerInput { left: true, ..Default::default() },
+            Facing::Right => PlayerInput { right: true, ..Default::default() },
+        };
+        let mut hopped = false;
+        for _ in 0..32 {
+            link.step_with_sim_data(input, &world, &data);
+            if link.ledge_hop_timer > 0 {
+                hopped = true;
+                break;
+            }
+        }
+        assert!(
+            hopped,
+            "Seasons Overworld ledge 0x{tid:02X} ({dir:?}) at ({c},{r}) col=0x{:02X} did NOT trigger hop! final pos=({}, {})",
+            ts.metatiles[usize::from(tid)].collision,
+            link.pos.pixel_x(),
+            link.pos.pixel_y()
+        );
     }
 }

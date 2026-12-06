@@ -14,7 +14,7 @@ pub use entity::{
     EntitySpawnRequest, Hitbox, SimContext, SimEvent,
 };
 pub use tile_world::{DefaultSimProvider, RomSimProvider, SimDataProvider, TileWorld};
-pub use world_sim::{RoomObjectProvider, WorldSim};
+pub use world_sim::{RoomObjectProvider, SlidingBlock, WorldSim};
 
 use oracle_rom::sprites::Facing;
 use oracle_rom::warps::{ResolvedWarp, TileHazard, WarpChoreography, WarpTrigger};
@@ -39,6 +39,10 @@ pub const PIT_FALL_TICKS: u8 = 36;
 pub const DROWN_TICKS: u8 = 28;
 /// Exact SM83 post-hazard respawn invulnerability (`05:4F90`: `0x3C = 60` ticks).
 pub const HAZARD_RESPAWN_INVULN_TICKS: u8 = 60;
+/// Push delay in 60 Hz ticks before a pushable block (`0x18..=0x1D`) slides 16 px.
+pub const PUSH_BLOCK_DELAY_TICKS: u8 = 16;
+/// Push delay in 60 Hz ticks before a locked door (`0x70..=0x73`) or keyblock (`0x1E`) unlocks.
+pub const UNLOCK_DOOR_DELAY_TICKS: u8 = 8;
 
 /// Fixed-point world position in 24.8 subpixels (256 subpixels per world pixel, matching GBC feel).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -137,6 +141,12 @@ pub struct LinkState {
     pub wading: bool,
     /// True while Link is walking through tall grass (`05:7BAD` hazard `0x05`, `0xF8`/`0xF9`).
     pub in_tall_grass: bool,
+    /// True while Link is pushing cardinally against a solid wall or pushable block (`Anim 0x05`/`0x06`).
+    pub pushing: bool,
+    /// Consecutive ticks pushing a pushable block (`0x18..=0x1D`) or locked door (`0x70..=0x73`/`0x1E`).
+    pub push_block_timer: u8,
+    /// Previous tick's `action_a` state for rising-edge chest interaction detection.
+    pub prev_action_a: bool,
     /// Remaining ticks of a 0-heart death/respawn pause (`0` = alive).
     pub death_timer: u8,
     /// Last verified dry walkable ground position for pit/water hazard recovery.
@@ -180,6 +190,9 @@ impl LinkState {
             drown_timer: 0,
             wading: false,
             in_tall_grass: false,
+            pushing: false,
+            push_block_timer: 0,
+            prev_action_a: false,
             death_timer: 0,
             last_safe_pos: pos,
             respawn_pos: pos,
@@ -647,6 +660,8 @@ impl LinkState {
 
         if dx == 0 && dy == 0 {
             self.moving = false;
+            self.pushing = false;
+            self.push_block_timer = 0;
             self.ledge_push_timer = 0;
             self.update_ground_hazards(world, data);
             return;
@@ -693,6 +708,7 @@ impl LinkState {
 
         // Move X axis with corner-nudge assist and ROM cliff-ledge hopping (`05:4717`).
         let mut pushed_ledge = false;
+        let mut pushed_wall = false;
         if dx != 0 {
             let next_x = self.pos.x_subpx + dx * speed;
             if !collides_link_world(next_x, self.pos.y_subpx, world) {
@@ -720,6 +736,8 @@ impl LinkState {
                         && !collides_link_world(self.pos.x_subpx, self.pos.y_subpx + nudge, world)
                     {
                         self.pos.y_subpx += nudge;
+                    } else {
+                        pushed_wall = true;
                     }
                 }
             }
@@ -753,10 +771,13 @@ impl LinkState {
                         && !collides_link_world(self.pos.x_subpx + nudge, self.pos.y_subpx, world)
                     {
                         self.pos.x_subpx += nudge;
+                    } else {
+                        pushed_wall = true;
                     }
                 }
             }
         }
+        self.pushing = pushed_wall && !self.shield_active;
         if !pushed_ledge {
             self.ledge_push_timer = 0;
         }
@@ -865,22 +886,32 @@ fn try_cliff_ledge_hop(
 ) -> Option<(i32, i32)> {
     let cx = pos.pixel_x();
     let cy = pos.pixel_y();
-    // Exact `05:4771` `(dx, dy)` probe offsets for Up, Right, Down, Left.
-    let (pdx, pdy, step_x, step_y) = match push_dir {
-        Facing::Up => (0, -6, 0, -1),
-        Facing::Right => (4, 0, 1, 0),
-        Facing::Down => (0, 8, 0, 1),
-        Facing::Left => (-5, 0, -1, 0),
+    // Exact `05:4771` `(dx, dy)` probe offsets for Up, Right, Down, Left, with a 1-pixel subpixel
+    // tolerance fallback so subpixel stop positions (e.g. Left `cx - 5` vs `cx - 6`) never miss.
+    let (probes, step_x, step_y): ([(i32, i32); 2], i32, i32) = match push_dir {
+        Facing::Up => ([(0, -6), (0, -7)], 0, -1),
+        Facing::Right => ([(4, 0), (5, 0)], 1, 0),
+        Facing::Down => ([(0, 8), (0, 9)], 0, 1),
+        Facing::Left => ([(-5, 0), (-6, 0)], -1, 0),
     };
-    let px = cx + pdx;
-    let py = cy + pdy;
-    let col_type = world.collision_type_at_world_px(px, py);
-    let (_, _, _, tid) = world.tile_at_world_px(px, py)?;
-    if data.cliff_ledge_direction(col_type, tid) != Some(push_dir) {
+    let mut matched = false;
+    for (pdx, pdy) in probes {
+        let px = cx + pdx;
+        let py = cy + pdy;
+        let col_type = world.collision_type_at_world_px(px, py);
+        if let Some((_, _, _, tid)) = world.tile_at_world_px(px, py) {
+            if data.cliff_ledge_direction(col_type, tid) == Some(push_dir) {
+                matched = true;
+                break;
+            }
+        }
+    }
+    if !matched {
         return None;
     }
-    // Scan 24, 32, or 40 px ahead for the first open dry landing spot past the cliff wall.
-    for dist_px in [26i32, 34, 42] {
+    // Scan 20, 26, 34, or 42 px ahead for the first open dry landing spot past the cliff wall
+    // (20 px cleanly clears half-tile ledges like `0x25` `col = 0x0A` without overshooting).
+    for dist_px in [20i32, 26, 34, 42] {
         let land_x = pos.x_subpx + ((step_x * dist_px) << 8);
         let land_y = pos.y_subpx + ((step_y * dist_px) << 8);
         let lx = land_x >> 8;

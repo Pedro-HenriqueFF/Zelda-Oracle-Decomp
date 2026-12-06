@@ -6,7 +6,10 @@
 
 use std::path::PathBuf;
 
-use oracle_render::{apply_tile_replacement, resolve_entity_sprite_frame, EntityDrawInfo};
+use oracle_render::{
+    apply_tile_replacement, build_debug_sandbox_layout, resolve_entity_sprite_frame,
+    DebugSandboxKind, EntityDrawInfo,
+};
 use oracle_rom::sprites::Facing;
 use oracle_rom::tiles_breakable::{load_breakable_tile_rules, WOODEN_SWORD_WEAPON_MASK};
 use oracle_rom::world_data::{
@@ -103,16 +106,84 @@ fn resolves_authentic_rom_sprites_for_all_vertical_slice_entities_in_both_roms()
 }
 
 #[test]
-fn knockback_flash_tint_alternates_cleanly() {
-    let mut info = draw_info(EntityKind::Enemy, ENEMY_OCTOROK, 0, 0, Facing::Down);
-    assert_eq!(info.flash_tint(), [1.0, 1.0, 1.0, 1.0]);
+fn authentic_gbc_hit_flash_cycles_obj_palette_in_both_roms() {
+    for rom in load_both_roms() {
+        let mut info = draw_info(EntityKind::Enemy, ENEMY_OCTOROK, 0, 0, Facing::Down);
+        // Authentic GBC hit-flash never uses a multiplicative red tint overlay.
+        assert_eq!(info.flash_tint(), [1.0, 1.0, 1.0, 1.0]);
+        assert!(!info.is_hit_flashing());
 
-    info.invuln_timer = 16;
-    let t_even = info.flash_tint();
-    info.invuln_timer = 14;
-    let t_odd = info.flash_tint();
-    assert_ne!(t_even, [1.0, 1.0, 1.0, 1.0]);
-    assert_ne!(t_even, t_odd);
+        let normal_frame =
+            resolve_entity_sprite_frame(&rom, &info).expect("normal Octorok sprite");
+
+        // Exact 4-tick cadence (`bit 2, wFrameCounter` at `00:2EC5` S / `00:2EE4` A).
+        info.invuln_timer = 12; // bit 2 set -> flash active (`OBJ[5]`)
+        assert!(info.is_hit_flashing());
+        assert_eq!(info.flash_tint(), [1.0, 1.0, 1.0, 1.0]);
+        let flash_frame =
+            resolve_entity_sprite_frame(&rom, &info).expect("hit-flash Octorok sprite");
+
+        assert_eq!(normal_frame.width, flash_frame.width);
+        assert_eq!(normal_frame.height, flash_frame.height);
+        assert_ne!(
+            normal_frame.rgba, flash_frame.rgba,
+            "{}: GBC OBJ[5] hit-flash must remap sprite palette pixels",
+            rom.game_id()
+        );
+
+        info.invuln_timer = 8; // bit 2 clear -> normal palette
+        assert!(!info.is_hit_flashing());
+    }
+}
+
+#[test]
+fn debug_mechanics_sandbox_renders_real_rom_tiles_in_both_roms() {
+    for rom in load_both_roms() {
+        for (kind, group, sample_room) in [
+            (
+                DebugSandboxKind::Overworld,
+                0u8,
+                if rom.game_id() == oracle_rom::GameId::Seasons {
+                    0xE8u8
+                } else {
+                    0x77u8
+                },
+            ),
+            (
+                DebugSandboxKind::Dungeon,
+                4u8,
+                if rom.game_id() == oracle_rom::GameId::Seasons {
+                    0x0Eu8
+                } else {
+                    0x1Au8
+                },
+            ),
+        ] {
+            let raw_ts = load_room_tileset_id(&rom, group, sample_room).unwrap();
+            let tileset = load_tileset(&rom, raw_ts, 0).unwrap();
+            let layout = build_debug_sandbox_layout(rom.game_id(), kind);
+            let (w, h, rgba) = render_room_rgba(&tileset, &layout);
+            assert_eq!(w as usize, layout.width * 16);
+            assert_eq!(h as usize, layout.height * 16);
+            assert_eq!(rgba.len(), (w * h * 4) as usize);
+            if kind == DebugSandboxKind::Dungeon {
+                assert!(layout.tiles.contains(&0x1D), "pushable block present");
+                assert!(layout.tiles.contains(&0x0C), "floor switch present");
+                assert!(layout.tiles.contains(&0xF1), "treasure chest present");
+                assert!(layout.tiles.contains(&0x70), "locked door present");
+                let (shallow, deep) = if rom.game_id() == oracle_rom::GameId::Seasons {
+                    (0xFAu8, 0xFDu8)
+                } else {
+                    (0xF9u8, 0xFAu8)
+                };
+                assert!(layout.tiles.contains(&0x08), "unlit torch present");
+                assert!(layout.tiles.contains(&0x09), "lit torch present");
+                assert!(layout.tiles.contains(&shallow), "dungeon shallow water present");
+                assert!(layout.tiles.contains(&deep), "deep water present");
+                assert!(layout.tiles.contains(&0xF4), "pit present");
+            }
+        }
+    }
 }
 
 #[test]

@@ -50,13 +50,19 @@
     - Up: `1A:4400`, `1A:4440`; Right: `1A:4500`, `1A:4540`; Down: `1A:4480`, `1A:44C0`; Left: `1A:4080`, `1A:40C0`.
   - **Raised Wooden Shield** (`06:5889` step 0, `06:590D` step 1; `oam = 00` unflipped for all 4 directions):
     - Up: `1A:4600`, `1A:4640`; Right: `1A:4780`, `1A:47C0`; Down: `1A:4680`, `1A:46C0`; Left: `1A:4700`, `1A:4740`.
+- **Link Wall/Block Push Sprites (`06:5739` S / `06:59B1` A, identical in both ROMs):**
+  - Step 0 (`0x64..0x67`): Up `1A:4A00` (`00`), Right `1A:4B00` (`01` H-flip), Down `1A:4AA0` (`04` 8×16 H-mirrored), Left `1A:4B00` (`00`).
+  - Step 1 (`0x90..0x93`): Up `1A:4A40` (`00`), Right `1A:4B40` (`01` H-flip), Down `1A:4AC0` (`04` 8×16 H-mirrored), Left `1A:4B40` (`00`).
+- **Authentic GBC Hit-Flash Palette Cycling (Link & Enemies):**
+  - **Link (`05:4237..05:4255` S / `05:4279..05:4297` A):** While `$D02B` (`invincibilityCounter`) > 0, checks `bit 2, ($CC00)` (`wFrameCounter`, 4-tick cadence); when clear, writes `$0D` (`OBJ[5]`) to `$D01C` (`oamFlags`), otherwise restores `$D01B` (`oamFlagsBackup`).
+  - **Enemies (`00:2EB2..00:2EE7` S / `00:2ED1..00:2F06` A):** While `$DxAB` (`invincibilityCounter`) > 0, checks `bit 2, ($CC00)`; when clear, sets `$Dx9C` palette bits to `OBJ[5]` (or `OBJ[2]` if `$Dx9B & 0x07 == 5`), otherwise restores `$Dx9B` (`oamFlagsBackup`).
 - **Cliff-Ledge Jump Tables & Physics (`05:4717`, `05:4771` probe offsets, `05:7C9A` S / `05:7D09` A):**
   - 6-entry pointer table indexed by `collision_type` (`0..=5`) -> `(tile_id, angle)` pairs (`0x00=Up, 0x08=Right, 0x10=Down, 0x18=Left`), plus Seasons `0xDD` (`05:473E`).
   - `05:4771` probe offsets `(dy, dx)`: Up `(-6,0)`, Right `(0,+4)`, Down `(+8,0)`, Left `(0,-5)`.
   - Jump physics (`05:6DF0` + `05:5A3B` + `00:1F04`): `speedZ = -$180` (`+1.5 px/tick`), gravity `$20` (`0.125 px/tick²`, 24-tick airborne arc, peak `z = 9 px`), jump SFX `0x53`, ground shadow OAM drawn at `(x, y)` while `z > 0`.
   - Jump poses (`Anim 0x18`, `06:5CD6`: `09 d8, 09 dc, 06 e0` -> `06:59C1..06:59E4` S / `06:5C39..06:5C5C` A, 3-frame front-flip): `1A:4C00`, `1A:4C20`, `1A:4C40`, `1A:4C60`, `1A:4CA0` with `12:4000..12:4035` OAM layouts (`00`=normal, `01`=H-flip, `02`=V-flip, `03`=HV-flip, `04`=8×16 H-mirrored, `05`=8×16 H-mirrored + V-flip). (`Anim 0x19`, `1A:58C0/5900`, is Roc's Cape glide.)
 - **Tile Hazards, Pit Suction & Drowning (`05:7BAD` S / `05:7C6E` A `hazardCollisionTable`, `05:4275`, `05:5DD9`, `05:4EDC`):**
-  - Per-`collision_type` (`0..=5`) `(tile_id, hazard_id)` tables: `0x01`/`0x02` = Pit, `0x05` = Tall Grass (`0xF8`/`0xF9` S, `0xF8` A), `0x06` = Shallow Water / Puddle (`0xD0` in both ROMs), `0x11`/`0x07`/`0x17` = Deep Water (`0xFA..=0xFD` S, `0xF9`/`0xFA`/`0xFE`/`0xFF` A).
+  - Per-`collision_type` (`0..=5`) `(tile_id, hazard_id)` tables: `0x01`/`0x02` = Pit, `0x05` = Tall Grass (`0xF8`/`0xF9` S, `0xF8` A), `0x06` = Stairs (`0xD0` overworld, `0x50..0x53` dungeon), `0x11` = Shallow / Wading Water (`0xFA`/`0xFB`/`0xFC` S, `0xF9` A), `0x07`/`0x17` = Deep Water (`0xFD` S, `0xFA`/`0xFC`/`0xFE`/`0xFF` A).
   - **Pit-Center Suction (`05:5DD9..05:5E25`, `05:4327` `$CCAC = $80`):** Walk speed halved while over pits; every 4 ticks (`$CCB5`), phase 0 pulls Y ±1 px toward `((y+5)&~0xF)+8`, phase 1 pulls X ±1 px toward `(x&~0xF)+8` (doubling pull cadence after 10 ticks so pit seams cannot be crossed on foot); once `(x%16)` and `(y%16)` are in `7..=9`, snaps to tile center (`05:4F11`) and triggers `Anim 0x0D` (`06:5C59`: `16 + 10 + 10 = 36` ticks -> `1A:4100`, `1A:4140` centered, `1A:4160` centered, SFX `0x65`), then deals ½ heart (`2` quarter-hearts, `05:4F82`), `60`-tick (`0x3C`) invuln (`05:4F90`), and respawns at `last_safe_pos`.
   - **Deep-Water Drowning (`05:436A`, `05:57D9`, `05:4F07`, `06:5C40`):** Walkable `$DB00 = 0x10` triggers 28-tick drowning splash (`1A:4F40`/`1A:4F60`, 8×16 H-mirrored `oam=0x12`), ½ heart damage, `60`-tick invuln, and respawn on last safe dry tile.
   - **Shallow-Water Wading (`hazard == 0x06`, `0xD0`) & Tall Grass (`hazard == 0x05`, `0xF8`/`0xF9`):** Distinct foot overlays (blue water ripples vs green grass rustle).
@@ -66,6 +72,11 @@
 
 ## 4. Entities, Stats, Drops, Breakable Tiles & Metasprites
 - **Room Objects:** Seasons `11:5B3B` (data bank `0x11`); Ages `15:432B` (data bank `0x12`).
-- **`$F6` Random Enemy Placement (`10:608A`, `10:6127`):** Requires `col == 0x00` and excludes hazard tiles for land enemies; water-native enemies (`0x08` River Zora, `0x2D` Water Tektite, `0x35` Cheep-Cheep) spawn on water tiles (`>= 0xFA`).
+- **`$F6` Random Enemy Placement (`10:607B`, `10:608A`, `10:6127`) & `$F7` Exact Placement (`11:5A37` S / `12:572D` A):**
+  - `$F6` checks `flags & 0x04` (`10:607D`) for flying/collision-ignoring enemies; otherwise requires `$CE00 == 0x00` strictly and excludes `10:6127` hazard tiles (`>= 0xF3`, dungeon `0xD0`/`0x44..0x45`/`0x59..0x5F`) and cliff-ledge tiles. Water-native enemies (`0x08` River Zora, `0x2D` Water Tektite, `0x35` Cheep-Cheep) spawn on water tiles (`>= 0xFA`).
+  - `$F7` places exact `(y, x)` spawns; ground enemies with `flags & 0x04 == 0` are audited against `$CE00 == 0x00` and nudged to the nearest valid adjacent walkable tile if a seasonal/coastal cliff overlaps them.
+- **Persistent Room Flags (`wRoomFlags`) & Interactive Dungeon Metatiles:**
+  - `getThisRoomFlags` (`00:1956` S / `00:197D` A) indexes 4 canonical 256-byte WRAM pages (`$C700..$CAFF`, 1,024 bytes) via `00:09A8` (S: `[C7, C8, C8, C8, C9, CA, C9, CA]`) and `00:09CC` (A: `[C7, C8, C7, C8, C9, CA, C9, CA]`). Bits: `0..3` = unlocked doors (U/R/D/L), `4` = visited, `5` = chest/item, `6` = keyblock/switch, `7` = room event (`$F4`/`$F5`).
+  - Verified interactive metatile IDs in both ROMs (e.g., Seasons D1 `g4 r0A/0E/10/16`, Ages D1 `g4 r19/1A/1C/1D`): Pushable Blocks `0x18..=0x1D` (`0x18`=U, `0x19`=R, `0x1A`=D, `0x1B`=L, `0x1C`/`0x1D`=omni), Keyblock `0x1E`, Locked Doors `0x70..=0x73` (U/R/D/L), Floor Switches `0x0C` (unpressed) -> `0x0B` (pressed), Torches `0x08` (unlit) -> `0x09` (lit), Treasure Chests `0xF1` (closed) -> `0xF0` (open).
 - **Bank `3F` Enemy Stats, Drops & Pickups:** All table addresses live in `crates/oracle-rom/src/tables.rs` (`SEASONS_TABLES` & `AGES_TABLES`) and are verified by 53 E2E ROM tests (`crates/oracle-rom/tests/e2e_rom.rs`).
 - **Gameplay Common Particles (`Interaction 0x00..=0x0F`, cut-bush leaves):** Loaded from `gfxHeaderComp[0x83]` (`02:512F` S / `02:5164` A) into VRAM Bank 1 `$8000..=$84DF` (78 tiles).

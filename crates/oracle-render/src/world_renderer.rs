@@ -141,7 +141,219 @@ pub struct LinkDrawInfo {
     pub drown_splash_frame: Option<usize>,
     pub wading: bool,
     pub in_tall_grass: bool,
+    pub pushing: bool,
     pub death_timer: u8,
+}
+
+/// Link directional sprite textures for a single GBC OBJ palette slot (`OBJ[0]` normal green tunic
+/// or `OBJ[5]` authentic hit-flash palette per `05:424d` S / `05:428f` A).
+struct LinkPaletteSetBgs {
+    walk_bgs: [[wgpu::BindGroup; 2]; 4],
+    push_bgs: [[wgpu::BindGroup; 2]; 4],
+    shield_passive_bgs: [[wgpu::BindGroup; 2]; 4],
+    shield_walk_bgs: [[wgpu::BindGroup; 2]; 4],
+    jump_bgs: [[wgpu::BindGroup; 3]; 4],
+    swing_windup_bgs: [wgpu::BindGroup; 4],
+    swing_bgs: [wgpu::BindGroup; 4],
+}
+
+/// Preset for the F1 Dev Inspector Interactive Mechanics Debug Sandbox room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DebugSandboxKind {
+    /// `10x8` real ROM overworld tileset (`g0`): 4-dir cliff ledges, single & multi-tile pits,
+    /// tall grass, shallow water (`0xD0`), deep water (`0xFD`), cuttable bushes/grass/flowers.
+    Overworld,
+    /// `15x11` real ROM D1 dungeon tileset (`g4`): 4-dir cliff ledges, single & multi-tile pits,
+    /// shallow/deep water, pushable blocks (`0x1D`), floor switches (`0x0C`), treasure chest
+    /// (`0xF1`), locked door (`0x70`) & keyblock (`0x1E`), unlit/lit torches (`0x08`/`0x09`).
+    Dungeon,
+}
+
+/// Reserved room index for the primary F1 Mechanics Debug Sandbox room (`0xCC` = col 12, row 12,
+/// safely inside playable bounds `14×14` for Ages and `16×16` for Seasons).
+pub const DEBUG_SANDBOX_ROOM_ID: u8 = 0xCC;
+/// Adjacent east room (`0xCD` = col 13, row 12) used for the 2-room Overworld Mechanics Sandbox.
+pub const DEBUG_SANDBOX_ROOM_ID_EAST: u8 = 0xCD;
+
+/// Builds the east room (`0xCD`) of the 2-room Overworld Mechanics Sandbox: single pit, 2-tile
+/// pit gap, and shallow/deep water — all surrounded on all 4 sides by walkable grass!
+pub fn build_overworld_sandbox_east_layout(game: GameId) -> RoomLayout {
+    // Textured walkable grass: `0x04` in Seasons (`rE8`), `0x3A` in Ages (`r77`).
+    let grass = match game {
+        GameId::Seasons => 0x04,
+        GameId::Ages => 0x3A,
+    };
+    let mut tiles = vec![grass; 10 * 8];
+    let mut set = |c: usize, r: usize, tid: u8| {
+        if c < 10 && r < 8 {
+            tiles[r * 10 + c] = tid;
+        }
+    };
+    // Single pit (`0xF3`) surrounded on all 4 sides by walkable grass.
+    set(2, 2, 0xF3);
+    // 2-tile pit gap (`0xF3, 0xF3`) surrounded on all 4 sides by walkable grass.
+    set(2, 5, 0xF3);
+    set(3, 5, 0xF3);
+
+    // Shallow wading water (`0xFA` S / `0xF9` A, `hazard = 0x11`) & walkable deep water
+    // (`0xFD` S / `0xFA` A, `col = 0x10`, `hazard = 0x07` — triggers drowning splash!).
+    let (shallow_water, deep_water) = match game {
+        GameId::Seasons => (0xFA, 0xFD),
+        GameId::Ages => (0xF9, 0xFA),
+    };
+    set(6, 1, shallow_water);
+    set(7, 1, shallow_water);
+    set(6, 2, deep_water);
+    set(7, 2, deep_water);
+
+    RoomLayout {
+        width: 10,
+        height: 8,
+        tiles,
+    }
+}
+
+/// Render descriptor for an actively sliding 16×16 pushable block (`1 px/tick` glide).
+#[derive(Debug, Clone, Copy)]
+pub struct SlidingBlockDrawInfo {
+    pub room_id: u8,
+    pub tile_id: u8,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Builds a deterministic real-ROM-metatile layout for the F1 Interactive Mechanics Debug Sandbox.
+pub fn build_debug_sandbox_layout(game: GameId, kind: DebugSandboxKind) -> RoomLayout {
+    match kind {
+        DebugSandboxKind::Overworld => {
+            // West room (`0xCC`): cuttable bushes, flowers, tall grass, and 4-direction cliff
+            // ledges spaced cleanly with open walkable grass on all 4 sides.
+            // (Pits, water, and combat arena live in the adjacent east room `0xCD`!)
+            let grass = match game {
+                GameId::Seasons => 0x04,
+                GameId::Ages => 0x3A,
+            };
+            let mut tiles = vec![grass; 10 * 8];
+            let mut set = |c: usize, r: usize, tid: u8| {
+                if c < 10 && r < 8 {
+                    tiles[r * 10 + c] = tid;
+                }
+            };
+            // Cuttable bushes, flower bushes, and tall grass — visually verified directly from
+            // `seasons_ow` (`ts=0x00`) & `ages_ow` (`ts=0x04`) and Bank `06` `WOODEN_SWORD_WEAPON_MASK`:
+            // - Seasons: `0xC4` (green bush -> `0x04`), `0xC3` (pink cuttable flower bush -> `0x04`),
+            //   `0xC8` (berry bush -> `0x04`), `0xF8` (tall grass -> `0x04`).
+            // - Ages: `0xC5` (green bush -> `0x3A`), `0xF8` (tall grass -> `0x3A`).
+            match game {
+                GameId::Seasons => {
+                    set(1, 1, 0xC4);
+                    set(2, 1, 0xC4);
+                    set(3, 1, 0xC3); // Pink cuttable flower bush (`wmask=0xB1B6`, `repl=0x04`)
+                    set(4, 1, 0xC8); // Berry/flower bush (`wmask=0x30F6`, `repl=0x04`)
+                }
+                GameId::Ages => {
+                    set(1, 1, 0xC5);
+                    set(2, 1, 0xC5);
+                    set(3, 1, 0xC5);
+                    set(4, 1, 0xC5);
+                }
+            }
+            set(5, 1, 0xF8);
+            set(6, 1, 0xF8);
+            set(7, 1, 0xF8);
+            set(5, 2, 0xF8);
+            set(6, 2, 0xF8);
+            set(7, 2, 0xF8);
+
+            // Bank `05` cliff ledges (`05:7C9A` S / `05:7D09` A) with wide-open approach & landing
+            // tiles on all 4 sides. (Ages `col_type 0` has Down `0x64`, Left `0x0A`, Right `0x0B`.)
+            match game {
+                GameId::Seasons => {
+                    set(2, 4, 0x2A); // Up ledge
+                    set(4, 4, 0x54); // Down ledge
+                    set(6, 4, 0x25); // Left ledge
+                    set(8, 4, 0x26); // Right ledge
+                }
+                GameId::Ages => {
+                    set(4, 4, 0x64); // Down ledge
+                    set(6, 4, 0x0A); // Left ledge
+                    set(8, 4, 0x0B); // Right ledge
+                }
+            }
+
+            RoomLayout {
+                width: 10,
+                height: 8,
+                tiles,
+            }
+        }
+        DebugSandboxKind::Dungeon => {
+            let mut tiles = vec![0xA0u8; 15 * 11];
+            let mut set = |c: usize, r: usize, tid: u8| {
+                if c < 15 && r < 11 {
+                    tiles[r * 15 + c] = tid;
+                }
+            };
+            // Perimeter dungeon walls with Locked Door Up (`0x70`) at top center `(7, 0)`.
+            for c in 0..15 {
+                set(c, 0, 0xB0);
+                set(c, 10, 0xB2);
+            }
+            for r in 0..11 {
+                set(0, r, 0xB3);
+                set(14, r, 0xB1);
+            }
+            set(0, 0, 0xB8);
+            set(14, 0, 0xB9);
+            set(0, 10, 0xBA);
+            set(14, 10, 0xBB);
+            set(7, 0, 0x70); // Locked Door Up
+
+            // Left zone: 4-direction cliff ledges (`0xB2` Up, `0xB0` Down, `0xB1` Left, `0xB3` Right)
+            // spaced with open walkable floor behind AND ahead of each ledge!
+            set(2, 2, 0xB2); // Approach from (2, 3), jump Up -> (2, 1)
+            set(4, 2, 0xB0); // Approach from (4, 1), jump Down -> (4, 3)
+            set(2, 4, 0xB1); // Approach from (3, 4), jump Left -> (1, 4)
+            set(4, 4, 0xB3); // Approach from (3, 4), jump Right -> (5, 4)
+
+            // Single pit (`0xF4`) & 3-tile multi-pit (`0xF4`).
+            set(2, 6, 0xF4);
+            set(2, 8, 0xF4);
+            set(3, 8, 0xF4);
+            set(4, 8, 0xF4);
+
+            // Authentic dungeon shallow water (`0xFA` S / `0xF9` A, `hazard = 0x11`) and walkable
+            // deep water (`0xFD` S / `0xFA` A, `col = 0x10`, `hazard = 0x07`).
+            let (shallow_water, deep_water) = match game {
+                GameId::Seasons => (0xFA, 0xFD),
+                GameId::Ages => (0xF9, 0xFA),
+            };
+            set(5, 2, shallow_water);
+            set(5, 3, shallow_water);
+            set(6, 2, deep_water);
+            set(6, 3, deep_water);
+
+            // Center zone: Treasure Chest (`0xF1`), Keyblock (`0x1E`), Pushable Blocks (`0x1D`),
+            // and Floor Switches (`0x0C`).
+            set(7, 2, 0xF1); // Closed Treasure Chest (grants Key + 20 Rupees)
+            set(8, 2, 0x1E); // Keyblock (unlocks with Small Key)
+            set(7, 5, 0x1D); // Omni-pushable block next to Floor Switch
+            set(8, 5, 0x0C); // Floor Switch (press by walking or pushing block onto it)
+            set(6, 7, 0x1D); // Second pushable block
+            set(8, 7, 0x0C); // Second Floor Switch
+
+            // Right zone: Unlit Torches (`0x08`, strike to ignite) & Lit Torch (`0x09`).
+            set(11, 2, 0x08);
+            set(12, 2, 0x08);
+            set(11, 4, 0x09);
+
+            RoomLayout {
+                width: 15,
+                height: 11,
+                tiles,
+            }
+        }
+    }
 }
 
 /// Summary of the currently visible chunk window for the F1 Dev Inspector.
@@ -153,21 +365,16 @@ pub struct FrameStats {
     pub cached_entity_sprites: usize,
 }
 
-/// Link's GPU sprite textures (walk, passive/raised shield, jump, pit-fall, drown splash,
-/// ground shadow, wading ripples, sword-swing body poses, and 8 Wooden Sword orientations).
+/// Link's GPU sprite textures (normal `OBJ[0]` & hit-flash `OBJ[5]` directional sets, pit-fall,
+/// drown splash, ground shadow, wading ripples, grass rustle, and 8 Wooden Sword orientations).
 struct LinkGpuSprites {
     _textures: Vec<wgpu::Texture>,
-    walk_bgs: [[wgpu::BindGroup; 2]; 4],
-    shield_passive_bgs: [[wgpu::BindGroup; 2]; 4],
-    shield_walk_bgs: [[wgpu::BindGroup; 2]; 4],
-    jump_bgs: [[wgpu::BindGroup; 3]; 4],
+    pal_sets: [LinkPaletteSetBgs; 2],
     pit_fall_bgs: [wgpu::BindGroup; 3],
     water_splash_bgs: [wgpu::BindGroup; 2],
     shadow_bg: wgpu::BindGroup,
     ripple_bgs: [wgpu::BindGroup; 2],
     grass_bgs: [wgpu::BindGroup; 2],
-    swing_windup_bgs: [wgpu::BindGroup; 4],
-    swing_bgs: [wgpu::BindGroup; 4],
     sword_bgs: [wgpu::BindGroup; 8],
     body_ubuf: wgpu::Buffer,
     body_ubg: wgpu::BindGroup,
@@ -198,6 +405,8 @@ pub struct WorldRenderer {
     entity_sprites: EntitySpriteCache,
     entity_quad_pool: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     cave_entity_quad_pool: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    sliding_tile_cache: HashMap<(GameId, u8, u8), (wgpu::Texture, wgpu::BindGroup)>,
+    sliding_quad_pool: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
 }
 
 impl WorldRenderer {
@@ -323,6 +532,8 @@ impl WorldRenderer {
             entity_sprites: EntitySpriteCache::new(),
             entity_quad_pool: Vec::new(),
             cave_entity_quad_pool: Vec::new(),
+            sliding_tile_cache: HashMap::new(),
+            sliding_quad_pool: Vec::new(),
         }
     }
 
@@ -499,63 +710,77 @@ impl WorldRenderer {
         if self.link_sprites.contains_key(&rom.game_id()) {
             return Ok(());
         }
-        let decoded = LinkSprites::load_from_rom(rom, 0)?;
-        let mut textures = Vec::with_capacity(24);
+        let decoded_normal = LinkSprites::load_from_rom(rom, 0)?;
+        let decoded_flash = LinkSprites::load_from_rom(
+            rom,
+            oracle_rom::sprites::LINK_HIT_FLASH_PALETTE_SLOT,
+        )?;
+        let mut textures = Vec::with_capacity(96);
 
-        let mut walk_vec = Vec::with_capacity(4);
-        for dir_frames in &decoded.walk {
-            let mut pair = Vec::with_capacity(2);
-            for rgba in dir_frames {
+        let mut upload_pal_set = |decoded: &LinkSprites| -> LinkPaletteSetBgs {
+            let mut upload_dir2 = |src: &[[[u8; 16 * 16 * 4]; 2]; 4]| -> [[wgpu::BindGroup; 2]; 4] {
+                let mut outer = Vec::with_capacity(4);
+                for dir_frames in src {
+                    let mut pair = Vec::with_capacity(2);
+                    for rgba in dir_frames {
+                        let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+                        textures.push(tex);
+                        pair.push(bg);
+                    }
+                    outer.push(pair.try_into().ok().unwrap());
+                }
+                outer.try_into().ok().unwrap()
+            };
+            let walk_bgs = upload_dir2(&decoded.walk);
+            let push_bgs = upload_dir2(&decoded.push);
+            let shield_passive_bgs = upload_dir2(&decoded.shield_passive);
+            let shield_walk_bgs = upload_dir2(&decoded.shield_walk);
+
+            let mut jump_vec = Vec::with_capacity(4);
+            for dir_frames in &decoded.jump {
+                let mut triple = Vec::with_capacity(3);
+                for rgba in dir_frames {
+                    let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+                    textures.push(tex);
+                    triple.push(bg);
+                }
+                jump_vec.push(triple.try_into().ok().unwrap());
+            }
+            let jump_bgs: [[wgpu::BindGroup; 3]; 4] = jump_vec.try_into().ok().unwrap();
+
+            let mut windup_vec = Vec::with_capacity(4);
+            for rgba in &decoded.swing_windup {
                 let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
                 textures.push(tex);
-                pair.push(bg);
+                windup_vec.push(bg);
             }
-            let arr: [wgpu::BindGroup; 2] = pair.try_into().ok().unwrap();
-            walk_vec.push(arr);
-        }
-        let walk_bgs: [[wgpu::BindGroup; 2]; 4] = walk_vec.try_into().ok().unwrap();
+            let swing_windup_bgs: [wgpu::BindGroup; 4] = windup_vec.try_into().ok().unwrap();
 
-        let mut passive_vec = Vec::with_capacity(4);
-        for dir_frames in &decoded.shield_passive {
-            let mut pair = Vec::with_capacity(2);
-            for rgba in dir_frames {
+            let mut swing_vec = Vec::with_capacity(4);
+            for rgba in &decoded.swing_pose {
                 let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
                 textures.push(tex);
-                pair.push(bg);
+                swing_vec.push(bg);
             }
-            let arr: [wgpu::BindGroup; 2] = pair.try_into().ok().unwrap();
-            passive_vec.push(arr);
-        }
-        let shield_passive_bgs: [[wgpu::BindGroup; 2]; 4] = passive_vec.try_into().ok().unwrap();
+            let swing_bgs: [wgpu::BindGroup; 4] = swing_vec.try_into().ok().unwrap();
 
-        let mut shield_vec = Vec::with_capacity(4);
-        for dir_frames in &decoded.shield_walk {
-            let mut pair = Vec::with_capacity(2);
-            for rgba in dir_frames {
-                let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
-                textures.push(tex);
-                pair.push(bg);
+            LinkPaletteSetBgs {
+                walk_bgs,
+                push_bgs,
+                shield_passive_bgs,
+                shield_walk_bgs,
+                jump_bgs,
+                swing_windup_bgs,
+                swing_bgs,
             }
-            let arr: [wgpu::BindGroup; 2] = pair.try_into().ok().unwrap();
-            shield_vec.push(arr);
-        }
-        let shield_walk_bgs: [[wgpu::BindGroup; 2]; 4] = shield_vec.try_into().ok().unwrap();
+        };
 
-        let mut jump_vec = Vec::with_capacity(4);
-        for dir_frames in &decoded.jump {
-            let mut triple = Vec::with_capacity(3);
-            for rgba in dir_frames {
-                let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
-                textures.push(tex);
-                triple.push(bg);
-            }
-            let arr: [wgpu::BindGroup; 3] = triple.try_into().ok().unwrap();
-            jump_vec.push(arr);
-        }
-        let jump_bgs: [[wgpu::BindGroup; 3]; 4] = jump_vec.try_into().ok().unwrap();
+        let pal_normal = upload_pal_set(&decoded_normal);
+        let pal_flash = upload_pal_set(&decoded_flash);
+        let pal_sets = [pal_normal, pal_flash];
 
         let mut pit_vec = Vec::with_capacity(3);
-        for rgba in &decoded.pit_fall {
+        for rgba in &decoded_normal.pit_fall {
             let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
             textures.push(tex);
             pit_vec.push(bg);
@@ -563,7 +788,7 @@ impl WorldRenderer {
         let pit_fall_bgs: [wgpu::BindGroup; 3] = pit_vec.try_into().ok().unwrap();
 
         let mut splash_vec = Vec::with_capacity(2);
-        for rgba in &decoded.water_splash {
+        for rgba in &decoded_normal.water_splash {
             let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
             textures.push(tex);
             splash_vec.push(bg);
@@ -592,24 +817,8 @@ impl WorldRenderer {
         }
         let grass_bgs: [wgpu::BindGroup; 2] = grass_vec.try_into().ok().unwrap();
 
-        let mut windup_vec = Vec::with_capacity(4);
-        for rgba in &decoded.swing_windup {
-            let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
-            textures.push(tex);
-            windup_vec.push(bg);
-        }
-        let swing_windup_bgs: [wgpu::BindGroup; 4] = windup_vec.try_into().ok().unwrap();
-
-        let mut swing_vec = Vec::with_capacity(4);
-        for rgba in &decoded.swing_pose {
-            let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
-            textures.push(tex);
-            swing_vec.push(bg);
-        }
-        let swing_bgs: [wgpu::BindGroup; 4] = swing_vec.try_into().ok().unwrap();
-
         let mut sword_vec = Vec::with_capacity(8);
-        for rgba in &decoded.sword_blades {
+        for rgba in &decoded_normal.sword_blades {
             let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
             textures.push(tex);
             sword_vec.push(bg);
@@ -627,17 +836,12 @@ impl WorldRenderer {
             rom.game_id(),
             LinkGpuSprites {
                 _textures: textures,
-                walk_bgs,
-                shield_passive_bgs,
-                shield_walk_bgs,
-                jump_bgs,
+                pal_sets,
                 pit_fall_bgs,
                 water_splash_bgs,
                 shadow_bg,
                 ripple_bgs,
                 grass_bgs,
-                swing_windup_bgs,
-                swing_bgs,
                 sword_bgs,
                 body_ubuf,
                 body_ubg,
@@ -905,6 +1109,123 @@ impl WorldRenderer {
         Ok(())
     }
 
+    /// Synthesizes and uploads the toggleable F1 Interactive Mechanics Debug Sandbox room using
+    /// real ROM tilesets and metatiles for `rom` (`Seasons` or `Ages`), returning `(group, room_id)`.
+    pub fn load_debug_sandbox_room(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        rom: &OracleRom,
+        season: u8,
+        kind: DebugSandboxKind,
+    ) -> Result<(u8, u8), RomError> {
+        let (group, sample_room, use_season) = match (rom.game_id(), kind) {
+            (GameId::Seasons, DebugSandboxKind::Overworld) => (0u8, 0xE8u8, season),
+            (GameId::Ages, DebugSandboxKind::Overworld) => (0u8, 0x77u8, 0u8),
+            (GameId::Seasons, DebugSandboxKind::Dungeon) => (4u8, 0x0Eu8, 0u8),
+            (GameId::Ages, DebugSandboxKind::Dungeon) => (4u8, 0x1Au8, 0u8),
+        };
+        let raw_ts = load_room_tileset_id(rom, group, sample_room)?;
+        let ts_key = (rom.game_id(), raw_ts, use_season);
+        let base_ts = if let Some(cached) = self.tileset_cache.get(&ts_key) {
+            cached.clone()
+        } else {
+            let loaded = load_tileset(rom, raw_ts, use_season)?;
+            self.tileset_cache.insert(ts_key, loaded.clone());
+            loaded
+        };
+        let mut upload_sandbox_chunk = |room_id: u8, layout: RoomLayout| {
+            let (width_px, height_px, rgba) = render_room_rgba(&base_ts, &layout);
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("oracle-debug-sandbox-tex"),
+                size: wgpu::Extent3d {
+                    width: width_px,
+                    height: height_px,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(width_px * 4),
+                    rows_per_image: Some(height_px),
+                },
+                wgpu::Extent3d {
+                    width: width_px,
+                    height: height_px,
+                    depth_or_array_layers: 1,
+                },
+            );
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let tex_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("oracle-debug-sandbox-tex-bg"),
+                layout: &self.texture_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                ],
+            });
+            let (uniform_buffer, uniform_bind_group) = self.make_quad_ubuf(device);
+            let anim_state = base_ts
+                .animations
+                .iter()
+                .map(|ch| ChannelPlayback {
+                    frame_idx: 0,
+                    countdown: ch.frames.first().map_or(1, |f| f.duration.max(1)),
+                })
+                .collect();
+
+            let key = ChunkKey {
+                game: rom.game_id(),
+                group,
+                season: use_season,
+                room_id,
+            };
+            self.chunks.insert(
+                key,
+                GpuRoomChunk {
+                    tileset: base_ts.clone(),
+                    layout,
+                    warps: Vec::new(),
+                    width_px,
+                    height_px,
+                    texture,
+                    tex_bind_group,
+                    uniform_buffer,
+                    uniform_bind_group,
+                    anim_state,
+                },
+            );
+        };
+
+        let layout = build_debug_sandbox_layout(rom.game_id(), kind);
+        upload_sandbox_chunk(DEBUG_SANDBOX_ROOM_ID, layout);
+        if kind == DebugSandboxKind::Overworld {
+            let east_layout = build_overworld_sandbox_east_layout(rom.game_id());
+            upload_sandbox_chunk(DEBUG_SANDBOX_ROOM_ID_EAST, east_layout);
+        }
+        Ok((group, DEBUG_SANDBOX_ROOM_ID))
+    }
+
     pub fn tick_visible_animations(
         &mut self,
         queue: &wgpu::Queue,
@@ -969,6 +1290,7 @@ impl WorldRenderer {
         expand_borders: bool,
         link_draw: Option<LinkDrawInfo>,
         entities: &[EntityDrawInfo],
+        sliding_blocks: &[SlidingBlockDrawInfo],
     ) -> FrameStats {
         let region = region_for_group(rom.game_id(), group, season);
         let (room_w, room_h) = region.room_pixel_size();
@@ -1068,11 +1390,13 @@ impl WorldRenderer {
             .collect();
         draw_list.sort_by(|a, b| a.y.total_cmp(&b.y));
 
-        let mut ready_entities: Vec<(oracle_rom::metasprites::SpriteLookupKey, usize)> = Vec::new();
+        let mut ready_entities: Vec<(oracle_rom::metasprites::SpriteLookupKey, bool, usize)> =
+            Vec::new();
         for ent in &draw_list {
             let Some(key) = ent.sprite_key(rom.game_id()) else {
                 continue;
             };
+            let is_flash = ent.is_hit_flashing();
             let Some((ox, oy, sw, sh)) = self
                 .entity_sprites
                 .get_or_load(
@@ -1104,7 +1428,53 @@ impl WorldRenderer {
                 0,
                 bytemuck::bytes_of(&uniforms),
             );
-            ready_entities.push((key, quad_idx));
+            ready_entities.push((key, is_flash, quad_idx));
+        }
+
+        // Prepare any actively sliding 16x16 pushable blocks using the exact room tileset's metatile.
+        let mut ready_sliding: Vec<((GameId, u8, u8), usize)> = Vec::new();
+        for blk in sliding_blocks {
+            let ckey = ChunkKey {
+                game: rom.game_id(),
+                group,
+                season,
+                room_id: blk.room_id,
+            };
+            let Some(chunk) = self.chunks.get(&ckey) else {
+                continue;
+            };
+            let ts_raw = chunk.tileset.header.raw_id;
+            let skey = (rom.game_id(), ts_raw, blk.tile_id);
+            if !self.sliding_tile_cache.contains_key(&skey) {
+                let single = RoomLayout {
+                    width: 1,
+                    height: 1,
+                    tiles: vec![blk.tile_id],
+                };
+                let (_, _, rgba) = render_room_rgba(&chunk.tileset, &single);
+                if let Ok(arr) = <[u8; 16 * 16 * 4]>::try_from(rgba.as_slice()) {
+                    let pair = self.upload_sprite_tex(device, queue, &arr);
+                    self.sliding_tile_cache.insert(skey, pair);
+                }
+            }
+            let qidx = ready_sliding.len();
+            if qidx >= self.sliding_quad_pool.len() {
+                let pair = self.make_quad_ubuf(device);
+                self.sliding_quad_pool.push(pair);
+            }
+            let uniforms = QuadUniforms {
+                cam_min: [view_rect.min_x, view_rect.min_y],
+                cam_size,
+                room_origin: [blk.x, blk.y],
+                room_size: [16.0, 16.0],
+                tint: [1.0, 1.0, 1.0, 1.0],
+            };
+            queue.write_buffer(
+                &self.sliding_quad_pool[qidx].0,
+                0,
+                bytemuck::bytes_of(&uniforms),
+            );
+            ready_sliding.push((skey, qidx));
         }
 
         if let (Some(ld), Some(link_gpu)) = (link_draw, self.link_sprites.get(&rom.game_id())) {
@@ -1191,11 +1561,20 @@ impl WorldRenderer {
                 }
             }
 
+            // 2b. Draw smoothly sliding 16x16 pushable blocks above room floor
+            for &(skey, qidx) in &ready_sliding {
+                if let Some((_, bg)) = self.sliding_tile_cache.get(&skey) {
+                    pass.set_bind_group(0, &self.sliding_quad_pool[qidx].1, &[]);
+                    pass.set_bind_group(1, bg, &[]);
+                    pass.draw(0..6, 0..1);
+                }
+            }
+
             // 3. Draw live streamed ROM entity metasprites (enemies, projectiles, pickups, leaves)
             if !ready_entities.is_empty() {
                 pass.set_pipeline(&self.alpha_pipeline);
-                for &(key, quad_idx) in &ready_entities {
-                    if let Some(sprite) = self.entity_sprites.get_cached(&key) {
+                for &(key, is_flash, quad_idx) in &ready_entities {
+                    if let Some(sprite) = self.entity_sprites.get_cached_flash(&key, is_flash) {
                         pass.set_bind_group(0, &self.entity_quad_pool[quad_idx].1, &[]);
                         pass.set_bind_group(1, &sprite.tex_bind_group, &[]);
                         pass.draw(0..6, 0..1);
@@ -1323,12 +1702,13 @@ impl WorldRenderer {
             .collect();
         draw_list.sort_by(|a, b| a.y.total_cmp(&b.y));
 
-        let mut ready_cave_entities: Vec<(oracle_rom::metasprites::SpriteLookupKey, usize)> =
+        let mut ready_cave_entities: Vec<(oracle_rom::metasprites::SpriteLookupKey, bool, usize)> =
             Vec::new();
         for ent in &draw_list {
             let Some(skey) = ent.sprite_key(rom.game_id()) else {
                 continue;
             };
+            let is_flash = ent.is_hit_flashing();
             let Some((ox, oy, sw, sh)) = self
                 .entity_sprites
                 .get_or_load(
@@ -1360,7 +1740,7 @@ impl WorldRenderer {
                 0,
                 bytemuck::bytes_of(&uniforms),
             );
-            ready_cave_entities.push((skey, quad_idx));
+            ready_cave_entities.push((skey, is_flash, quad_idx));
         }
 
         let sword_vis = LinkSprites::sword_swing_visual(link_local.facing, link_local.sword_timer);
@@ -1431,8 +1811,8 @@ impl WorldRenderer {
 
         if !ready_cave_entities.is_empty() {
             pass.set_pipeline(&self.alpha_pipeline);
-            for &(skey, quad_idx) in &ready_cave_entities {
-                if let Some(sprite) = self.entity_sprites.get_cached(&skey) {
+            for &(skey, is_flash, quad_idx) in &ready_cave_entities {
+                if let Some(sprite) = self.entity_sprites.get_cached_flash(&skey, is_flash) {
                     pass.set_bind_group(0, &self.cave_entity_quad_pool[quad_idx].1, &[]);
                     pass.set_bind_group(1, &sprite.tex_bind_group, &[]);
                     pass.draw(0..6, 0..1);
@@ -1497,14 +1877,19 @@ fn select_link_body_bg(
     if let Some(sf) = ld.drown_splash_frame {
         return &link_gpu.water_splash_bgs[sf & 1];
     }
+    // Exact SM83 `05:4244..05:424d` S / `05:4286..05:428f` A hit-flash: swap to `OBJ[5]` every 4 ticks.
+    let flash_active = (ld.invuln_timer > 0 && (ld.invuln_timer & 4) != 0)
+        || (ld.death_timer > 0 && (ld.death_timer & 4) != 0);
+    let pal = &link_gpu.pal_sets[usize::from(flash_active)];
     let dir_idx = link_facing_index(ld);
     match sword_vis {
-        Some(sv) if sv.use_windup_pose => &link_gpu.swing_windup_bgs[dir_idx],
-        Some(_) => &link_gpu.swing_bgs[dir_idx],
-        None if ld.z > 0.5 => &link_gpu.jump_bgs[dir_idx][ld.jump_frame.min(2)],
-        None if ld.shield_active => &link_gpu.shield_walk_bgs[dir_idx][ld.walk_step & 1],
-        None if ld.has_shield => &link_gpu.shield_passive_bgs[dir_idx][ld.walk_step & 1],
-        None => &link_gpu.walk_bgs[dir_idx][ld.walk_step & 1],
+        Some(sv) if sv.use_windup_pose => &pal.swing_windup_bgs[dir_idx],
+        Some(_) => &pal.swing_bgs[dir_idx],
+        None if ld.z > 0.5 => &pal.jump_bgs[dir_idx][ld.jump_frame.min(2)],
+        None if ld.pushing => &pal.push_bgs[dir_idx][ld.walk_step & 1],
+        None if ld.shield_active => &pal.shield_walk_bgs[dir_idx][ld.walk_step & 1],
+        None if ld.has_shield => &pal.shield_passive_bgs[dir_idx][ld.walk_step & 1],
+        None => &pal.walk_bgs[dir_idx][ld.walk_step & 1],
     }
 }
 
@@ -1614,17 +1999,9 @@ fn compute_link_body_quad(
     let size = 16.0;
     let half = 8.0;
     let (bdx, bdy) = body_offset.unwrap_or((0.0, 0.0));
-    let tint = if ld.death_timer > 0 {
-        if (ld.death_timer & 2) != 0 {
-            [2.4, 0.45, 0.45, 0.95]
-        } else {
-            [1.6, 1.6, 1.6, 0.95]
-        }
-    } else if ld.invuln_timer > 0 && (ld.invuln_timer & 2) != 0 {
-        [2.2, 0.65, 0.65, 0.9]
-    } else {
-        [1.0, 1.0, 1.0, 1.0]
-    };
+    // Authentic GBC hit-flash cycles Link's OAM palette to `OBJ[5]` (`05:424d`) rather than using
+    // a multiplicative red tint overlay.
+    let tint = [1.0, 1.0, 1.0, 1.0];
     (
         QuadUniforms {
             cam_min,

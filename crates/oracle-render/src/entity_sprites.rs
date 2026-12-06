@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 
 use oracle_rom::metasprites::{
-    decode_object_sprite_frame, DecodedSpriteFrame, SpriteLookupKey,
+    decode_object_sprite_frame, decode_object_sprite_frame_hit_flash, DecodedSpriteFrame,
+    SpriteLookupKey,
 };
 use oracle_rom::objects::ObjectKind;
 use oracle_rom::sprites::Facing;
@@ -85,29 +86,33 @@ impl EntityDrawInfo {
         })
     }
 
-    /// Computes RGBA tint multiplier for knockback/invulnerability damage flashes.
+    /// Returns true on the authentic 4-tick GBC hit-flash palette-swap half-cycle
+    /// (`00:2EC5` S / `00:2EE4` A: `bit 2, wFrameCounter == 0` while `invincibilityCounter > 0`).
+    pub const fn is_hit_flashing(&self) -> bool {
+        self.invuln_timer > 0 && (self.invuln_timer & 4) != 0
+    }
+
+    /// Neutral RGBA multiplier — authentic hit-flash uses GBC `OBJ[5]`/`OBJ[2]` palette cycling
+    /// (`00:2EC9..00:2ED9` S / `00:2EE8..00:2EF8` A) rather than a multiplicative red tint.
     pub const fn flash_tint(&self) -> [f32; 4] {
-        if self.invuln_timer == 0 {
-            return [1.0, 1.0, 1.0, 1.0];
-        }
-        // Classic Capcom 2-tick alternating red/white hit flash!
-        if (self.invuln_timer & 2) != 0 {
-            [2.4, 0.55, 0.55, 1.0]
-        } else {
-            [1.9, 1.9, 1.9, 1.0]
-        }
+        [1.0, 1.0, 1.0, 1.0]
     }
 }
 
-/// Decodes an authentic ROM RGBA8 metasprite frame for `info` directly from `rom`.
-/// Falls back cleanly to `Interaction 0x00` cut-bush leaf frames for particle IDs whose bespoke
-/// interaction table has no OAM entry.
+/// Decodes an authentic ROM RGBA8 metasprite frame for `info` directly from `rom`, applying
+/// Capcom's exact GBC `OBJ[5]`/`OBJ[2]` hit-flash palette swap when `info.is_hit_flashing()`.
 pub fn resolve_entity_sprite_frame(
     rom: &OracleRom,
     info: &EntityDrawInfo,
 ) -> Option<DecodedSpriteFrame> {
     let key = info.sprite_key(rom.game_id())?;
-    if let Ok(frame) = decode_object_sprite_frame(rom, key) {
+    let hit_flash = info.is_hit_flashing();
+    let res = if hit_flash {
+        decode_object_sprite_frame_hit_flash(rom, key)
+    } else {
+        decode_object_sprite_frame(rom, key)
+    };
+    if let Ok(frame) = res {
         return Some(frame);
     }
     if info.kind == EntityKind::Particle && info.rom_id != 0x00 {
@@ -160,9 +165,10 @@ pub struct GpuEntitySprite {
 }
 
 /// Lazy GPU texture cache for decoded ROM entity metasprites (enemies, projectiles, pickups,
-/// particles, interactions). Caches misses (`None`) so non-visual triggers never retry ROM decoding.
+/// particles, interactions), keyed by `(SpriteLookupKey, hit_flash)` for authentic GBC OBJ
+/// palette cycling. Caches misses (`None`) so non-visual triggers never retry ROM decoding.
 pub struct EntitySpriteCache {
-    cache: HashMap<SpriteLookupKey, Option<GpuEntitySprite>>,
+    cache: HashMap<(SpriteLookupKey, bool), Option<GpuEntitySprite>>,
 }
 
 impl Default for EntitySpriteCache {
@@ -191,7 +197,15 @@ impl EntitySpriteCache {
     }
 
     pub fn get_cached(&self, key: &SpriteLookupKey) -> Option<&GpuEntitySprite> {
-        self.cache.get(key).and_then(|opt| opt.as_ref())
+        self.cache.get(&(*key, false)).and_then(|opt| opt.as_ref())
+    }
+
+    pub fn get_cached_flash(
+        &self,
+        key: &SpriteLookupKey,
+        hit_flash: bool,
+    ) -> Option<&GpuEntitySprite> {
+        self.cache.get(&(*key, hit_flash)).and_then(|opt| opt.as_ref())
     }
 
     /// Ensures the GPU sprite texture for `info` is decoded and cached, returning a borrow of the
@@ -206,8 +220,9 @@ impl EntitySpriteCache {
         info: &EntityDrawInfo,
     ) -> Option<&GpuEntitySprite> {
         let key = info.sprite_key(rom.game_id())?;
+        let flash = info.is_hit_flashing();
         self.cache
-            .entry(key)
+            .entry((key, flash))
             .or_insert_with(|| {
                 resolve_entity_sprite_frame(rom, info).map(|frame| {
                     let texture = device.create_texture(&wgpu::TextureDescriptor {

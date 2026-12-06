@@ -17,7 +17,7 @@
 - [ ] **Conveyor Belts (`0x12..0x15`):** Directional push on Link & ground enemies.
 - [ ] **Ladders & Side-Scrolling 2D Dungeon Sections:** Gravity-based side-view physics, ladder climbing, side-scrolling jumps, Thwomps/spikes.
 - [ ] **Swimming & Diving (Zora's Flippers / Mermaid Suit):** Swim speed, A-button boost, B-button dive underwater, diving to underwater maps (Ages).
-- [ ] **Pushing Against Walls / Pushable Blocks:** Push animation (`Anim 0x05`/`0x06`) when pressing against solid walls/blocks, 16-tick push delay before block slides 16 px.
+- [x] **Pushing Against Walls / Pushable Blocks:** Bank `06` pushing sprites (`0x5C..0x5F` / `0x88..0x8B`) when pressing against solid walls/blocks, 16-tick push delay before pushable blocks (`0x18..=0x1D`) slide 16 px.
 
 ## 2. Warps, Room Transitions & World Flow
 - [x] **Warp Sources & Destinations (`04:7457`/`04:6D4E` S, `04:759E`/`04:6F5B` A):** `Tile`, `AnyDoorTile` (Bank `01` doorway table), and `RoomEdge` (`04:4722` 4-bit quadrant mask).
@@ -50,22 +50,22 @@
 - [ ] **Animal Companions (Ricky, Dimitri, Moosh):** Flute summon, riding physics, unique abilities (tornado punch, swim/eat enemies, hover/stomp).
 
 ## 4. Interactive World Objects & Persistent Flags
-- [ ] **Persistent Room Flags (`wRoomFlags[group][room]`):** Track opened chests, unlocked doors, bombed walls, defeated mini-bosses, cleared puzzles, visited rooms.
-- [ ] **Treasure Chests:** Closed/open tile state, open animation, item hold-up pose, text banner, grant item/rupee/key/ring.
-- [ ] **Locked Doors, Boss Doors & Shutter Doors:** Key consumption, boss key check, room-clear / switch-triggered shutters.
-- [ ] **Pushable Blocks, Floor Switches & Lever/Crystal Switches:** Hold-down vs toggle switches, red/blue raised blocks, puzzle solve chime & chest/bridge spawn.
-- [ ] **Torches & Braziers:** Unlit/lit state, Ember Seed / Sword beam ignition, timed torch puzzles.
+- [x] **Persistent Room Flags (`wRoomFlags[group][room]`):** Exact 4-page `00:09A8` (S) / `00:09CC` (A) layout (`$C700..$CAFF`) tracking opened chests (`bit 5`), unlocked doors (`bits 0..3`), switches/keyblocks (`bit 6`), visited rooms (`bit 4`), and room events (`bit 7`).
+- [x] **Treasure Chests:** Closed (`0xF1`) -> open (`0xF0`) tile state, `ROOMFLAG_BIT_ITEM`, Small Key + Rupee grant, chest SFX (`0x4D`). *(Item hold-up pose & text banner come in Track B.)*
+- [x] **Locked Doors & Keyblocks:** `0x70..=0x73` & `0x1E` small-key consumption, open tile replacement, `wRoomFlags` persistence, unlock SFX (`0x56`). *(Boss doors & room-clear shutters come in Track C.)*
+- [x] **Pushable Blocks & Floor Switches:** `0x18..=0x1D` 16-tick push + 16 px slide, `0x0C` -> `0x0B` floor switch trigger by Link or pushed block + `ROOMFLAG_BIT_KEYBLOCK`.
+- [x] **Torches & Braziers:** Unlit (`0x08`) -> lit (`0x09`) ignition + live flickering point light in compositor.
 - [ ] **Signposts, Owl Statues & Cracked Walls/Blocks:** Read on A-press, Mystery Seed on owls, Bomb on cracked tiles.
-- [ ] **Save Slots & Linked Game Secrets:** 3 separate save slots per game, direct save-slot linking Seasons <-> Ages, classic GBC password encoder/decoder.
+- [~] **Save Slots & Linked Game Secrets:** Checksummed binary `SaveSlot` serialization for separate Seasons & Ages campaigns (`wRoomFlags`, `wGlobalFlags`, inventory/position); direct save-slot linking & classic GBC passwords remain for Track F.
 
 ## 5. Enemies, Combat, Drops & Bosses
 - [x] **Bank `3F` Enemy Stats & Drop Tables:** Exact HP, contact damage, hitbox radii, 64-bit probability masks, 32-entry drop pools, `Part 0x01` pickups.
 - [x] **Enemy Death Poof (`Interaction 0x02`):** Authentic smoke puff (`INTERAC_KILLENEMYPUFF`), drop roll, pickup blink & despawn.
 - [x] **Vertical-Slice Overworld Enemies:** Octorok (`0x09`), Pig/Sword Moblin (`0x0B`), Arrow/Masked Moblin (`0x0C`/`0x20`), Red/Green Zol (`0x12`), Gel (`0x31`), Keese (`0x32`), Stalfos (`0x1B`).
 - [ ] **Remaining Overworld & Dungeon Enemies (~55–65 species):** Darknut, Lynel, Like Like, Wallmaster, Rope, Spiny Beetle, Pols Voice, Wizzrobe, Peahat, Leever, Ghini, River Zora, Water Tektite, Blade Trap, Spark, Podobo, etc.
-- [ ] **Authentic GBC Hit-Flash Palette Cycling:** Replace red tint overlay with authentic GBC OBJ palette cycling (`OBJ[0..7]` / `$D01C` `oamFlags`) when Link or enemies take contact damage.
-- [ ] **Enemy Spawn Collision Validation:** Audit `$F7` exact-position vs `$F6` random-position enemy spawns (e.g. Leevers / coastal cliff walls) so monsters never spawn stuck inside walls or cliff tiles.
-- [ ] **Interactive Mechanics Debug Test Map (F1 Dev Sandbox):** Built-in toggleable debug room containing every terrain/interaction type side-by-side (cliff ledges in all 4 dirs, pit rows, tall grass, shallow water, deep water, breakable bushes/grass, pushable blocks, switches, chests, doors, and enemies) for fast visual verification.
+- [x] **Authentic GBC Hit-Flash Palette Cycling:** Replaced red tint overlay with authentic GBC OBJ palette cycling (`05:4237` Link `OBJ[5]`, `00:2EB2` S / `00:2ED1` A Enemy `OBJ[5]`/`OBJ[2]`, 4-tick cadence).
+- [x] **Enemy Spawn Collision Validation:** Audited `$F7` exact-position (`11:5A37` S / `12:572D` A) & `$F6` random-position (`10:607B`/`10:608A`) enemy spawns and pre-loaded streamed chunks so ground monsters never spawn stuck inside walls or cliff tiles.
+- [x] **Interactive Mechanics Debug Test Map (F1 Dev Sandbox):** Toggleable Overworld & Dungeon debug sandbox rooms using real ROM tilesets/metatiles (both Seasons & Ages) placing 4-dir cliffs, pits, tall grass, shallow/deep water, cuttable bushes/flowers, pushable blocks, switches, chests, locked doors, torches, and test enemies side-by-side.
 - [ ] **Dungeon Mini-Bosses & Bosses (D1–D8 + Onox / Veran / Twinrova / Ganon):** Multi-phase AI, weak-point hitboxes, Heart Container + Essence of Nature/Time pedestals.
 
 ## 6. Dialogue, Menus & Oracle Script VM

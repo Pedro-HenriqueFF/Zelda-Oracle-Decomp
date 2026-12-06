@@ -2,6 +2,14 @@
 //! with independent campaigns, native save-linking, living neighboring rooms, Fog-of-War,
 //! quadrant collision helpers, and seamless border extension past playable map edges.
 
+pub mod save;
+
+pub use save::{
+    GlobalFlags, RoomFlagsStore, SaveSlot, ROOMFLAG_BIT_DOOR_DOWN, ROOMFLAG_BIT_DOOR_LEFT,
+    ROOMFLAG_BIT_DOOR_RIGHT, ROOMFLAG_BIT_DOOR_UP, ROOMFLAG_BIT_EVENT, ROOMFLAG_BIT_ITEM,
+    ROOMFLAG_BIT_KEYBLOCK, ROOMFLAG_BIT_VISITED,
+};
+
 use std::collections::HashMap;
 
 use oracle_rom::GameId;

@@ -134,13 +134,21 @@ pub enum SimEvent {
     HealLinkQuarterHearts(u8),
     GiveLinkRupees(u16),
     GiveLinkKeys(u8),
-    /// Requests the host world/renderer to replace a room metatile (e.g., cut bush -> stump/grass).
+    /// Requests the host world/renderer to replace a room metatile (e.g., cut bush -> stump/grass,
+    /// pushed block, opened chest, lit torch, pressed floor switch, unlocked door).
     ReplaceTile {
         room: RoomCoord,
         col: u8,
         row: u8,
         new_tile_id: u8,
     },
+    /// Sets one or more persistent `wRoomFlags` bits (`oracle_world::ROOMFLAG_BIT_*`) on `room`.
+    SetRoomFlag {
+        room: RoomCoord,
+        flag_mask: u8,
+    },
+    /// Sets a persistent global story flag (`0..=127`) in `wGlobalFlags`.
+    SetGlobalFlag(u8),
     /// Requests a Capcom sound effect ID (ready for Phase 5 `oracle-audio`).
     PlaySfx(u8),
 }
@@ -288,7 +296,9 @@ impl Entity {
             return false;
         }
         self.hp -= dmg.amount;
-        self.invuln_timer = 16;
+        // Authentic Capcom enemy invulnerability duration (~28 ticks = 4 crisp 4-tick OBJ[5] flashes
+        // starting immediately on impact since `28 & 4 != 0`).
+        self.invuln_timer = 28;
         self.knockback_timer = 10;
         self.vel_x = dmg.knockback_vx;
         self.vel_y = dmg.knockback_vy;

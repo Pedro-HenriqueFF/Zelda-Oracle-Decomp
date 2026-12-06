@@ -11,6 +11,7 @@ Clean-room, **bit-exact** native PC engine written in **Rust** hosting both *The
 1. **No Copyrighted Assets in Git:** Never commit `.gbc` ROM files or extracted raw tiles/music/text. All game assets are read directly from the user's local `.gbc` ROMs at runtime.
 2. **SM83-First, Zero-Approximation Discipline:**
    - Before implementing **any** base-game mechanic, **disassemble the exact SM83 routine in both `AZ7E` and `AZ8E`** using `oracle-inspect` (and check `docs/ROM_SPEC.md` first so already-verified addresses are never re-derived).
+   - **Never guess metatile, sprite, or table IDs:** always verify metatile IDs against real rooms (`oracle-inspect room`), Bank `05`/`06` tables, and visually inspect decoded tileset sheets (`oracle-inspect tileset --game <seasons|ages> --group <g> --room <r> --out <scratch.png>`) in **both** `AZ7E` and `AZ8E` before referencing any tile ID in code or tests.
    - Never substitute placeholder physics, animations, or hardcoded nudges when the real GBC ROM specifies exact tables/states.
    - External community specs may be consulted only to confirm tricky compression/bytecode formats—never copy third-party code verbatim.
 3. **Respect Crate Boundaries:**

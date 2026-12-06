@@ -19,8 +19,9 @@ use egui::{
     TextureHandle, TextureOptions,
 };
 use oracle_render::{
-    region_for_group, EntityDrawInfo, FrameStats, LinkDrawInfo, PointLightGpu, SceneCompositor,
-    VisualSettings, WidescreenCamera, WorldRenderer, MAX_POINT_LIGHTS,
+    region_for_group, DebugSandboxKind, EntityDrawInfo, FrameStats, LinkDrawInfo, PointLightGpu,
+    SceneCompositor, SlidingBlockDrawInfo, VisualSettings, WidescreenCamera, WorldRenderer,
+    MAX_POINT_LIGHTS,
 };
 use oracle_rom::objects::{load_room_objects, RoomObjectList};
 use oracle_rom::sprites::Facing;
@@ -28,10 +29,14 @@ use oracle_rom::ui_assets::{load_ingame_minimap, HudAssets};
 use oracle_rom::warps::{WarpChoreography, WarpTrigger};
 use oracle_rom::{GameId, OracleRom, RomSet};
 use oracle_sim::{
-    check_warp_trigger_with_world, CaveOverlayState, DayNightClock, EntityKind, LinkState,
-    PlayerInput, RoomObjectProvider, RomSimProvider, SimEvent, SimulationClock, WorldPos, WorldSim,
+    check_warp_trigger_with_world, CaveOverlayState, DayNightClock, EntityKind,
+    EntitySpawnRequest, LinkState, PlayerInput, RoomObjectProvider, RomSimProvider, SimEvent,
+    SimulationClock, WorldPos, WorldSim,
 };
-use oracle_world::{active_rooms_for_rect, FogOfWar, RoomCoord, WorldRegion};
+use oracle_world::{
+    active_rooms_for_rect, FogOfWar, RoomCoord, RoomFlagsStore, SaveSlot, WorldRegion,
+    ROOMFLAG_BIT_EVENT, ROOMFLAG_BIT_VISITED,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -138,6 +143,7 @@ struct GpuState {
 struct RomObjectLookup<'a> {
     rom: &'a OracleRom,
     group: u8,
+    room_flags: &'a RoomFlagsStore,
 }
 
 impl RoomObjectProvider for RomObjectLookup<'_> {
@@ -147,6 +153,15 @@ impl RoomObjectProvider for RomObjectLookup<'_> {
 
     fn room_objects(&self, room: RoomCoord) -> Option<RoomObjectList> {
         load_room_objects(self.rom, self.group, room.to_room_index()).ok()
+    }
+
+    fn is_room_after_event(&self, room: RoomCoord) -> bool {
+        self.room_flags.has_flag(
+            self.rom.game_id(),
+            self.group,
+            room.to_room_index(),
+            ROOMFLAG_BIT_EVENT,
+        )
     }
 }
 
@@ -183,6 +198,10 @@ struct OracleApp {
     sim_clock: SimulationClock,
     day_night: DayNightClock,
     fog: FogOfWar,
+    save_slots: HashMap<GameId, SaveSlot>,
+    save_status: String,
+    sandbox_kind: Option<DebugSandboxKind>,
+    sandbox_return: Option<(u8, u8, i32, i32)>,
     visuals: VisualSettings,
     camera: WidescreenCamera,
     show_hud: bool,
@@ -208,6 +227,15 @@ impl OracleApp {
         } else {
             GameId::Ages
         };
+        let mut save_slots = HashMap::new();
+        save_slots.insert(
+            GameId::Seasons,
+            SaveSlot::new_campaign(GameId::Seasons, 0, "Link"),
+        );
+        save_slots.insert(
+            GameId::Ages,
+            SaveSlot::new_campaign(GameId::Ages, 0, "Link"),
+        );
         let mut app = Self {
             roms,
             gpu: None,
@@ -223,6 +251,10 @@ impl OracleApp {
             sim_clock: SimulationClock::new(),
             day_night: DayNightClock::default(),
             fog: FogOfWar::new(),
+            save_slots,
+            save_status: String::new(),
+            sandbox_kind: None,
+            sandbox_return: None,
             visuals: VisualSettings::default(),
             camera: WidescreenCamera {
                 center_x: 0.0,
@@ -389,7 +421,201 @@ impl OracleApp {
             }
         }
 
+        // 3. Warm flickering point lights on lit dungeon torches (`0x09`)
+        {
+            let (rw, rh) = region.room_pixel_size();
+            for coord in visible_rooms {
+                if lights.len() >= MAX_POINT_LIGHTS {
+                    break;
+                }
+                let rid = coord.to_room_index();
+                let Some(chunk) = gpu.world_renderer.get_chunk(
+                    self.active_game,
+                    self.active_group,
+                    self.active_season,
+                    rid,
+                ) else {
+                    continue;
+                };
+                let ox = (i32::from(coord.col) * rw) as f32;
+                let oy = (i32::from(coord.row) * rh) as f32;
+                for r in 0..chunk.layout.height {
+                    for c in 0..chunk.layout.width {
+                        if lights.len() >= MAX_POINT_LIGHTS {
+                            break;
+                        }
+                        if chunk.layout.get(c, r) == 0x09 {
+                            lights.push(PointLightGpu {
+                                pos_radius_intensity: [
+                                    ox + (c as f32) * 16.0 + 8.0,
+                                    oy + (r as f32) * 16.0 + 8.0,
+                                    64.0,
+                                    1.25,
+                                ],
+                                color_phase: [1.45, 0.78, 0.28, (r * 15 + c) as f32 * 0.9],
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         lights
+    }
+
+    fn save_slot_path(game: GameId) -> PathBuf {
+        PathBuf::from("saves").join(format!("{}_slot0.zora", game.short_name()))
+    }
+
+    fn save_current_slot(&mut self) {
+        let region = region_for_group(self.active_game, self.active_group, self.active_season);
+        let room = self.link.current_room(region).to_room_index();
+        let (tc, tr) = self.link.current_tile_in_room(region);
+        let slot = self
+            .save_slots
+            .entry(self.active_game)
+            .or_insert_with(|| SaveSlot::new_campaign(self.active_game, 0, "Link"));
+        slot.active_group = self.active_group;
+        slot.active_room = room;
+        slot.active_season = self.active_season;
+        slot.spawn_tile_col = tc;
+        slot.spawn_tile_row = tr;
+        slot.hearts_quarter = self.link.hearts_quarter;
+        slot.max_hearts_quarter = self.link.max_hearts_quarter;
+        slot.rupees = self.link.rupees;
+        slot.keys = self.link.keys;
+        slot.play_time_ticks = self.world_sim.tick;
+        let path = Self::save_slot_path(self.active_game);
+        self.save_status = match slot.save_to_file(&path) {
+            Ok(()) => format!("Saved {}", path.display()),
+            Err(e) => format!("Save failed: {e}"),
+        };
+    }
+
+    fn load_current_slot(&mut self) {
+        let path = Self::save_slot_path(self.active_game);
+        match SaveSlot::load_from_file(&path) {
+            Ok(slot) => {
+                self.sandbox_kind = None;
+                self.active_group = slot.active_group;
+                self.active_season = slot.active_season;
+                self.spawn_link_in_room(
+                    slot.active_room,
+                    i32::from(slot.spawn_tile_col),
+                    i32::from(slot.spawn_tile_row),
+                );
+                self.link.hearts_quarter = slot.hearts_quarter.max(4);
+                self.link.max_hearts_quarter = slot.max_hearts_quarter.max(12);
+                self.link.rupees = slot.rupees;
+                self.link.keys = slot.keys;
+                self.save_slots.insert(self.active_game, slot);
+                self.save_status = format!("Loaded {}", path.display());
+            }
+            Err(e) => {
+                self.save_status = format!("Load failed: {e}");
+            }
+        }
+    }
+
+    fn enter_debug_sandbox(&mut self, kind: DebugSandboxKind) {
+        let Some(rom) = self.roms.get(self.active_game).cloned() else {
+            return;
+        };
+        if self.sandbox_kind.is_none() {
+            let cur_region =
+                region_for_group(self.active_game, self.active_group, self.active_season);
+            let cur_room = self.link.current_room(cur_region).to_room_index();
+            let (tc, tr) = self.link.current_tile_in_room(cur_region);
+            self.sandbox_return = Some((
+                self.active_group,
+                cur_room,
+                i32::from(tc),
+                i32::from(tr),
+            ));
+        }
+        let season = if kind == DebugSandboxKind::Overworld && self.active_game == GameId::Seasons {
+            self.active_season
+        } else {
+            0
+        };
+        let (group, room_id) = {
+            let Some(gpu) = self.gpu.as_mut() else {
+                return;
+            };
+            let Ok(res) =
+                gpu.world_renderer
+                    .load_debug_sandbox_room(&gpu.device, &gpu.queue, &rom, season, kind)
+            else {
+                return;
+            };
+            res
+        };
+        self.active_group = group;
+        self.active_season = season;
+        self.sandbox_kind = Some(kind);
+        let (spawn_c, spawn_r) = match kind {
+            DebugSandboxKind::Overworld => (9, 3), // Seam between West (ledges/foliage) & East (pits/water/combat)
+            DebugSandboxKind::Dungeon => (7, 6),
+        };
+        self.spawn_link_in_room(room_id, spawn_c, spawn_r);
+        self.world_sim.reset();
+        self.sim_world_key = (self.active_game, self.active_group, self.active_season);
+
+        // Spawn live test enemies directly in the open arena for combat & GBC hit-flash testing.
+        let region = region_for_group(self.active_game, group, season);
+        let (rw, rh) = region.room_pixel_size();
+        let enemy_room_id = match kind {
+            DebugSandboxKind::Overworld => room_id.wrapping_add(1), // East sandbox room `0xCD`
+            DebugSandboxKind::Dungeon => room_id,
+        };
+        let rc = RoomCoord::from_room_index(enemy_room_id);
+        let ox = i32::from(rc.col) * rw;
+        let oy = i32::from(rc.row) * rh;
+        let sim_data = RomSimProvider::new(&rom);
+        let Some(gpu) = self.gpu.as_ref() else {
+            return;
+        };
+        let col_view = gpu
+            .world_renderer
+            .collision_view(self.active_game, group, season, None);
+        let test_enemies: &[(u8, i32, i32)] = match kind {
+            DebugSandboxKind::Overworld => &[(0x09, 6, 5), (0x0C, 8, 5)], // Octorok & Arrow Moblin
+            DebugSandboxKind::Dungeon => &[(0x31, 11, 7), (0x32, 12, 5)], // Stalfos & Keese
+        };
+        for &(enemy_id, ec, er) in test_enemies {
+            self.world_sim.spawn_entity_with_data(
+                EntitySpawnRequest {
+                    kind: EntityKind::Enemy,
+                    game: self.active_game,
+                    rom_id: enemy_id,
+                    subid: 0,
+                    var03: 0,
+                    home_room: rc,
+                    pos: WorldPos::from_pixels(ox + ec * 16 + 8, oy + er * 16 + 8),
+                    facing: Facing::Down,
+                    flags: Default::default(),
+                },
+                region,
+                &self.link,
+                &col_view,
+                &sim_data,
+            );
+        }
+    }
+
+    fn exit_debug_sandbox(&mut self) {
+        self.sandbox_kind = None;
+        if let Some((group, room, tc, tr)) = self.sandbox_return.take() {
+            self.active_group = group;
+            self.spawn_link_in_room(room, tc, tr);
+        } else if self.active_game == GameId::Seasons {
+            self.active_group = 0;
+            self.spawn_link_in_room(0xE8, 5, 5);
+        } else {
+            self.active_group = 0;
+            self.spawn_link_in_room(0x78, 5, 6);
+        }
+        self.world_sim.reset();
     }
 
     fn update_and_render(&mut self) {
@@ -416,35 +642,57 @@ impl OracleApp {
 
         // Stream ROM room objects across the visible widescreen room window so neighboring rooms
         // stay live with authentic Bank 3F enemy stats before stepping the simulation.
-        if let Some(gpu) = self.gpu.as_ref() {
-            let vis_rect = self
-                .camera
-                .visible_world_rect(gpu.config.width, gpu.config.height);
-            let stream_rooms = active_rooms_for_rect(region, vis_rect, 1);
-            let col_view = gpu.world_renderer.collision_view(
-                self.active_game,
-                self.active_group,
-                self.active_season,
-                None,
-            );
-            let provider = RomObjectLookup {
-                rom: &rom,
-                group: self.active_group,
-            };
-            let room_state = if self.active_game == GameId::Seasons && self.active_group == 0 {
-                self.active_season
-            } else {
-                0
-            };
-            self.world_sim.sync_active_rooms_with_data(
-                region,
-                &stream_rooms,
-                room_state,
-                &self.link,
-                &provider,
-                &col_view,
-                &sim_data,
-            );
+        // Pre-load each non-placeholder chunk first so `$F6`/`$F7` spawn collision checks always
+        // read real `$DB00` room collisions instead of fallback `0x0F`.
+        if self.sandbox_kind.is_none() {
+            if let Some(gpu) = self.gpu.as_mut() {
+                let vis_rect = self
+                    .camera
+                    .visible_world_rect(gpu.config.width, gpu.config.height);
+                let stream_rooms = active_rooms_for_rect(region, vis_rect, 1);
+                for &rc in &stream_rooms {
+                    if !region.is_placeholder_room(i32::from(rc.col), i32::from(rc.row)) {
+                        let _ = gpu.world_renderer.ensure_chunk(
+                            &gpu.device,
+                            &gpu.queue,
+                            &rom,
+                            self.active_group,
+                            self.active_season,
+                            rc.to_room_index(),
+                        );
+                    }
+                }
+                let col_view = gpu.world_renderer.collision_view(
+                    self.active_game,
+                    self.active_group,
+                    self.active_season,
+                    None,
+                );
+                let default_flags = RoomFlagsStore::new();
+                let room_flags = self
+                    .save_slots
+                    .get(&self.active_game)
+                    .map_or(&default_flags, |s| &s.room_flags);
+                let provider = RomObjectLookup {
+                    rom: &rom,
+                    group: self.active_group,
+                    room_flags,
+                };
+                let room_state = if self.active_game == GameId::Seasons && self.active_group == 0 {
+                    self.active_season
+                } else {
+                    0
+                };
+                self.world_sim.sync_active_rooms_with_data(
+                    region,
+                    &stream_rooms,
+                    room_state,
+                    &self.link,
+                    &provider,
+                    &col_view,
+                    &sim_data,
+                );
+            }
         }
 
         // If a framed cave/house interior is open, ensure its GPU chunk is loaded and stream its
@@ -593,20 +841,45 @@ impl OracleApp {
                             &sim_data,
                         );
                         for ev in host_events {
-                            if let SimEvent::ReplaceTile {
-                                room,
-                                col,
-                                row,
-                                new_tile_id,
-                            } = ev
-                            {
-                                pending_tile_replacements.push((room, col, row, new_tile_id));
+                            match ev {
+                                SimEvent::ReplaceTile {
+                                    room,
+                                    col,
+                                    row,
+                                    new_tile_id,
+                                } => {
+                                    pending_tile_replacements.push((room, col, row, new_tile_id));
+                                }
+                                SimEvent::SetRoomFlag { room, flag_mask } => {
+                                    if let Some(slot) = self.save_slots.get_mut(&active_game) {
+                                        slot.room_flags.set_flag(
+                                            active_game,
+                                            active_group,
+                                            room.to_room_index(),
+                                            flag_mask,
+                                        );
+                                    }
+                                }
+                                SimEvent::SetGlobalFlag(flag_id) => {
+                                    if let Some(slot) = self.save_slots.get_mut(&active_game) {
+                                        slot.global_flags.set(flag_id);
+                                    }
+                                }
+                                _ => {}
                             }
                         }
 
                         let room = self.link.current_room(region);
                         let rid = room.to_room_index();
                         self.fog.discover_room(active_game, active_group, rid);
+                        if let Some(slot) = self.save_slots.get_mut(&active_game) {
+                            slot.room_flags.set_flag(
+                                active_game,
+                                active_group,
+                                rid,
+                                ROOMFLAG_BIT_VISITED,
+                            );
+                        }
 
                         if let Some(chunk) = gpu.world_renderer.get_chunk(
                             active_game,
@@ -820,6 +1093,7 @@ impl OracleApp {
                 drown_splash_frame: self.link.drown_splash_frame(),
                 wading: self.link.wading,
                 in_tall_grass: self.link.in_tall_grass,
+                pushing: self.link.pushing,
                 death_timer: self.link.death_timer,
             })
         } else {
@@ -878,6 +1152,21 @@ impl OracleApp {
                 label: Some("oracle-frame-encoder"),
             });
 
+        let sliding_draws: Vec<SlidingBlockDrawInfo> = self
+            .world_sim
+            .sliding_blocks()
+            .iter()
+            .map(|blk| {
+                let (x, y) = blk.interpolated_top_left(region, render_alpha);
+                SlidingBlockDrawInfo {
+                    room_id: blk.room.to_room_index(),
+                    tile_id: blk.tile_id,
+                    x,
+                    y,
+                }
+            })
+            .collect();
+
         // PASS 1: Real ROM Playable Rooms + Real ROM Border-Extension Chunks + Live ROM Entities + Link & Wooden Sword
         self.last_stats = gpu.world_renderer.render_world_scene(
             &gpu.device,
@@ -894,6 +1183,7 @@ impl OracleApp {
             self.visuals.expand_world_borders,
             link_draw,
             &entity_draws,
+            &sliding_draws,
         );
 
         // PASS 2: Shoreline-Mirrored Water Reflections, Cumulus Cloud Shadows, Deep Day/Night Lighting,
@@ -958,6 +1248,7 @@ impl OracleApp {
                     drown_splash_frame: cave.link.drown_splash_frame(),
                     wading: cave.link.wading,
                     in_tall_grass: cave.link.in_tall_grass,
+                    pushing: cave.link.pushing,
                     death_timer: cave.link.death_timer,
                 },
                 &cave_entity_draws,
@@ -979,6 +1270,8 @@ impl OracleApp {
         });
 
         let mut pending_warp: Option<(GameId, u8, u8, i32, i32)> = None;
+        let mut pending_sandbox: Option<Option<DebugSandboxKind>> = None;
+        let mut pending_save_action: Option<bool> = None;
         let mut clear_cache = false;
         let mut reveal_all_fog = false;
         let mut reset_fog = false;
@@ -1497,6 +1790,60 @@ impl OracleApp {
                         }
 
                         ui.separator();
+                        ui.label("Interactive Mechanics Sandbox (Real ROM Tiles):");
+                        ui.horizontal(|ui| {
+                            if ui
+                                .selectable_label(
+                                    self.sandbox_kind == Some(DebugSandboxKind::Overworld),
+                                    "Overworld Sandbox",
+                                )
+                                .clicked()
+                            {
+                                pending_sandbox = Some(Some(DebugSandboxKind::Overworld));
+                            }
+                            if ui
+                                .selectable_label(
+                                    self.sandbox_kind == Some(DebugSandboxKind::Dungeon),
+                                    "Dungeon Sandbox",
+                                )
+                                .clicked()
+                            {
+                                pending_sandbox = Some(Some(DebugSandboxKind::Dungeon));
+                            }
+                            if self.sandbox_kind.is_some() && ui.button("Exit").clicked() {
+                                pending_sandbox = Some(None);
+                            }
+                        });
+
+                        ui.separator();
+                        let cur_room_idx = self.link.current_room(region).to_room_index();
+                        let cur_rflags = self
+                            .save_slots
+                            .get(&self.active_game)
+                            .map_or(0, |s| {
+                                s.room_flags
+                                    .get(self.active_game, self.active_group, cur_room_idx)
+                            });
+                        ui.label(format!(
+                            "Room 0x{cur_room_idx:02X} wRoomFlags: 0x{cur_rflags:02X} | Keys: {}",
+                            self.link.keys
+                        ));
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Save Slot").clicked() {
+                                pending_save_action = Some(true);
+                            }
+                            if ui.small_button("Load Slot").clicked() {
+                                pending_save_action = Some(false);
+                            }
+                            if ui.small_button("+1 Key").clicked() {
+                                self.link.keys = self.link.keys.saturating_add(1).min(99);
+                            }
+                        });
+                        if !self.save_status.is_empty() {
+                            ui.small(&self.save_status);
+                        }
+
+                        ui.separator();
                         ui.collapsing("Quick Landmarks", |ui| {
                             for lm in LANDMARKS {
                                 if self.roms.get(lm.game).is_some()
@@ -1607,10 +1954,24 @@ impl OracleApp {
         frame.present();
 
         if let Some((game, group, room, tc, tr)) = pending_warp {
+            self.sandbox_kind = None;
             self.active_game = game;
             self.active_group = group;
             self.menu_open = false;
             self.spawn_link_in_room(room, tc, tr);
+        }
+        if let Some(sb) = pending_sandbox {
+            match sb {
+                Some(kind) => self.enter_debug_sandbox(kind),
+                None => self.exit_debug_sandbox(),
+            }
+        }
+        if let Some(is_save) = pending_save_action {
+            if is_save {
+                self.save_current_slot();
+            } else {
+                self.load_current_slot();
+            }
         }
         if close_cave {
             if let Some(cave) = self.cave_overlay.take() {
