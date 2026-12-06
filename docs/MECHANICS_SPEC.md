@@ -17,7 +17,10 @@
 - [ ] **Conveyor Belts (`0x12..0x15`):** Directional push on Link & ground enemies.
 - [ ] **Ladders & Side-Scrolling 2D Dungeon Sections:** Gravity-based side-view physics, ladder climbing, side-scrolling jumps, Thwomps/spikes.
 - [ ] **Swimming & Diving (Zora's Flippers / Mermaid Suit):** Swim speed, A-button boost, B-button dive underwater, diving to underwater maps (Ages).
-- [x] **Pushing Against Walls / Pushable Blocks:** Bank `06` pushing sprites (`0x5C..0x5F` / `0x88..0x8B`) when pressing against solid walls/blocks, 16-tick push delay before pushable blocks (`0x18..=0x1D`) slide 16 px.
+- [x] **Pushing Against Walls / Pushable Blocks:** Bank `06` pushing sprites (`0x64..0x67` / `0x90..0x93`) when pressing against solid walls/blocks, 16-tick push delay before pushable blocks (`0x18..=0x1D`) slide smoothly 16 px.
+- [ ] **Grabbing & Pulling Levers / Statues:** Grab pose, pull-back physics, wall/switch lever extension.
+- [ ] **Sword Clink & Hollow Bombable Wall Feedback:** Wall poke clink vs. hollow sound on bombable cracked walls.
+- [ ] **Screen-Edge Knockback & Transition Rules:** Exact GBC boundary clamping during knockback vs. room scroll transitions.
 
 ## 2. Warps, Room Transitions & World Flow
 - [x] **Warp Sources & Destinations (`04:7457`/`04:6D4E` S, `04:759E`/`04:6F5B` A):** `Tile`, `AnyDoorTile` (Bank `01` doorway table), and `RoomEdge` (`04:4722` 4-bit quadrant mask).
@@ -77,3 +80,17 @@
 ## 7. Audio Engine (`oracle-audio`)
 - [ ] **4-Channel GBC APU Synthesizer:** 2 Pulse (duty/envelope/sweep), 1 Wave (4-bit RAM), 1 Noise (LFSR), outputting via `cpal`.
 - [ ] **Capcom Sound Driver Bytecode Sequencer:** Direct ROM music & SFX playback wired to `SimEvent::PlaySfx` and room BGM transitions.
+
+## 8. Dungeon Gimmicks, Overworld Systems & Campaign Flow
+- [ ] **Dungeon Puzzle Gimmicks:** Minecarts & track switches, color-changing floor tiles (red/yellow/blue), crumbling/cracked floors, rotating turnstiles (Ages), color-cube puzzles (Ages D6), bridge-spawning levers, trampolines (Seasons), moving platforms, Blade/Spike traps, lava/magma hazards, underwater currents & whirlpools (Ages).
+- [ ] **Campaign & Overworld Systems:** 12-step Trading Sequences (Seasons & Ages), Maple encounters & item scrambles, Subrosian Ore Chunks & Market, Vasu's Ring Appraisal & Red/Blue/Green Snake Linked Secrets, Syrup's Potion Shop, Heart Pieces & Fairy Fountains, Maku Tree & Essence pedestals, Gale Seed fast-travel map.
+- [ ] **Minigames:** Subrosian Dance Hall, Goron Dance / Shooting Gallery / Big Bang / Target Carts, Lynna Shooting Gallery, Wild Tokay Museum, Chest Game.
+- [ ] **Enemy Status Effects:** Stun (Boomerang/Switch Hook), burn (Ember Seed), gale-blow (Gale Seed), scent lure (Scent Seed), mystery-seed transformations, heavy-enemy shield recoil.
+- [ ] **Game Flow Screens:** Title Screen, File Select (3 slots + Linked Game/Secret entry), Game Over screen, Credits & Linked Finale.
+
+## 9. Known Simplifications & SM83 Bit-Exact Audit Backlog
+> Items below work and pass E2E tests today, but still use clean approximations that must be audited instruction-for-instruction against `AZ7E` and `AZ8E` before claiming 100% 1:1 parity:
+- [ ] **Bank `3F` Enemy ID-to-Species Audit (`oracle-sim/src/behaviors/mod.rs`):** Audit all enemy ID constants & behavior registrations against both ROMs (`0x0B` is Leever, `0x12` is Gibdo, `0x1B` is Hardhat Beetle, `0x31` is Stalfos — misnamed constants from early vertical slice) and port exact Bank `0C`/`0D` state timers & `wRandomSeed` RNG.
+- [ ] **ROM Chest Contents Table (`chestData`):** Replace Session A2's placeholder `+1 Key / +20 Rupees` chest grant with the disassembled per-room `chestData` + `treasureObjectData` tables in both ROMs, plus Link's item hold-up pose & text banner (scheduled for Session B1).
+- [ ] **Interactive Tile Edge Parity:** Lock Link's movement during the 16-tick pushable-block slide and wire room-specific puzzle scripts; switch torch (`0x08` -> `0x09`) ignition from the sandbox sword-strike hook to authentic Ember Seeds / fire projectiles in Session C1.
+- [ ] **Link & Pickup Micro-Physics Audit:** Audit corner-nudging (`160` subpx), shield-walk speed (`3/4`), and Fairy (`Part 0x01, subid 0x00`) wandering flight curve instruction-for-instruction against Bank `05` (`05:5600..05:5A00`) and `Part 0x01` in both ROMs.
