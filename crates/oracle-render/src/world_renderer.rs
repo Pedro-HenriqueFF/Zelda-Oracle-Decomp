@@ -151,6 +151,7 @@ pub struct FrameStats {
 struct LinkGpuSprites {
     _textures: Vec<wgpu::Texture>,
     walk_bgs: [[wgpu::BindGroup; 2]; 4],
+    shield_walk_bgs: [[wgpu::BindGroup; 2]; 4],
     swing_windup_bgs: [wgpu::BindGroup; 4],
     swing_bgs: [wgpu::BindGroup; 4],
     sword_bgs: [wgpu::BindGroup; 8],
@@ -496,6 +497,19 @@ impl WorldRenderer {
         }
         let walk_bgs: [[wgpu::BindGroup; 2]; 4] = walk_vec.try_into().ok().unwrap();
 
+        let mut shield_vec = Vec::with_capacity(4);
+        for dir_frames in &decoded.shield_walk {
+            let mut pair = Vec::with_capacity(2);
+            for rgba in dir_frames {
+                let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+                textures.push(tex);
+                pair.push(bg);
+            }
+            let arr: [wgpu::BindGroup; 2] = pair.try_into().ok().unwrap();
+            shield_vec.push(arr);
+        }
+        let shield_walk_bgs: [[wgpu::BindGroup; 2]; 4] = shield_vec.try_into().ok().unwrap();
+
         let mut windup_vec = Vec::with_capacity(4);
         for rgba in &decoded.swing_windup {
             let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
@@ -530,6 +544,7 @@ impl WorldRenderer {
             LinkGpuSprites {
                 _textures: textures,
                 walk_bgs,
+                shield_walk_bgs,
                 swing_windup_bgs,
                 swing_bgs,
                 sword_bgs,
@@ -1090,6 +1105,7 @@ impl WorldRenderer {
                 let body_tex_bg = match sword_vis {
                     Some(sv) if sv.use_windup_pose => &link_gpu.swing_windup_bgs[dir_idx],
                     Some(_) => &link_gpu.swing_bgs[dir_idx],
+                    None if ld.shield_active => &link_gpu.shield_walk_bgs[dir_idx][ld.walk_step & 1],
                     None => &link_gpu.walk_bgs[dir_idx][ld.walk_step & 1],
                 };
 
@@ -1300,6 +1316,9 @@ impl WorldRenderer {
             let body_bg = match sword_vis {
                 Some(sv) if sv.use_windup_pose => &link_gpu.swing_windup_bgs[dir_idx],
                 Some(_) => &link_gpu.swing_bgs[dir_idx],
+                None if link_local.shield_active => {
+                    &link_gpu.shield_walk_bgs[dir_idx][link_local.walk_step & 1]
+                }
                 None => &link_gpu.walk_bgs[dir_idx][link_local.walk_step & 1],
             };
             let sword_behind = sword_vis.is_some_and(|sv| sv.sword_behind);
@@ -1362,8 +1381,6 @@ fn compute_link_body_quad(
         ]
     } else if ld.invuln_timer > 0 && (ld.invuln_timer & 2) != 0 {
         [2.2, 0.65, 0.65, 0.9]
-    } else if ld.shield_active {
-        [1.14, 1.18, 1.30, 1.0]
     } else {
         [1.0, 1.0, 1.0, 1.0]
     };
@@ -1540,6 +1557,28 @@ impl TileWorld for LoadedCollisionView<'_> {
             WorldRegion::Indoors { .. } => 2,
             WorldRegion::Dungeon { .. } => 4,
         }
+    }
+
+    fn collision_type_at_world_px(&self, wx: i32, wy: i32) -> u8 {
+        let (rw, rh) = self.region.room_pixel_size();
+        if let Some(fixed_room) = self.single_room_clamp {
+            if let Some(chunk) =
+                self.renderer
+                    .get_chunk(self.game, self.group, self.season, fixed_room)
+            {
+                return chunk.tileset.header.collision_type;
+            }
+            return self.collision_group();
+        }
+        let col = wx.div_euclid(rw);
+        let row = wy.div_euclid(rh);
+        if self.region.is_placeholder_room(col, row) {
+            return self.collision_group();
+        }
+        let room_id = RoomCoord::new(col as u8, row as u8).to_room_index();
+        self.renderer
+            .get_chunk(self.game, self.group, self.season, room_id)
+            .map_or_else(|| self.collision_group(), |c| c.tileset.header.collision_type)
     }
 }
 

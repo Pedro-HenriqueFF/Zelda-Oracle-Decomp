@@ -358,8 +358,8 @@ impl WorldSim {
     ) -> Vec<SimEvent> {
         self.tick = self.tick.wrapping_add(1);
 
-        // 1. Step Link physics & timers (with full tile/water/pit/ledge awareness).
-        link.step_with_tiles(input, world);
+        // 1. Step Link physics & timers (with full tile/water/pit/ROM cliff-ledge awareness).
+        link.step_with_sim_data(input, world, data);
         if link.sword_timer == 0 {
             self.cut_tiles_this_swing.clear();
         }

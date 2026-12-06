@@ -1,6 +1,7 @@
 //! Bank 04 warp source & destination table parsers for both Oracle of Seasons and Oracle of Ages.
 
 use crate::rom::{BankAddr, OracleRom, RomError};
+use crate::sprites::Facing;
 use crate::tables::tables_for;
 
 /// How a warp entry in a room is triggered.
@@ -81,6 +82,47 @@ pub fn is_warp_door_tile(
         cur = cur.offset(2);
     }
     Ok(false)
+}
+
+/// Checks whether `tile_id` is a jumpable cliff ledge in `collision_group` (`0..=5`) directly from
+/// Capcom's Bank `05` cliff-ledge tables (`05:7C9A` Seasons / `05:7D09` Ages, called by `05:4742`),
+/// returning the exact cardinal `Facing` direction Link must push to leap off the ledge.
+pub fn cliff_ledge_direction(
+    rom: &OracleRom,
+    collision_group: u8,
+    tile_id: u8,
+) -> Result<Option<Facing>, RomError> {
+    if tile_id == 0x00 || collision_group >= 6 {
+        return Ok(None);
+    }
+    // `05:473E`: tile `0xDD` is a special downward jump ledge in Seasons.
+    if tile_id == 0xDD && rom.game_id() == crate::rom::GameId::Seasons && collision_group == 0 {
+        return Ok(Some(Facing::Down));
+    }
+    let spec = tables_for(rom.game_id());
+    let bank = spec.cliff_ledge_table.bank();
+    let list_ptr =
+        rom.read_u16_le(spec.cliff_ledge_table.offset(u16::from(collision_group) * 2))?;
+    let mut cur = BankAddr::new(bank, list_ptr);
+    for _ in 0..64 {
+        let tid = rom.read_u8(cur)?;
+        if tid == 0x00 {
+            break;
+        }
+        let angle = rom.read_u8(cur.offset(1))?;
+        if tid == tile_id {
+            let dir = match angle {
+                0x00 => Some(Facing::Up),
+                0x08 => Some(Facing::Right),
+                0x10 => Some(Facing::Down),
+                0x18 => Some(Facing::Left),
+                _ => None,
+            };
+            return Ok(dir);
+        }
+        cur = cur.offset(2);
+    }
+    Ok(None)
 }
 
 /// Resolves a `(dest_group, dest_index)` pair through `warpDestinationsTable` in Bank 04.

@@ -1,24 +1,39 @@
 # Unified Zelda Oracle Engine — Agent & Developer Guide
 
 ## Mission
-Clean-room native PC engine written in **Rust** hosting both *The Legend of Zelda: Oracle of Ages* (`AZ8E`) and *The Legend of Zelda: Oracle of Seasons* (`AZ7E`) inside a single application:
+Clean-room, **bit-exact** native PC engine written in **Rust** hosting both *The Legend of Zelda: Oracle of Ages* (`AZ8E`) and *The Legend of Zelda: Oracle of Seasons* (`AZ7E`) inside a single application:
+- **Bit-Exact Base Mechanics:** Every base-game physics rule, animation frame, hitbox, warp transition, script opcode, enemy AI, and drop rate must match the original GBC ROMs (`AZ7E` & `AZ8E`) 1:1.
 - **Authentic Dual-Game Flow:** Each game keeps its own separate campaign, progression, and save slots, with the original **Linked Game & Secrets** system implemented natively (direct save linking + classic password compatibility).
 - **True Widescreen & Living World:** Arbitrary aspect ratios (16:9, 21:9, etc.) with per-room tileset & palette isolation, continuous world coordinates, active multi-room simulation, seamless border extension past map edges, and Fog-of-War for unexplored areas.
-- **Modern Visual & UX Enhancements:** Multi-pass `wgpu` compositor with dynamic lighting + day/night cycle, water reflections, drifting overworld cloud shadows, corner-anchored modern HUD, framed cave/house/menu overlays over the live overworld, and an optional CRT TV post-process filter.
+- **Modern Visual & UX Enhancements:** Toggleable multi-pass `wgpu` compositor (dynamic lighting + day/night cycle, water reflections, drifting cloud shadows, corner-anchored ROM HUD, framed cave/house/menu overlays, optional CRT filter) layered cleanly on top of bit-exact gameplay.
 
 ## Hard Rules
 1. **No Copyrighted Assets in Git:** Never commit `.gbc` ROM files or extracted raw tiles/music/text. All game assets are read directly from the user's local `.gbc` ROMs at runtime.
-2. **Respect Crate Boundaries:**
+2. **SM83-First, Zero-Approximation Discipline:**
+   - Before implementing **any** base-game mechanic, **disassemble the exact SM83 routine in both `AZ7E` and `AZ8E`** using `oracle-inspect` (and check `docs/ROM_SPEC.md` first so already-verified addresses are never re-derived).
+   - Never substitute placeholder physics, animations, or hardcoded nudges when the real GBC ROM specifies exact tables/states.
+   - External community specs may be consulted only to confirm tricky compression/bytecode formats—never copy third-party code verbatim.
+3. **Respect Crate Boundaries:**
    - `crates/oracle-rom`: Pure ROM loading, SHA-256 verification, decompression, data parsers, and SM83 inspection tools. **Zero** GPU, windowing, or audio dependencies.
    - `crates/oracle-world`: World/room chunk grid, streaming window, collision queries, room boundary policies (`Seamless`, `SoftClamp`, `Portal`), and save/link state.
    - `crates/oracle-sim`: Deterministic 60 Hz fixed-timestep simulation (Link physics, entities, items, combat, Oracle Script VM). Must remain **headless-testable** with no GPU dependency.
    - `crates/oracle-render`: `wgpu` widescreen renderer, per-room palette/tileset atlases, HUD, and debug overlays.
    - `crates/oracle-audio`: 4-channel GBC APU synthesizer + Capcom sound sequencer outputting via `cpal`.
    - `crates/oracle-app`: Desktop launcher (`winit` + `egui` F1 dev inspector) wiring everything together.
-3. **Always Test Both ROMs:** Any parser or engine change must be verified against **both** Oracle of Ages (`AZ8E`) and Oracle of Seasons (`AZ7E`).
-4. **Clean-Room Discipline:** Prefer inspecting the two local `.gbc` files directly using our `oracle-inspect` CLI. External community documentation (e.g., ZeldaHacking specs) may be consulted only to confirm tricky compression/bytecode specs—never copy third-party code verbatim.
+4. **Always Test Against Real Data from Both ROMs:**
+   - Every parser or simulation change must be verified with automated tests loading **actual rooms/tables** from **both** Oracle of Seasons (`AZ7E`) and Oracle of Ages (`AZ8E`)—do not rely solely on synthetic mocks.
+5. **Always Update Documentation After Changes:**
+   - Record every newly verified SM83 routine, table address, and invariant in `docs/ROM_SPEC.md`.
+   - Keep `docs/ROADMAP.md` and `README.md` current after every completed session/milestone.
+6. **Multi-Session & Token-Efficiency Hygiene:**
+   - Scope each conversation to **one focused session milestone** from `docs/ROADMAP.md` rather than compounding a single mega-session.
+   - Batch ROM inspection commands and use quiet test output (`cargo test --workspace -q`) to keep context lean.
+
+## Key Reference Docs
+- `docs/ROM_SPEC.md` — Verified SM83 routines, ROM table addresses, and hardware invariants for both `AZ7E` and `AZ8E`.
+- `docs/ROADMAP.md` — Track-based, session-sized decompilation roadmap (Tracks A–F).
 
 ## Verification Commands
-- `cargo test --workspace` — Runs all unit tests (including full-ROM integrity checks when the `.gbc` files are present in the workspace root).
-- `cargo clippy --workspace --all-targets` — Ensures clean, warning-free idiomatic Rust.
+- `cargo test --workspace -q` — Runs all unit & real-ROM E2E tests (quiet output).
+- `cargo clippy --workspace --all-targets -- -D warnings` — Ensures clean, warning-free idiomatic Rust.
 - `cargo run -p oracle-rom --bin oracle-inspect -- --help` — Runs the built-in ROM forensics & SM83 disassembler CLI.

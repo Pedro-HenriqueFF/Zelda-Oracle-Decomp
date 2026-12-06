@@ -50,6 +50,7 @@ struct TestTileWorld {
     region: WorldRegion,
     tiles: HashMap<(RoomCoord, u8, u8), u8>,
     solids: HashMap<(RoomCoord, u8, u8), u8>,
+    collision_type_override: Option<u8>,
 }
 
 impl TestTileWorld {
@@ -58,6 +59,16 @@ impl TestTileWorld {
             region,
             tiles: HashMap::new(),
             solids: HashMap::new(),
+            collision_type_override: None,
+        }
+    }
+
+    fn with_collision_type(region: WorldRegion, col_type: u8) -> Self {
+        Self {
+            region,
+            tiles: HashMap::new(),
+            solids: HashMap::new(),
+            collision_type_override: Some(col_type),
         }
     }
 
@@ -118,7 +129,11 @@ impl TileWorld for TestTileWorld {
     }
 
     fn collision_group(&self) -> u8 {
-        0
+        self.collision_type_override.unwrap_or(0)
+    }
+
+    fn collision_type_at_world_px(&self, _wx: i32, _wy: i32) -> u8 {
+        self.collision_type_override.unwrap_or(0)
     }
 }
 
@@ -1042,23 +1057,29 @@ fn water_blocks_shoreline_pit_recovers_and_cliff_ledge_hops_one_way() {
         pit_link.pos.pixel_x()
     );
 
-    // 3. One-way cliff ledge (`0x10`): pushing Up is blocked; pushing Down hops airborne over it.
+    // 3. One-way cliff ledge (real Seasons `0x54` / `col = 0x0F`): pushing Up is blocked; pushing Down hops airborne over it.
+    let seasons = load_both_roms()
+        .into_iter()
+        .find(|r| r.game_id() == GameId::Seasons)
+        .unwrap();
+    let s_data = RomSimProvider::new(&seasons);
     let mut ledge_world = TestTileWorld::new(region);
-    ledge_world.set_tile(room, 4, 3, 0x20, 0x10);
+    ledge_world.set_tile(room, 4, 3, 0x54, 0x0F);
     // Test pushing Up from below the ledge -> strictly blocked!
     let mut up_link = LinkState::spawn_at(WorldPos::from_pixels(4 * 16 + 8, 4 * 16 + 8));
     for _ in 0..30 {
-        up_link.step_with_tiles(
+        up_link.step_with_sim_data(
             PlayerInput {
                 up: true,
                 ..Default::default()
             },
             &ledge_world,
+            &s_data,
         );
     }
     assert!(
         up_link.pos.pixel_y() >= 4 * 16,
-        "pushing Up against 0x10 ledge must stay below row 3 (y >= 64), got y={}",
+        "pushing Up against 0x54 ledge must stay below row 3 (y >= 64), got y={}",
         up_link.pos.pixel_y()
     );
     assert_eq!(up_link.z_subpx, 0);
@@ -1067,16 +1088,17 @@ fn water_blocks_shoreline_pit_recovers_and_cliff_ledge_hops_one_way() {
     let mut down_link = LinkState::spawn_at(WorldPos::from_pixels(4 * 16 + 8, 2 * 16 + 8));
     let mut max_z = 0i32;
     for _ in 0..45 {
-        down_link.step_with_tiles(
+        down_link.step_with_sim_data(
             PlayerInput {
                 down: true,
                 ..Default::default()
             },
             &ledge_world,
+            &s_data,
         );
         max_z = max_z.max(down_link.z_subpx);
     }
-    assert!(max_z > 0, "hopping down a 0x10 cliff ledge must lift Link airborne (z > 0)");
+    assert!(max_z > 0, "hopping down a 0x54 cliff ledge must lift Link airborne (z > 0)");
     assert!(
         down_link.pos.pixel_y() >= 4 * 16,
         "cliff-ledge hop must land Link cleanly below row 3 (y >= 64), got y={}",
@@ -1168,5 +1190,352 @@ fn wooden_shield_deflects_projectiles_and_blocks_enemies_and_zero_hearts_respawn
             rom.game_id()
         );
         assert!(dying_link.invuln_timer > 0);
+    }
+}
+
+#[test]
+fn real_rom_caves_can_be_exited_across_groups_and_edge_masks_in_both_roms() {
+    use oracle_rom::warps::load_room_warps;
+    use oracle_sim::check_warp_trigger_with_world;
+
+    let roms = load_both_roms();
+    let seasons = roms.iter().find(|r| r.game_id() == GameId::Seasons).unwrap();
+    let ages = roms.iter().find(|r| r.game_id() == GameId::Ages).unwrap();
+
+    // Helper: load a real ROM cave room into a local (0,0) TestTileWorld with its exact
+    // `tileset.header.collision_type` and verify walking from `(sx, sy)` triggers an exit warp.
+    let verify_cave_exit = |rom: &OracleRom,
+                            group: u8,
+                            room_id: u8,
+                            region: WorldRegion,
+                            start_px: (i32, i32),
+                            input: PlayerInput,
+                            label: &str| {
+        let data = RomSimProvider::new(rom);
+        let ts_id = oracle_rom::world_data::load_room_tileset_id(rom, group, room_id).unwrap();
+        let ts = oracle_rom::world_data::load_tileset(rom, ts_id, 0).unwrap();
+        let layout =
+            oracle_rom::world_data::load_room_layout(rom, ts.header.layout_group, room_id).unwrap();
+        let warps = load_room_warps(rom, group, room_id).unwrap();
+        let mut world = TestTileWorld::with_collision_type(region, ts.header.collision_type);
+        let origin = RoomCoord::new(0, 0);
+        for row in 0..layout.height {
+            for col in 0..layout.width {
+                let tid = layout.get(col, row);
+                world.set_tile(
+                    origin,
+                    col as u8,
+                    row as u8,
+                    tid,
+                    ts.metatiles[usize::from(tid)].collision,
+                );
+            }
+        }
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(start_px.0, start_px.1));
+        link.warp_cooldown = 0;
+        let mut exited = None;
+        for _ in 0..45 {
+            link.step_with_sim_data(input, &world, &data);
+            if let Some(w) = check_warp_trigger_with_world(&link, region, &warps, &world, &data) {
+                exited = Some(w);
+                break;
+            }
+        }
+        assert!(
+            exited.is_some(),
+            "{label}: Link failed to exit {} g{group} r{room_id:02X} (col_type={}, final pos=({},{}))",
+            rom.game_id(),
+            ts.header.collision_type,
+            link.pos.pixel_x(),
+            link.pos.pixel_y()
+        );
+    };
+
+    // 1. Seasons Windmill Cave g5 rB0 (large 15x11, Bottom-Left RoomEdge mask=4 at col 5)
+    verify_cave_exit(
+        seasons,
+        5,
+        0xB0,
+        WorldRegion::Dungeon {
+            game: GameId::Seasons,
+            group: 5,
+        },
+        (5 * 16 + 8, 9 * 16 + 8),
+        PlayerInput {
+            down: true,
+            ..Default::default()
+        },
+        "Seasons g5 rB0 Bottom-Left exit",
+    );
+
+    // 2. Seasons Windmill Cave g5 rB2 (large 15x11, Bottom-Right RoomEdge mask=8 at col 10!)
+    verify_cave_exit(
+        seasons,
+        5,
+        0xB2,
+        WorldRegion::Dungeon {
+            game: GameId::Seasons,
+            group: 5,
+        },
+        (10 * 16 + 8, 9 * 16 + 8),
+        PlayerInput {
+            down: true,
+            ..Default::default()
+        },
+        "Seasons g5 rB2 Bottom-Right exit (04:4722 mask=8)",
+    );
+
+    // 3. Ages g2 r9E (small 10x8, col_type=1): BOTH bottom RoomEdge exit AND top-left stairs AnyDoorTile!
+    verify_cave_exit(
+        ages,
+        2,
+        0x9E,
+        WorldRegion::Indoors {
+            game: GameId::Ages,
+            group: 2,
+        },
+        (4 * 16 + 15, 6 * 16 + 8),
+        PlayerInput {
+            down: true,
+            ..Default::default()
+        },
+        "Ages g2 r9E Bottom exit",
+    );
+    verify_cave_exit(
+        ages,
+        2,
+        0x9E,
+        WorldRegion::Indoors {
+            game: GameId::Ages,
+            group: 2,
+        },
+        (2 * 16 + 8, 16 + 8),
+        PlayerInput {
+            left: true,
+            ..Default::default()
+        },
+        "Ages g2 r9E Stairs AnyDoorTile exit (col_type=1)",
+    );
+
+    // 4. Ages g4 r24 (large 15x11, Bottom-Left RoomEdge mask=4 at col 7)
+    verify_cave_exit(
+        ages,
+        4,
+        0x24,
+        WorldRegion::Dungeon {
+            game: GameId::Ages,
+            group: 4,
+        },
+        (7 * 16 + 8, 9 * 16 + 8),
+        PlayerInput {
+            down: true,
+            ..Default::default()
+        },
+        "Ages g4 r24 Bottom-Left exit",
+    );
+}
+
+#[test]
+fn real_rom_cliff_ledges_hop_real_pits_fall_rivers_block_and_shield_sprites_load() {
+    let roms = load_both_roms();
+    let seasons = roms.iter().find(|r| r.game_id() == GameId::Seasons).unwrap();
+    let ages = roms.iter().find(|r| r.game_id() == GameId::Ages).unwrap();
+
+    // 1. Real ROM Seasons cliff ledge (`g0 rD8`, col 1 row 3 `CF:03` over row 4 `54:0F` -> lands on row 5 `01:00`).
+    {
+        let region = WorldRegion::Holodrum(Season::Spring);
+        let data = RomSimProvider::new(seasons);
+        let ts_id = oracle_rom::world_data::load_room_tileset_id(seasons, 0, 0xD8).unwrap();
+        let ts = oracle_rom::world_data::load_tileset(seasons, ts_id, 0).unwrap();
+        let layout =
+            oracle_rom::world_data::load_room_layout(seasons, ts.header.layout_group, 0xD8)
+                .unwrap();
+        let mut world = TestTileWorld::with_collision_type(region, ts.header.collision_type);
+        let origin = RoomCoord::new(0, 0);
+        for row in 0..layout.height {
+            for col in 0..layout.width {
+                let tid = layout.get(col, row);
+                world.set_tile(
+                    origin,
+                    col as u8,
+                    row as u8,
+                    tid,
+                    ts.metatiles[usize::from(tid)].collision,
+                );
+            }
+        }
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(16 + 8, 2 * 16 + 8));
+        let mut max_z = 0i32;
+        for _ in 0..55 {
+            link.step_with_sim_data(
+                PlayerInput {
+                    down: true,
+                    ..Default::default()
+                },
+                &world,
+                &data,
+            );
+            max_z = max_z.max(link.z_subpx);
+        }
+        assert!(max_z > 0, "Seasons g0 rD8 real cliff CF:03 must launch Link airborne");
+        assert!(
+            link.pos.pixel_y() >= 5 * 16,
+            "Seasons g0 rD8 real cliff hop must land Link on row 5 (y >= 80), got y={}",
+            link.pos.pixel_y()
+        );
+    }
+
+    // 2. Real ROM Ages cliff ledge (`g0 r79`, col 1 row 4 `06:03` over row 5 `64:0F` -> lands on row 6 `1B:00`).
+    {
+        let region = WorldRegion::LabrynnaPresent;
+        let data = RomSimProvider::new(ages);
+        let ts_id = oracle_rom::world_data::load_room_tileset_id(ages, 0, 0x79).unwrap();
+        let ts = oracle_rom::world_data::load_tileset(ages, ts_id, 0).unwrap();
+        let layout =
+            oracle_rom::world_data::load_room_layout(ages, ts.header.layout_group, 0x79).unwrap();
+        let mut world = TestTileWorld::with_collision_type(region, ts.header.collision_type);
+        let origin = RoomCoord::new(0, 0);
+        for row in 0..layout.height {
+            for col in 0..layout.width {
+                let tid = layout.get(col, row);
+                world.set_tile(
+                    origin,
+                    col as u8,
+                    row as u8,
+                    tid,
+                    ts.metatiles[usize::from(tid)].collision,
+                );
+            }
+        }
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(16 + 8, 3 * 16 + 8));
+        let mut max_z = 0i32;
+        for _ in 0..55 {
+            link.step_with_sim_data(
+                PlayerInput {
+                    down: true,
+                    ..Default::default()
+                },
+                &world,
+                &data,
+            );
+            max_z = max_z.max(link.z_subpx);
+        }
+        assert!(max_z > 0, "Ages g0 r79 real cliff 06:03/64:0F must launch Link airborne");
+        assert!(
+            link.pos.pixel_y() >= 6 * 16,
+            "Ages g0 r79 real cliff hop must land Link on row 6 (y >= 96), got y={}",
+            link.pos.pixel_y()
+        );
+    }
+
+    // 3. Real ROM Ages cave pits (`g2 r9E`, `F5:10` at col 3 row 1): Link steps IN and falls, NOT blocked!
+    {
+        let region = WorldRegion::Indoors {
+            game: GameId::Ages,
+            group: 2,
+        };
+        let data = RomSimProvider::new(ages);
+        let ts_id = oracle_rom::world_data::load_room_tileset_id(ages, 2, 0x9E).unwrap();
+        let ts = oracle_rom::world_data::load_tileset(ages, ts_id, 0).unwrap();
+        let layout =
+            oracle_rom::world_data::load_room_layout(ages, ts.header.layout_group, 0x9E).unwrap();
+        let mut world = TestTileWorld::with_collision_type(region, ts.header.collision_type);
+        let origin = RoomCoord::new(0, 0);
+        for row in 0..layout.height {
+            for col in 0..layout.width {
+                let tid = layout.get(col, row);
+                world.set_tile(
+                    origin,
+                    col as u8,
+                    row as u8,
+                    tid,
+                    ts.metatiles[usize::from(tid)].collision,
+                );
+            }
+        }
+        // Start on solid floor at col 2 row 1 (`6D:18`) and walk Right into real pit `F5:10` (col 3 row 1).
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(2 * 16 + 8, 16 + 8));
+        let start_hearts = link.hearts_quarter;
+        let mut saw_fall = false;
+        for _ in 0..45 {
+            link.step_with_sim_data(
+                PlayerInput {
+                    right: !saw_fall,
+                    ..Default::default()
+                },
+                &world,
+                &data,
+            );
+            if link.pit_fall_timer > 0 {
+                saw_fall = true;
+            }
+        }
+        assert!(saw_fall, "Ages g2 r9E real pit F5:10 must let Link step in and fall (not block!)");
+        assert_eq!(link.hearts_quarter, start_hearts - 2);
+    }
+
+    // 4. Real ROM Ages river (`g0 r77`, `FA:10` at cols 1..2): blocks Link cleanly at shoreline.
+    {
+        let region = WorldRegion::LabrynnaPresent;
+        let data = RomSimProvider::new(ages);
+        let ts_id = oracle_rom::world_data::load_room_tileset_id(ages, 0, 0x77).unwrap();
+        let ts = oracle_rom::world_data::load_tileset(ages, ts_id, 0).unwrap();
+        let layout =
+            oracle_rom::world_data::load_room_layout(ages, ts.header.layout_group, 0x77).unwrap();
+        let mut world = TestTileWorld::with_collision_type(region, ts.header.collision_type);
+        let origin = RoomCoord::new(0, 0);
+        for row in 0..layout.height {
+            for col in 0..layout.width {
+                let tid = layout.get(col, row);
+                world.set_tile(
+                    origin,
+                    col as u8,
+                    row as u8,
+                    tid,
+                    ts.metatiles[usize::from(tid)].collision,
+                );
+            }
+        }
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(4 * 16 + 8, 2 * 16 + 8));
+        for _ in 0..50 {
+            link.step_with_sim_data(
+                PlayerInput {
+                    left: true,
+                    ..Default::default()
+                },
+                &world,
+                &data,
+            );
+        }
+        assert!(
+            link.pos.pixel_x() >= 3 * 16,
+            "Ages g0 r77 real river FA:10 must block Link at x >= 48, got x={}",
+            link.pos.pixel_x()
+        );
+    }
+
+    // 5. Real ROM Link Wooden Shield sprites decode cleanly and differ from unshielded walk frames.
+    for rom in &roms {
+        let sprites = oracle_rom::sprites::LinkSprites::load_from_rom(rom, 0).unwrap();
+        for dir in 0..4 {
+            for step in 0..2 {
+                let shield_opaque = sprites.shield_walk[dir][step]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .filter(|px| px[3] > 0)
+                    .count();
+                assert!(
+                    shield_opaque > 40,
+                    "{}: Link shield_walk[{dir}][{step}] should have opaque sprite pixels",
+                    rom.game_id()
+                );
+                assert_ne!(
+                    sprites.shield_walk[dir][step], sprites.walk[dir][step],
+                    "{}: Link shield_walk[{dir}][{step}] must visibly differ from unshielded walk",
+                    rom.game_id()
+                );
+            }
+        }
     }
 }

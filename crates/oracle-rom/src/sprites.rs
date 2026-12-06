@@ -31,6 +31,9 @@ impl Facing {
 pub struct LinkSprites {
     /// Walk frames: `[dir_idx][walk_frame]` (0=Up, 1=Right, 2=Down, 3=Left; step 0..2).
     pub walk: [[[u8; 16 * 16 * 4]; 2]; 4],
+    /// Raised Wooden Shield walk/idle frames directly from Bank `1A` (`1A:4500..1A:46FF`,
+    /// byte-for-byte identical in both Seasons & Ages): `[dir_idx][walk_frame]`.
+    pub shield_walk: [[[u8; 16 * 16 * 4]; 2]; 4],
     /// Sword-swing windup body poses (`0xAC..0xAF` in `06:593D`): `[dir_idx]`.
     pub swing_windup: [[u8; 16 * 16 * 4]; 4],
     /// Sword-swing mid/thrust/retract body poses (`0xB0..0xB7` in `06:5949`): `[dir_idx]`.
@@ -89,6 +92,20 @@ impl LinkSprites {
         let down_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4200), &link_pal, false)?;
         let down_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4200), &link_pal, true)?;
 
+        // Verified Link Wooden Shield raised walk/idle poses in Bank 1A (identical in both ROMs):
+        //   Up:    1A:4600, 1A:4640
+        //   Right: 1A:4500 H-flipped, 1A:4540 H-flipped
+        //   Down:  1A:4680, 1A:46C0
+        //   Left:  1A:4500, 1A:4540
+        let shield_up_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4600), &link_pal, false)?;
+        let shield_up_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4640), &link_pal, false)?;
+        let shield_left_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4500), &link_pal, false)?;
+        let shield_left_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4540), &link_pal, false)?;
+        let shield_right_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4500), &link_pal, true)?;
+        let shield_right_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4540), &link_pal, true)?;
+        let shield_down_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4680), &link_pal, false)?;
+        let shield_down_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x46C0), &link_pal, false)?;
+
         // Verified Link sword windup body poses (`06:593D`, `0xAC..0xAF`, identical in both ROMs):
         //   Up: 1A:5000, Down: 1A:5080, Left: 1A:5100, Right: H-flip of 1A:5100
         let windup_up = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x5000), &link_pal, false)?;
@@ -131,6 +148,12 @@ impl LinkSprites {
                 [right_a, right_b],
                 [down_a, down_b],
                 [left_a, left_b],
+            ],
+            shield_walk: [
+                [shield_up_a, shield_up_b],
+                [shield_right_a, shield_right_b],
+                [shield_down_a, shield_down_b],
+                [shield_left_a, shield_left_b],
             ],
             swing_windup: [windup_up, windup_right, windup_down, windup_left],
             swing_pose: [swing_up, swing_right, swing_down, swing_left],

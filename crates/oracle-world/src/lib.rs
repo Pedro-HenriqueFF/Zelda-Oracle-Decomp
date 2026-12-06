@@ -242,6 +242,34 @@ pub const fn is_quadrant_solid(collision_byte: u8, local_x: i32, local_y: i32) -
     }
 }
 
+/// Evaluates whether `(local_x, local_y)` inside a 16x16 metatile is solid for **Link**
+/// according to Capcom's exact SM83 Link collision table (`00:1517..00:1532`):
+///
+/// Identical to [`is_quadrant_solid`] for `collision_byte < 0x10`, while for `>= 0x10` it uses
+/// `00:1523..00:1532` where `0x10` (pits `0xF3..=0xF7` and water `0xFA..=0xFF`) is `0x00`
+/// (walkable so Link can step into pits or wade into shallow water, whereas enemies use `00:1507`
+/// where `0x10` is `0xFF` solid).
+#[inline]
+pub const fn is_quadrant_solid_for_link(collision_byte: u8, local_x: i32, local_y: i32) -> bool {
+    if collision_byte < 0x10 {
+        is_quadrant_solid(collision_byte, local_x, local_y)
+    } else {
+        // Exact `00:1523..00:1532` 2px-strip masks for Link (`$DB00 >= 0x10`).
+        const LINK_SPECIAL_MASKS: [u8; 16] = [
+            0x00, 0xFF, 0x03, 0xC0, 0xC3, 0xC3, 0xC3, 0x00, // 0x10..=0x17
+            0x00, 0xFF, 0x03, 0xC0, 0xC1, 0xC1, 0xFF, 0x00, // 0x18..=0x1F
+        ];
+        let idx = (collision_byte & 0x0F) as usize;
+        let mask = LINK_SPECIAL_MASKS[idx];
+        let strip = if idx < 8 {
+            ((local_x >> 1) & 7) as u8
+        } else {
+            ((local_y >> 1) & 7) as u8
+        };
+        ((mask >> strip) & 1) != 0
+    }
+}
+
 /// Tracks per-room Fog-of-War exploration state across both games and all groups,
 /// with smooth per-room reveal interpolation (`0.0 = shrouded`, `1.0 = fully revealed`).
 #[derive(Debug, Clone, Default)]

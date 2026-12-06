@@ -47,21 +47,24 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p oracle-rom --bin oracle-inspect -- --help
 ```
 
-### Controls (Current Prototype)
+### Controls (Current Build)
 
-- **Arrow Keys / WASD:** Move Link (or pan camera in Free-Cam mode)
-- **Z / J / Space:** Wooden Sword swing
+- **Arrow Keys / WASD:** Move Link (or pan camera in Free-Cam mode); push into cliff ledges to leap off
+- **Z / J / Space:** Wooden Sword swing (17-tick ROM animation, cuts bushes/grass/flowers, damages enemies)
+- **X / K:** Raise Wooden Shield (authentic Bank `1A` shield animation, deflects projectiles & blocks frontal enemies)
 - **Tab:** Switch active game (Oracle of Seasons / Oracle of Ages)
-- **F1:** Toggle `egui` Dev Inspector (warps, groups, seasons/eras, visual toggles)
+- **F1:** Toggle `egui` Dev Inspector (warps, groups, seasons/eras, visual toggles, collision & entity spawn overlays)
 - **F2:** Toggle Playable Link / Free-Cam Explorer mode
 - **M / Esc:** Toggle framed pause/map menu overlay
 
 ## Roadmap Status
 
-- [x] **Phase 0:** Cargo workspace, SHA-256 ROM verification, SM83 disassembler & `oracle-inspect` CLI
-- [x] **Phase 1:** Clean-room Capcom decompressors, tileset/metatile/room parsers, and true-widescreen `wgpu` World Explorer for both games
-- [x] **Phase 2:** Playable Link physics (`$DB00` quadrant collision + corner nudging), warps, ROM-asset HUD & minimaps, framed cave overlays, and atmospheric/CRT compositor scaffold
-- [ ] **Phase 3:** Room Object Spawn parser (`oracle-rom`), core `Entity`/`WorldSim` architecture, enemy & pickup sprites, interactive tiles, combat, and multi-room simulation
-- [ ] **Phase 4:** Compressed dialogue/text tables, Oracle Script bytecode VM, and Dungeon 1 vertical slices in both games
-- [ ] **Phase 5:** 4-channel GBC APU synthesizer & Capcom sound sequencer (`oracle-audio`)
-- [ ] **Phase 6:** Native Linked Game & Secrets system, modding API, and visual polish pass
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the full session-sized track roadmap and [docs/ROM_SPEC.md](docs/ROM_SPEC.md) for verified SM83 ROM addresses across both `AZ7E` and `AZ8E`.
+
+- [x] **Foundation (Completed):** Cargo workspace (`unsafe_code = "forbid"`), SHA-256 ROM verification, `oracle-inspect` CLI (`info`, `banks`, `hex`, `disasm`, `ptrs`, `dump-map`, `objects`, `room`), all 4,096 room layouts/tilesets/palettes/animations/warps/objects/stats/drops/metasprites, clash-free true-widescreen `wgpu` renderer + compositor + ROM HUD + framed cave PiP overlays, 60 Hz multi-room `WorldSim`, Wooden Sword/Shield combat, and vertical-slice enemy AI (**101 passing tests**).
+- [ ] **Track A — Bit-Exact Core Link & Interactive World State:** Exact `wWarpTransition` spawn choreography, exact directional shield/jump/pit-fall/drowning animations & physics, pushable blocks, chests, switches, locked doors, room/global flags, and native save slots.
+- [ ] **Track B — Dialogue, Menus & Oracle Script Bytecode VM:** Compressed text/dictionary decoder, ROM font & widescreen dialogue boxes, Oracle Script VM (NPCs, shops, cutscenes), and equipment subscreen.
+- [ ] **Track C — Playable Vertical Slice (Opening → Dungeon 1):** Early items (Bombs, Power Bracelet, Seed Satchel, Roc's Feather) + full playable **Gnarled Root Dungeon (Seasons D1)** and **Spirit's Grave (Ages D1)**.
+- [ ] **Track D — Native Audio Engine (`oracle-audio`):** 4-channel GBC APU synthesizer + Capcom music/SFX bytecode sequencer via `cpal`.
+- [ ] **Track E — Campaign Content Expansion:** Remaining items, enemies, bosses, Subrosia/Past/Underwater, and Dungeons 2–8.
+- [ ] **Track F — Native Linked Game, Secrets, Modding & Visual Polish:** Direct save-slot linking Seasons ↔ Ages, classic password codec, Twinrova/Ganon finale, and HD-retro polish.

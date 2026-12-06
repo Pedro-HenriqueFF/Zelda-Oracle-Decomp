@@ -30,6 +30,13 @@ pub trait TileWorld: CollisionWorld {
     fn collision_group(&self) -> u8 {
         0
     }
+
+    /// Exact ROM tileset `collision_type` (`wActiveCollisions`, `0..=5`) at world pixel `(wx, wy)`.
+    /// Defaults to [`Self::collision_group`], while live GPU chunks return their exact
+    /// `tileset.header.collision_type` so caves, dungeons, and overworlds match Bank `01`/`05`/`06`.
+    fn collision_type_at_world_px(&self, _wx: i32, _wy: i32) -> u8 {
+        self.collision_group()
+    }
 }
 
 /// Abstract read-only provider for ROM gameplay data (enemy stats, drop tables, pickup rewards,
@@ -44,6 +51,9 @@ pub trait SimDataProvider {
     fn sword_tile_probes(&self, facing: Facing, swing_phase: u8) -> (u16, Vec<SwordTileProbe>);
     fn is_warp_door_tile(&self, _collision_group: u8, _tile_id: u8) -> bool {
         false
+    }
+    fn cliff_ledge_direction(&self, _collision_group: u8, _tile_id: u8) -> Option<Facing> {
+        None
     }
 }
 
@@ -105,6 +115,12 @@ impl SimDataProvider for RomSimProvider<'_> {
 
     fn is_warp_door_tile(&self, collision_group: u8, tile_id: u8) -> bool {
         oracle_rom::warps::is_warp_door_tile(self.rom, collision_group, tile_id).unwrap_or(false)
+    }
+
+    fn cliff_ledge_direction(&self, collision_group: u8, tile_id: u8) -> Option<Facing> {
+        oracle_rom::warps::cliff_ledge_direction(self.rom, collision_group, tile_id)
+            .ok()
+            .flatten()
     }
 }
 

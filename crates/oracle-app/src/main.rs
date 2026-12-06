@@ -545,16 +545,26 @@ impl OracleApp {
                             gpu.world_renderer
                                 .get_chunk(active_game, cave.group, 0, cave.room_id)
                         {
-                            if check_warp_trigger_with_world(
+                            if let Some(exit_warp) = check_warp_trigger_with_world(
                                 &cave.link,
                                 cave_region,
                                 &chunk.warps,
                                 &col_view,
                                 &sim_data,
-                            )
-                            .is_some()
-                            {
-                                exit_cave_pos = Some(cave.return_pos);
+                            ) {
+                                let origin_room = self.link.current_room(region).to_room_index();
+                                if exit_warp.dest_group == active_group
+                                    && exit_warp.dest_room == origin_room
+                                {
+                                    exit_cave_pos = Some(cave.return_pos);
+                                } else {
+                                    let dest_region =
+                                        region_for_group(active_game, exit_warp.dest_group, 0);
+                                    let (dest_rw, dest_rh) = dest_region.room_pixel_size();
+                                    let (sx, sy) = exit_warp.spawn_pixels(dest_rw, dest_rh);
+                                    full_warp_target =
+                                        Some((exit_warp.dest_group, exit_warp.dest_room, sx, sy));
+                                }
                             }
                         }
                         if cave.link.warp_cooldown == 0
@@ -631,8 +641,8 @@ impl OracleApp {
                                     full_warp_target = Some((
                                         warp.dest_group,
                                         warp.dest_room,
-                                        spawn_x / 16,
-                                        spawn_y / 16,
+                                        spawn_x,
+                                        spawn_y,
                                     ));
                                 }
                             }
@@ -655,9 +665,55 @@ impl OracleApp {
                     self.link.facing = Facing::Down;
                 } else if let Some(cave) = entered_cave {
                     self.cave_overlay = Some(cave);
-                } else if let Some((dg, dr, dc, drow)) = full_warp_target {
+                } else if let Some((dg, dr, sx, sy)) = full_warp_target {
+                    let prev_hearts = self
+                        .cave_overlay
+                        .as_ref()
+                        .map_or(self.link.hearts_quarter, |c| c.link.hearts_quarter);
+                    let prev_max_hearts = self
+                        .cave_overlay
+                        .as_ref()
+                        .map_or(self.link.max_hearts_quarter, |c| c.link.max_hearts_quarter);
+                    let prev_rupees = self
+                        .cave_overlay
+                        .as_ref()
+                        .map_or(self.link.rupees, |c| c.link.rupees);
+                    let prev_keys = self
+                        .cave_overlay
+                        .as_ref()
+                        .map_or(self.link.keys, |c| c.link.keys);
+                    let leaving_cave_to_overworld =
+                        dg == 0 && (self.active_group >= 2 || self.cave_overlay.is_some());
                     self.active_group = dg;
-                    self.spawn_link_in_room(dr, dc, drow);
+                    let dest_region = region_for_group(self.active_game, dg, self.active_season);
+                    let (drw, drh) = dest_region.room_pixel_size();
+                    let adjusted_sy = if leaving_cave_to_overworld {
+                        (sy + 10).min(drh - 12)
+                    } else {
+                        sy
+                    };
+                    self.spawn_link_in_room(dr, 0, 0);
+                    let coord = RoomCoord::from_room_index(dr);
+                    let dest_pos = WorldPos::from_pixels(
+                        i32::from(coord.col) * drw + sx,
+                        i32::from(coord.row) * drh + adjusted_sy,
+                    );
+                    self.link.pos = dest_pos;
+                    self.link.prev_pos = dest_pos;
+                    self.link.last_safe_pos = dest_pos;
+                    self.link.respawn_pos = dest_pos;
+                    self.link.hearts_quarter = prev_hearts;
+                    self.link.max_hearts_quarter = prev_max_hearts;
+                    self.link.rupees = prev_rupees;
+                    self.link.keys = prev_keys;
+                    self.link.warp_cooldown = 32;
+                    self.link.facing = if leaving_cave_to_overworld {
+                        Facing::Down
+                    } else {
+                        Facing::Up
+                    };
+                    self.camera.center_x = dest_pos.pixel_x() as f32;
+                    self.camera.center_y = dest_pos.pixel_y() as f32;
                 }
             }
 

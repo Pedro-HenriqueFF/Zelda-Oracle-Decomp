@@ -18,7 +18,7 @@ pub use world_sim::{RoomObjectProvider, WorldSim};
 
 use oracle_rom::sprites::Facing;
 use oracle_rom::warps::{ResolvedWarp, WarpTrigger};
-use oracle_world::{is_quadrant_solid, RoomCoord, WorldRegion};
+use oracle_world::{is_quadrant_solid_for_link, RoomCoord, WorldRegion};
 
 /// Fixed simulation step matching original 60 Hz feel (with interpolated rendering at any refresh rate).
 pub const FIXED_DT_SECS: f64 = 1.0 / 60.0;
@@ -299,9 +299,20 @@ impl LinkState {
     }
 
     /// Full 60 Hz Link physics step with quadrant collision, corner-nudging, deep-water shoreline
-    /// blocking, pit-fall recovery, one-way downward cliff-ledge hops, Wooden Shield raising, and
-    /// 0-heart death/respawn.
+    /// blocking, pit-fall recovery, Wooden Shield raising, and 0-heart death/respawn.
     pub fn step_with_tiles(&mut self, input: PlayerInput, world: &impl TileWorld) {
+        self.step_with_sim_data(input, world, &DefaultSimProvider);
+    }
+
+    /// Full 60 Hz Link physics step using live ROM cliff-ledge tables (`05:7C9A` S / `05:7D09` A)
+    /// alongside exact SM83 `$DB00` Link collisions (`00:1517..00:1532`), pit-fall recovery,
+    /// deep-water blocking, Wooden Shield guard, and 0-heart death/respawn.
+    pub fn step_with_sim_data(
+        &mut self,
+        input: PlayerInput,
+        world: &impl TileWorld,
+        data: &dyn SimDataProvider,
+    ) {
         self.prev_pos = self.pos;
 
         if self.warp_cooldown > 0 {
@@ -459,51 +470,57 @@ impl LinkState {
             base_speed
         };
 
-        // Move X axis with corner-nudge assist when moving purely horizontally.
+        // Move X axis with corner-nudge assist and ROM cliff-ledge hopping (`05:4717`).
+        let mut pushed_ledge = false;
         if dx != 0 {
             let next_x = self.pos.x_subpx + dx * speed;
             if !collides_link_world(next_x, self.pos.y_subpx, world) {
                 self.pos.x_subpx = next_x;
             } else if dy == 0 {
-                let nudge = 160;
-                if !collides_link_world(next_x, self.pos.y_subpx - (5 << 8), world)
-                    && !collides_link_world(self.pos.x_subpx, self.pos.y_subpx - nudge, world)
-                {
-                    self.pos.y_subpx -= nudge;
-                } else if !collides_link_world(next_x, self.pos.y_subpx + (5 << 8), world)
-                    && !collides_link_world(self.pos.x_subpx, self.pos.y_subpx + nudge, world)
-                {
-                    self.pos.y_subpx += nudge;
+                let push_dir = if dx < 0 { Facing::Left } else { Facing::Right };
+                if let Some((hop_vx, hop_vy)) = try_cliff_ledge_hop(self.pos, push_dir, world, data) {
+                    pushed_ledge = true;
+                    self.ledge_push_timer = self.ledge_push_timer.saturating_add(1);
+                    if self.ledge_push_timer >= 6 {
+                        self.ledge_hop_timer = 16;
+                        self.ledge_hop_vx = hop_vx;
+                        self.ledge_hop_vy = hop_vy;
+                        self.ledge_push_timer = 0;
+                    }
+                }
+                if !pushed_ledge {
+                    let nudge = 160;
+                    if !collides_link_world(next_x, self.pos.y_subpx - (5 << 8), world)
+                        && !collides_link_world(self.pos.x_subpx, self.pos.y_subpx - nudge, world)
+                    {
+                        self.pos.y_subpx -= nudge;
+                    } else if !collides_link_world(next_x, self.pos.y_subpx + (5 << 8), world)
+                        && !collides_link_world(self.pos.x_subpx, self.pos.y_subpx + nudge, world)
+                    {
+                        self.pos.y_subpx += nudge;
+                    }
                 }
             }
         }
 
-        // Move Y axis with corner-nudge assist and one-way downward cliff-ledge hop (`col == 0x10`).
-        let mut pushed_down_ledge = false;
+        // Move Y axis with corner-nudge assist and ROM cliff-ledge hopping (`05:4717`).
         if dy != 0 {
             let next_y = self.pos.y_subpx + dy * speed;
             if !collides_link_world(self.pos.x_subpx, next_y, world) {
                 self.pos.y_subpx = next_y;
             } else if dx == 0 {
-                let cx = self.pos.pixel_x();
-                let cy = self.pos.pixel_y();
-                if dy > 0 && world.collision_at_world_px(cx, cy + 8) == 0x10 {
-                    let land_y_subpx = self.pos.y_subpx + (30 << 8);
-                    let land_tid = world.tile_at_world_px(cx, cy + 30).map(|(_, _, _, t)| t);
-                    let land_is_pit =
-                        land_tid.is_some_and(|t| is_pit_tile(t, world.collision_group()));
-                    if !land_is_pit && !collides_link_world(self.pos.x_subpx, land_y_subpx, world) {
-                        pushed_down_ledge = true;
-                        self.ledge_push_timer = self.ledge_push_timer.saturating_add(1);
-                        if self.ledge_push_timer >= 8 {
-                            self.ledge_hop_timer = 16;
-                            self.ledge_hop_vx = 0;
-                            self.ledge_hop_vy = 480;
-                            self.ledge_push_timer = 0;
-                        }
+                let push_dir = if dy < 0 { Facing::Up } else { Facing::Down };
+                if let Some((hop_vx, hop_vy)) = try_cliff_ledge_hop(self.pos, push_dir, world, data) {
+                    pushed_ledge = true;
+                    self.ledge_push_timer = self.ledge_push_timer.saturating_add(1);
+                    if self.ledge_push_timer >= 6 {
+                        self.ledge_hop_timer = 16;
+                        self.ledge_hop_vx = hop_vx;
+                        self.ledge_hop_vy = hop_vy;
+                        self.ledge_push_timer = 0;
                     }
                 }
-                if !pushed_down_ledge {
+                if !pushed_ledge {
                     let nudge = 160;
                     if !collides_link_world(self.pos.x_subpx - (5 << 8), next_y, world)
                         && !collides_link_world(self.pos.x_subpx - nudge, self.pos.y_subpx, world)
@@ -517,44 +534,93 @@ impl LinkState {
                 }
             }
         }
-        if !pushed_down_ledge {
+        if !pushed_ledge {
             self.ledge_push_timer = 0;
         }
 
-        // Check pit hazard at Link's center feet (`05:6E51`: `0xF3` pit/hole) and update `last_safe_pos`.
+        // Check pit hazard at Link's center feet (`05:6E51`: `0xF3` overworld, `0xF3..=0xF7`
+        // caves/dungeons) and update `last_safe_pos`.
         let cx = self.pos.pixel_x();
         let cy = self.pos.pixel_y() + 2;
-        let col_group = world.collision_group();
+        let col_type = world.collision_type_at_world_px(cx, cy);
         if let Some((_, _, _, tid)) = world.tile_at_world_px(cx, cy) {
-            if is_pit_tile(tid, col_group) {
+            if is_pit_tile(tid, col_type) {
                 self.pit_fall_timer = 18;
-            } else if !is_deep_water_tile(tid) && world.collision_at_world_px(cx, cy) == 0x00 {
+            } else if !is_deep_water_tile(tid, world.collision_at_world_px(cx, cy))
+                && world.collision_at_world_px(cx, cy) == 0x00
+            {
                 self.last_safe_pos = self.pos;
             }
         }
     }
 }
 
-/// Deep water / waterfall / ocean tiles that block Link on foot (without Flippers/Mermaid Suit).
-/// Shallow puddles (`0xFA`) remain wadeable; `0xFB..=0xFF` (including `0xFD` deep water) are solid.
-#[inline]
-pub const fn is_deep_water_tile(tile_id: u8) -> bool {
-    tile_id >= 0xFB
+/// Checks Capcom's SM83 `05:4717` / `05:4771` cliff-ledge jump probe against the ROM's Bank `05`
+/// cliff-ledge table (`05:7C9A` S / `05:7D09` A) and computes the 16-tick hop velocity `(vx, vy)`
+/// needed to land cleanly on open non-pit ground beyond the cliff wall (supporting both 1-tile and
+/// 2-tile tall cliff faces such as `CF:03` over `54:0F`).
+fn try_cliff_ledge_hop(
+    pos: WorldPos,
+    push_dir: Facing,
+    world: &impl TileWorld,
+    data: &dyn SimDataProvider,
+) -> Option<(i32, i32)> {
+    let cx = pos.pixel_x();
+    let cy = pos.pixel_y();
+    // Exact `05:4771` `(dx, dy)` probe offsets for Up, Right, Down, Left.
+    let (pdx, pdy, step_x, step_y) = match push_dir {
+        Facing::Up => (0, -6, 0, -1),
+        Facing::Right => (4, 0, 1, 0),
+        Facing::Down => (0, 8, 0, 1),
+        Facing::Left => (-5, 0, -1, 0),
+    };
+    let px = cx + pdx;
+    let py = cy + pdy;
+    let col_type = world.collision_type_at_world_px(px, py);
+    let (_, _, _, tid) = world.tile_at_world_px(px, py)?;
+    if data.cliff_ledge_direction(col_type, tid) != Some(push_dir) {
+        return None;
+    }
+    // Scan 24, 32, or 40 px ahead for the first open dry landing spot past the cliff wall.
+    for dist_px in [26i32, 34, 42] {
+        let land_x = pos.x_subpx + ((step_x * dist_px) << 8);
+        let land_y = pos.y_subpx + ((step_y * dist_px) << 8);
+        let lx = land_x >> 8;
+        let ly = land_y >> 8;
+        let lct = world.collision_type_at_world_px(lx, ly);
+        let land_is_pit = world
+            .tile_at_world_px(lx, ly)
+            .is_some_and(|(_, _, _, lt)| is_pit_tile(lt, lct));
+        if !land_is_pit && !collides_link_world(land_x, land_y, world) {
+            return Some(((step_x * dist_px * 256) / 16, (step_y * dist_px * 256) / 16));
+        }
+    }
+    None
 }
 
-/// Pit / bottomless hole tiles (`05:6E51`: `0xF3` on overworld, `0xF3..=0xF7` in dungeons).
+/// Deep water / river / ocean tiles that block Link on foot (without Flippers/Mermaid Suit).
+/// In both ROMs, river/lake/ocean tiles (`0xFA..=0xFF` with `col == 0x10`, or `0xFB..=0xFF`)
+/// block walking on foot while pits (`0xF3..=0xF7` with `col == 0x10`) remain steppable so Link
+/// can fall into them.
 #[inline]
-pub const fn is_pit_tile(tile_id: u8, collision_group: u8) -> bool {
-    if collision_group >= 2 {
+pub const fn is_deep_water_tile(tile_id: u8, col_byte: u8) -> bool {
+    tile_id >= 0xFB || (col_byte == 0x10 && tile_id >= 0xFA)
+}
+
+/// Pit / bottomless hole tiles (`05:6E51`: `0xF3` on overworld `col_type == 0`, `0xF3..=0xF7` in
+/// caves/dungeons `col_type >= 1`).
+#[inline]
+pub const fn is_pit_tile(tile_id: u8, collision_type: u8) -> bool {
+    if collision_type >= 1 {
         matches!(tile_id, 0xF3..=0xF7)
     } else {
         tile_id == 0xF3
     }
 }
 
-/// Checks Link's compact 8x8 feet hitbox (`x-4..=x+3`, `y-2..=y+5`) against both `$DB00`
-/// quadrant/strip collisions (exact fit for `0x11`/`0x19` 8px doorways & bridges) and
-/// deep-water shorelines (`0xFB..=0xFF`).
+/// Checks Link's compact 8x8 feet hitbox (`x-4..=x+3`, `y-2..=y+5`) against Capcom's exact
+/// SM83 Link `$DB00` collision table (`00:1517..00:1532`, where `0x10` pits are walkable) and
+/// deep-water shorelines.
 fn collides_link_world(x_subpx: i32, y_subpx: i32, world: &impl TileWorld) -> bool {
     let cx = x_subpx >> 8;
     let cy = y_subpx >> 8;
@@ -566,11 +632,11 @@ fn collides_link_world(x_subpx: i32, y_subpx: i32, world: &impl TileWorld) -> bo
     ];
     for (sx, sy) in samples {
         let col_byte = world.collision_at_world_px(sx, sy);
-        if is_quadrant_solid(col_byte, sx.rem_euclid(16), sy.rem_euclid(16)) {
+        if is_quadrant_solid_for_link(col_byte, sx.rem_euclid(16), sy.rem_euclid(16)) {
             return true;
         }
         if let Some((_, _, _, tid)) = world.tile_at_world_px(sx, sy) {
-            if is_deep_water_tile(tid) {
+            if is_deep_water_tile(tid, col_byte) {
                 return true;
             }
         }
@@ -607,16 +673,18 @@ pub fn check_warp_trigger(
                 }
             }
             WarpTrigger::RoomEdge { mask } => {
-                // Allow slightly wider threshold when actively facing/walking into the exit edge
-                // so Link's feet hitbox (`cy + 6`) triggers interior bottom exits cleanly (`rh - 14`).
-                let hit_up = (mask & 0x01) != 0 && (ly <= 6 || (link.facing == Facing::Up && ly <= 10));
-                let hit_right =
-                    (mask & 0x02) != 0 && (lx >= rw - 7 || (link.facing == Facing::Right && lx >= rw - 11));
-                let hit_down =
-                    (mask & 0x04) != 0 && (ly >= rh - 7 || (link.facing == Facing::Down && ly >= rh - 14));
-                let hit_left =
-                    (mask & 0x08) != 0 && (lx <= 6 || (link.facing == Facing::Left && lx <= 10));
-                if hit_up || hit_right || hit_down || hit_left {
+                // Exact SM83 `04:4722..04:473B` edge-warp bit layout:
+                //   bit 0 (0x01) = Top-Left  (x < split)   bit 1 (0x02) = Top-Right    (x >= split)
+                //   bit 2 (0x04) = Bot-Left  (x < split)   bit 3 (0x08) = Bot-Right    (x >= split)
+                // where `split = 96` for small (160x128) rooms and `128` for large (240x176) rooms.
+                let split_x = if rw > 160 { 128 } else { 96 };
+                let at_top = ly <= 6 || (link.facing == Facing::Up && ly <= 10);
+                let at_bot = ly >= rh - 7 || (link.facing == Facing::Down && ly >= rh - 14);
+                let hit_top_left = (mask & 0x01) != 0 && at_top && lx < split_x;
+                let hit_top_right = (mask & 0x02) != 0 && at_top && lx >= split_x;
+                let hit_bot_left = (mask & 0x04) != 0 && at_bot && lx < split_x;
+                let hit_bot_right = (mask & 0x08) != 0 && at_bot && lx >= split_x;
+                if hit_top_left || hit_top_right || hit_bot_left || hit_bot_right {
                     return Some(warp);
                 }
             }
@@ -648,7 +716,6 @@ pub fn check_warp_trigger_with_world(
         .copied()
         .find(|w| matches!(w.trigger, WarpTrigger::AnyDoorTile))?;
 
-    let col_group = world.collision_group();
     let wx = link.pos.pixel_x();
     let wy = link.pos.pixel_y();
     // Sample Link's center tile plus his forward threshold (`wy - 3` when walking Up into a
@@ -663,7 +730,8 @@ pub fn check_warp_trigger_with_world(
         let Some((_, col, row, tile_id)) = world.tile_at_world_px(px, py) else {
             continue;
         };
-        if !data.is_warp_door_tile(col_group, tile_id) {
+        let col_type = world.collision_type_at_world_px(px, py);
+        if !data.is_warp_door_tile(col_type, tile_id) {
             continue;
         }
         let tile_col_byte = world.collision_at_world_px(px, py);

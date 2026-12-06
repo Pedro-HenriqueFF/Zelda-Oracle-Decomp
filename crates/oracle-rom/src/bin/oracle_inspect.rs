@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use oracle_rom::{objects, sm83, ui_assets, world_data};
+use oracle_rom::{objects, sm83, ui_assets, warps, world_data};
 use oracle_rom::{BankAddr, GameId, OracleRom, RomSet, BANK_SIZE};
 
 fn print_usage() {
@@ -19,6 +19,7 @@ fn print_usage() {
     println!("  oracle-inspect ptrs --game <seasons|ages> --addr <BB:AAAA> [--count <n>] [--stride <2|3>] [--dir <path>]");
     println!("  oracle-inspect dump-map --game <seasons|ages> --group <0..5> [--season <0..3>] [--room <hex>] --out <file.png> [--dir <path>]");
     println!("  oracle-inspect objects --game <seasons|ages> --group <0..7> --room <hex> [--dir <path>]");
+    println!("  oracle-inspect room --game <seasons|ages> --group <0..5> --room <hex> [--season <0..3>] [--dir <path>]");
 }
 
 fn parse_num(s: &str) -> Result<usize, String> {
@@ -498,6 +499,56 @@ fn cmd_objects(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_room(args: &[String]) -> Result<(), String> {
+    let rom = load_game(args)?;
+    let group: u8 = get_flag(args, "--group")
+        .ok_or("missing --group <0..5>")?
+        .parse()
+        .map_err(|_| "invalid --group (expected 0..5)")?;
+    let season: u8 = match get_flag(args, "--season") {
+        Some(s) => s.parse().map_err(|_| "invalid --season (expected 0..3)")?,
+        None => 0,
+    };
+    let room_str = get_flag(args, "--room").ok_or("missing --room <hex>")?;
+    let room_id =
+        u8::from_str_radix(room_str.trim_start_matches("0x").trim_start_matches("0X"), 16)
+            .map_err(|_| format!("invalid --room {room_str:?}"))?;
+
+    let raw_ts = world_data::load_room_tileset_id(&rom, group, room_id).map_err(|e| e.to_string())?;
+    let ts = world_data::load_tileset(&rom, raw_ts, season).map_err(|e| e.to_string())?;
+    let layout = world_data::load_room_layout(&rom, ts.header.layout_group, room_id)
+        .map_err(|e| e.to_string())?;
+    let room_warps = warps::load_room_warps(&rom, group, room_id).map_err(|e| e.to_string())?;
+
+    println!(
+        "=== {} Group {group} Room 0x{room_id:02X} (ts=0x{:02X} col_type={} layout_grp={} {}x{}) ===",
+        rom.game_id(),
+        ts.header.raw_id,
+        ts.header.collision_type,
+        ts.header.layout_group,
+        layout.width,
+        layout.height
+    );
+    println!("Metatiles (tid:col):");
+    for r in 0..layout.height {
+        print!("  r{r:X}: ");
+        for c in 0..layout.width {
+            let tid = layout.get(c, r);
+            let col = ts.metatiles[usize::from(tid)].collision;
+            print!("{tid:02X}:{col:02X} ");
+        }
+        println!();
+    }
+    println!("Warps ({}):", room_warps.len());
+    for (i, w) in room_warps.iter().enumerate() {
+        println!(
+            "  [{i}] {:?} -> g{} r{:02X} col=0x{:X} row=0x{:X} trans=0x{:02X}",
+            w.trigger, w.dest_group, w.dest_room, w.dest_col, w.dest_row, w.transition
+        );
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let Some(cmd) = args.get(1).map(String::as_str) else {
@@ -514,6 +565,7 @@ fn main() -> ExitCode {
         "dump-map" => cmd_dump_map(&args[2..]),
         "dump-ui" => cmd_dump_ui(&args[2..]),
         "objects" => cmd_objects(&args[2..]),
+        "room" => cmd_room(&args[2..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())
