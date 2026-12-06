@@ -25,7 +25,7 @@ use oracle_render::{
 use oracle_rom::objects::{load_room_objects, RoomObjectList};
 use oracle_rom::sprites::Facing;
 use oracle_rom::ui_assets::{load_ingame_minimap, HudAssets};
-use oracle_rom::warps::WarpTrigger;
+use oracle_rom::warps::{WarpChoreography, WarpTrigger};
 use oracle_rom::{GameId, OracleRom, RomSet};
 use oracle_sim::{
     check_warp_trigger_with_world, CaveOverlayState, DayNightClock, EntityKind, LinkState,
@@ -506,7 +506,7 @@ impl OracleApp {
             if let Some(gpu) = self.gpu.as_ref() {
                 let mut entered_cave: Option<CaveOverlayState> = None;
                 let mut exit_cave_pos: Option<WorldPos> = None;
-                let mut full_warp_target: Option<(u8, u8, i32, i32)> = None;
+                let mut full_warp_target: Option<(u8, u8, i32, i32, WarpChoreography)> = None;
 
                 render_alpha = self.sim_clock.advance(dt, |_| {
                     if let Some(cave) = self.cave_overlay.as_mut() {
@@ -562,8 +562,13 @@ impl OracleApp {
                                         region_for_group(active_game, exit_warp.dest_group, 0);
                                     let (dest_rw, dest_rh) = dest_region.room_pixel_size();
                                     let (sx, sy) = exit_warp.spawn_pixels(dest_rw, dest_rh);
-                                    full_warp_target =
-                                        Some((exit_warp.dest_group, exit_warp.dest_room, sx, sy));
+                                    full_warp_target = Some((
+                                        exit_warp.dest_group,
+                                        exit_warp.dest_room,
+                                        sx,
+                                        sy,
+                                        exit_warp.choreography(),
+                                    ));
                                 }
                             }
                         }
@@ -620,12 +625,13 @@ impl OracleApp {
                                 let (dest_rw, dest_rh) = dest_region.room_pixel_size();
                                 let (spawn_x, spawn_y) = warp.spawn_pixels(dest_rw, dest_rh);
                                 if region.is_outdoor_overworld() && warp.is_indoor_cave() {
+                                    // Place return anchor right outside the doorway threshold (+4 px),
+                                    // matching GBC `05:4AC3` exit spawn instead of pushing Link far away.
                                     let ret_x = self.link.pos.pixel_x();
-                                    let ret_y = self.link.pos.pixel_y() + 14;
+                                    let ret_y = self.link.pos.pixel_y() + 4;
                                     let mut cave_link =
                                         LinkState::spawn_at(WorldPos::from_pixels(spawn_x, spawn_y));
-                                    cave_link.facing = Facing::Up;
-                                    cave_link.warp_cooldown = 24;
+                                    cave_link.apply_warp_choreography(warp.choreography());
                                     cave_link.hearts_quarter = self.link.hearts_quarter;
                                     cave_link.max_hearts_quarter = self.link.max_hearts_quarter;
                                     cave_link.rupees = self.link.rupees;
@@ -643,6 +649,7 @@ impl OracleApp {
                                         warp.dest_room,
                                         spawn_x,
                                         spawn_y,
+                                        warp.choreography(),
                                     ));
                                 }
                             }
@@ -665,7 +672,7 @@ impl OracleApp {
                     self.link.facing = Facing::Down;
                 } else if let Some(cave) = entered_cave {
                     self.cave_overlay = Some(cave);
-                } else if let Some((dg, dr, sx, sy)) = full_warp_target {
+                } else if let Some((dg, dr, sx, sy, choreo)) = full_warp_target {
                     let prev_hearts = self
                         .cave_overlay
                         .as_ref()
@@ -687,16 +694,11 @@ impl OracleApp {
                     self.active_group = dg;
                     let dest_region = region_for_group(self.active_game, dg, self.active_season);
                     let (drw, drh) = dest_region.room_pixel_size();
-                    let adjusted_sy = if leaving_cave_to_overworld {
-                        (sy + 10).min(drh - 12)
-                    } else {
-                        sy
-                    };
                     self.spawn_link_in_room(dr, 0, 0);
                     let coord = RoomCoord::from_room_index(dr);
                     let dest_pos = WorldPos::from_pixels(
                         i32::from(coord.col) * drw + sx,
-                        i32::from(coord.row) * drh + adjusted_sy,
+                        i32::from(coord.row) * drh + sy,
                     );
                     self.link.pos = dest_pos;
                     self.link.prev_pos = dest_pos;
@@ -706,12 +708,10 @@ impl OracleApp {
                     self.link.max_hearts_quarter = prev_max_hearts;
                     self.link.rupees = prev_rupees;
                     self.link.keys = prev_keys;
-                    self.link.warp_cooldown = 32;
-                    self.link.facing = if leaving_cave_to_overworld {
-                        Facing::Down
-                    } else {
-                        Facing::Up
-                    };
+                    self.link.apply_warp_choreography(choreo);
+                    if leaving_cave_to_overworld {
+                        self.link.facing = Facing::Down;
+                    }
                     self.camera.center_x = dest_pos.pixel_x() as f32;
                     self.camera.center_y = dest_pos.pixel_y() as f32;
                 }
@@ -810,10 +810,16 @@ impl OracleApp {
                 z: self.link.z_pixels(),
                 facing: self.link.facing,
                 walk_step: self.link.walk_frame(),
+                jump_frame: self.link.jump_anim_frame(),
                 sword_timer: self.link.sword_timer,
                 invuln_timer: self.link.invuln_timer,
+                has_shield: self.link.has_shield,
                 shield_active: self.link.shield_active,
                 pit_fall_timer: self.link.pit_fall_timer,
+                pit_fall_frame: self.link.pit_fall_frame(),
+                drown_splash_frame: self.link.drown_splash_frame(),
+                wading: self.link.wading,
+                in_tall_grass: self.link.in_tall_grass,
                 death_timer: self.link.death_timer,
             })
         } else {
@@ -942,10 +948,16 @@ impl OracleApp {
                     z: cave.link.z_pixels(),
                     facing: cave.link.facing,
                     walk_step: cave.link.walk_frame(),
+                    jump_frame: cave.link.jump_anim_frame(),
                     sword_timer: cave.link.sword_timer,
                     invuln_timer: cave.link.invuln_timer,
+                    has_shield: cave.link.has_shield,
                     shield_active: cave.link.shield_active,
                     pit_fall_timer: cave.link.pit_fall_timer,
+                    pit_fall_frame: cave.link.pit_fall_frame(),
+                    drown_splash_frame: cave.link.drown_splash_frame(),
+                    wading: cave.link.wading,
+                    in_tall_grass: cave.link.in_tall_grass,
                     death_timer: cave.link.death_timer,
                 },
                 &cave_entity_draws,

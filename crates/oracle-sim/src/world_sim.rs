@@ -11,7 +11,7 @@ use oracle_rom::GameId;
 use oracle_world::{RoomCoord, WorldRegion};
 
 use crate::behaviors::{
-    register_core_behaviors, INTERACTION_BUSH_LEAVES, PART_PICKUP,
+    register_core_behaviors, INTERACTION_KILL_ENEMY_PUFF, PART_PICKUP,
 };
 use crate::entity::{
     BehaviorRegistry, DamageEvent, DamageSource, Entity, EntityId, EntityKind, EntitySpawnRequest,
@@ -496,13 +496,13 @@ impl WorldSim {
                 }
             }
 
-            // Spawn enemy death poof + roll authentic ROM enemy drop for every slain enemy.
+            // Spawn authentic enemy death poof (`Interaction 0x02` INTERAC_KILLENEMYPUFF) + roll ROM drop.
             for (game, enemy_id, home_room, pos) in killed_enemies {
                 emitted.push(SimEvent::SpawnEntity(EntitySpawnRequest {
                     kind: EntityKind::Particle,
                     game,
-                    rom_id: INTERACTION_BUSH_LEAVES,
-                    subid: 2,
+                    rom_id: INTERACTION_KILL_ENEMY_PUFF,
+                    subid: 0,
                     var03: 0,
                     home_room,
                     pos,

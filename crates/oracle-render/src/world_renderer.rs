@@ -131,10 +131,16 @@ pub struct LinkDrawInfo {
     pub z: f32,
     pub facing: Facing,
     pub walk_step: usize,
+    pub jump_frame: usize,
     pub sword_timer: u8,
     pub invuln_timer: u8,
+    pub has_shield: bool,
     pub shield_active: bool,
     pub pit_fall_timer: u8,
+    pub pit_fall_frame: Option<usize>,
+    pub drown_splash_frame: Option<usize>,
+    pub wading: bool,
+    pub in_tall_grass: bool,
     pub death_timer: u8,
 }
 
@@ -147,11 +153,19 @@ pub struct FrameStats {
     pub cached_entity_sprites: usize,
 }
 
-/// Link's GPU sprite textures (walk frames, sword-swing body poses, and 8 Wooden Sword orientations).
+/// Link's GPU sprite textures (walk, passive/raised shield, jump, pit-fall, drown splash,
+/// ground shadow, wading ripples, sword-swing body poses, and 8 Wooden Sword orientations).
 struct LinkGpuSprites {
     _textures: Vec<wgpu::Texture>,
     walk_bgs: [[wgpu::BindGroup; 2]; 4],
+    shield_passive_bgs: [[wgpu::BindGroup; 2]; 4],
     shield_walk_bgs: [[wgpu::BindGroup; 2]; 4],
+    jump_bgs: [[wgpu::BindGroup; 3]; 4],
+    pit_fall_bgs: [wgpu::BindGroup; 3],
+    water_splash_bgs: [wgpu::BindGroup; 2],
+    shadow_bg: wgpu::BindGroup,
+    ripple_bgs: [wgpu::BindGroup; 2],
+    grass_bgs: [wgpu::BindGroup; 2],
     swing_windup_bgs: [wgpu::BindGroup; 4],
     swing_bgs: [wgpu::BindGroup; 4],
     sword_bgs: [wgpu::BindGroup; 8],
@@ -159,10 +173,14 @@ struct LinkGpuSprites {
     body_ubg: wgpu::BindGroup,
     sword_ubuf: wgpu::Buffer,
     sword_ubg: wgpu::BindGroup,
+    fx_ubuf: wgpu::Buffer,
+    fx_ubg: wgpu::BindGroup,
     cave_body_ubuf: wgpu::Buffer,
     cave_body_ubg: wgpu::BindGroup,
     cave_sword_ubuf: wgpu::Buffer,
     cave_sword_ubg: wgpu::BindGroup,
+    cave_fx_ubuf: wgpu::Buffer,
+    cave_fx_ubg: wgpu::BindGroup,
 }
 
 /// Manages per-room GPU textures, real ROM border chunks, Link/sword sprites, warps, and collisions.
@@ -497,6 +515,19 @@ impl WorldRenderer {
         }
         let walk_bgs: [[wgpu::BindGroup; 2]; 4] = walk_vec.try_into().ok().unwrap();
 
+        let mut passive_vec = Vec::with_capacity(4);
+        for dir_frames in &decoded.shield_passive {
+            let mut pair = Vec::with_capacity(2);
+            for rgba in dir_frames {
+                let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+                textures.push(tex);
+                pair.push(bg);
+            }
+            let arr: [wgpu::BindGroup; 2] = pair.try_into().ok().unwrap();
+            passive_vec.push(arr);
+        }
+        let shield_passive_bgs: [[wgpu::BindGroup; 2]; 4] = passive_vec.try_into().ok().unwrap();
+
         let mut shield_vec = Vec::with_capacity(4);
         for dir_frames in &decoded.shield_walk {
             let mut pair = Vec::with_capacity(2);
@@ -509,6 +540,57 @@ impl WorldRenderer {
             shield_vec.push(arr);
         }
         let shield_walk_bgs: [[wgpu::BindGroup; 2]; 4] = shield_vec.try_into().ok().unwrap();
+
+        let mut jump_vec = Vec::with_capacity(4);
+        for dir_frames in &decoded.jump {
+            let mut triple = Vec::with_capacity(3);
+            for rgba in dir_frames {
+                let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+                textures.push(tex);
+                triple.push(bg);
+            }
+            let arr: [wgpu::BindGroup; 3] = triple.try_into().ok().unwrap();
+            jump_vec.push(arr);
+        }
+        let jump_bgs: [[wgpu::BindGroup; 3]; 4] = jump_vec.try_into().ok().unwrap();
+
+        let mut pit_vec = Vec::with_capacity(3);
+        for rgba in &decoded.pit_fall {
+            let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+            textures.push(tex);
+            pit_vec.push(bg);
+        }
+        let pit_fall_bgs: [wgpu::BindGroup; 3] = pit_vec.try_into().ok().unwrap();
+
+        let mut splash_vec = Vec::with_capacity(2);
+        for rgba in &decoded.water_splash {
+            let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+            textures.push(tex);
+            splash_vec.push(bg);
+        }
+        let water_splash_bgs: [wgpu::BindGroup; 2] = splash_vec.try_into().ok().unwrap();
+
+        let shadow_rgba = build_ground_shadow_16x16();
+        let (shadow_tex, shadow_bg) = self.upload_sprite_tex(device, queue, &shadow_rgba);
+        textures.push(shadow_tex);
+
+        let mut ripple_vec = Vec::with_capacity(2);
+        for frame in 0..2 {
+            let rgba = build_wading_ripple_16x16(frame);
+            let (tex, bg) = self.upload_sprite_tex(device, queue, &rgba);
+            textures.push(tex);
+            ripple_vec.push(bg);
+        }
+        let ripple_bgs: [wgpu::BindGroup; 2] = ripple_vec.try_into().ok().unwrap();
+
+        let mut grass_vec = Vec::with_capacity(2);
+        for frame in 0..2 {
+            let rgba = build_tall_grass_rustle_16x16(frame);
+            let (tex, bg) = self.upload_sprite_tex(device, queue, &rgba);
+            textures.push(tex);
+            grass_vec.push(bg);
+        }
+        let grass_bgs: [wgpu::BindGroup; 2] = grass_vec.try_into().ok().unwrap();
 
         let mut windup_vec = Vec::with_capacity(4);
         for rgba in &decoded.swing_windup {
@@ -536,15 +618,24 @@ impl WorldRenderer {
 
         let (body_ubuf, body_ubg) = self.make_quad_ubuf(device);
         let (sword_ubuf, sword_ubg) = self.make_quad_ubuf(device);
+        let (fx_ubuf, fx_ubg) = self.make_quad_ubuf(device);
         let (cave_body_ubuf, cave_body_ubg) = self.make_quad_ubuf(device);
         let (cave_sword_ubuf, cave_sword_ubg) = self.make_quad_ubuf(device);
+        let (cave_fx_ubuf, cave_fx_ubg) = self.make_quad_ubuf(device);
 
         self.link_sprites.insert(
             rom.game_id(),
             LinkGpuSprites {
                 _textures: textures,
                 walk_bgs,
+                shield_passive_bgs,
                 shield_walk_bgs,
+                jump_bgs,
+                pit_fall_bgs,
+                water_splash_bgs,
+                shadow_bg,
+                ripple_bgs,
+                grass_bgs,
                 swing_windup_bgs,
                 swing_bgs,
                 sword_bgs,
@@ -552,10 +643,14 @@ impl WorldRenderer {
                 body_ubg,
                 sword_ubuf,
                 sword_ubg,
+                fx_ubuf,
+                fx_ubg,
                 cave_body_ubuf,
                 cave_body_ubg,
                 cave_sword_ubuf,
                 cave_sword_ubg,
+                cave_fx_ubuf,
+                cave_fx_ubg,
             },
         );
         Ok(())
@@ -1031,6 +1126,16 @@ impl WorldRenderer {
                 };
                 queue.write_buffer(&link_gpu.sword_ubuf, 0, bytemuck::bytes_of(&sword_u));
             }
+            if ld.z > 0.5 || ld.wading || ld.in_tall_grass {
+                let fx_u = QuadUniforms {
+                    cam_min: [view_rect.min_x, view_rect.min_y],
+                    cam_size,
+                    room_origin: [ld.x - 8.0, ld.y - 8.0],
+                    room_size: [16.0, 16.0],
+                    tint: [1.0, 1.0, 1.0, 1.0],
+                };
+                queue.write_buffer(&link_gpu.fx_ubuf, 0, bytemuck::bytes_of(&fx_u));
+            }
         }
 
         {
@@ -1098,16 +1203,16 @@ impl WorldRenderer {
                 }
             }
 
-            // 4. Draw Link + Wooden Sword sprite (authentic 2-pose body + lunge + sword Z-order)
+            // 4. Draw Link + Ground Shadow / Wading Ripples + Wooden Sword sprite
             if let (Some(ld), Some(link_gpu)) = (link_draw, self.link_sprites.get(&rom.game_id())) {
                 pass.set_pipeline(&self.alpha_pipeline);
-                let dir_idx = link_facing_index(ld);
-                let body_tex_bg = match sword_vis {
-                    Some(sv) if sv.use_windup_pose => &link_gpu.swing_windup_bgs[dir_idx],
-                    Some(_) => &link_gpu.swing_bgs[dir_idx],
-                    None if ld.shield_active => &link_gpu.shield_walk_bgs[dir_idx][ld.walk_step & 1],
-                    None => &link_gpu.walk_bgs[dir_idx][ld.walk_step & 1],
-                };
+                let body_tex_bg = select_link_body_bg(ld, sword_vis, link_gpu);
+
+                if ld.z > 0.5 {
+                    pass.set_bind_group(0, &link_gpu.fx_ubg, &[]);
+                    pass.set_bind_group(1, &link_gpu.shadow_bg, &[]);
+                    pass.draw(0..6, 0..1);
+                }
 
                 let sword_behind = sword_vis.is_some_and(|sv| sv.sword_behind);
                 if sword_behind {
@@ -1121,6 +1226,21 @@ impl WorldRenderer {
                 pass.set_bind_group(0, &link_gpu.body_ubg, &[]);
                 pass.set_bind_group(1, body_tex_bg, &[]);
                 pass.draw(0..6, 0..1);
+
+                if (ld.wading || ld.in_tall_grass)
+                    && ld.z <= 0.5
+                    && ld.pit_fall_frame.is_none()
+                    && ld.drown_splash_frame.is_none()
+                {
+                    let fx_tex = if ld.wading {
+                        &link_gpu.ripple_bgs[ld.walk_step & 1]
+                    } else {
+                        &link_gpu.grass_bgs[ld.walk_step & 1]
+                    };
+                    pass.set_bind_group(0, &link_gpu.fx_ubg, &[]);
+                    pass.set_bind_group(1, fx_tex, &[]);
+                    pass.draw(0..6, 0..1);
+                }
 
                 if !sword_behind {
                     if let Some(sv) = sword_vis {
@@ -1266,6 +1386,16 @@ impl WorldRenderer {
                 };
                 queue.write_buffer(&link_gpu.cave_sword_ubuf, 0, bytemuck::bytes_of(&sword_u));
             }
+            if link_local.z > 0.5 || link_local.wading || link_local.in_tall_grass {
+                let fx_u = QuadUniforms {
+                    cam_min: [0.0, 0.0],
+                    cam_size: [rw, rh],
+                    room_origin: [link_local.x - 8.0, link_local.y - 8.0],
+                    room_size: [16.0, 16.0],
+                    tint: [1.0, 1.0, 1.0, 1.0],
+                };
+                queue.write_buffer(&link_gpu.cave_fx_ubuf, 0, bytemuck::bytes_of(&fx_u));
+            }
         }
 
         let Some(chunk) = self.chunks.get(&key) else {
@@ -1312,15 +1442,12 @@ impl WorldRenderer {
 
         if let Some(link_gpu) = self.link_sprites.get(&rom.game_id()) {
             pass.set_pipeline(&self.alpha_pipeline);
-            let dir_idx = link_facing_index(link_local);
-            let body_bg = match sword_vis {
-                Some(sv) if sv.use_windup_pose => &link_gpu.swing_windup_bgs[dir_idx],
-                Some(_) => &link_gpu.swing_bgs[dir_idx],
-                None if link_local.shield_active => {
-                    &link_gpu.shield_walk_bgs[dir_idx][link_local.walk_step & 1]
-                }
-                None => &link_gpu.walk_bgs[dir_idx][link_local.walk_step & 1],
-            };
+            let body_bg = select_link_body_bg(link_local, sword_vis, link_gpu);
+            if link_local.z > 0.5 {
+                pass.set_bind_group(0, &link_gpu.cave_fx_ubg, &[]);
+                pass.set_bind_group(1, &link_gpu.shadow_bg, &[]);
+                pass.draw(0..6, 0..1);
+            }
             let sword_behind = sword_vis.is_some_and(|sv| sv.sword_behind);
             if sword_behind {
                 if let Some(sv) = sword_vis {
@@ -1333,6 +1460,21 @@ impl WorldRenderer {
             pass.set_bind_group(1, body_bg, &[]);
             pass.draw(0..6, 0..1);
 
+            if (link_local.wading || link_local.in_tall_grass)
+                && link_local.z <= 0.5
+                && link_local.pit_fall_frame.is_none()
+                && link_local.drown_splash_frame.is_none()
+            {
+                let fx_tex = if link_local.wading {
+                    &link_gpu.ripple_bgs[link_local.walk_step & 1]
+                } else {
+                    &link_gpu.grass_bgs[link_local.walk_step & 1]
+                };
+                pass.set_bind_group(0, &link_gpu.cave_fx_ubg, &[]);
+                pass.set_bind_group(1, fx_tex, &[]);
+                pass.draw(0..6, 0..1);
+            }
+
             if !sword_behind {
                 if let Some(sv) = sword_vis {
                     pass.set_bind_group(0, &link_gpu.cave_sword_ubg, &[]);
@@ -1342,6 +1484,114 @@ impl WorldRenderer {
             }
         }
     }
+}
+
+fn select_link_body_bg(
+    ld: LinkDrawInfo,
+    sword_vis: Option<oracle_rom::sprites::SwordSwingVisual>,
+    link_gpu: &LinkGpuSprites,
+) -> &wgpu::BindGroup {
+    if let Some(pf) = ld.pit_fall_frame {
+        return &link_gpu.pit_fall_bgs[pf.min(2)];
+    }
+    if let Some(sf) = ld.drown_splash_frame {
+        return &link_gpu.water_splash_bgs[sf & 1];
+    }
+    let dir_idx = link_facing_index(ld);
+    match sword_vis {
+        Some(sv) if sv.use_windup_pose => &link_gpu.swing_windup_bgs[dir_idx],
+        Some(_) => &link_gpu.swing_bgs[dir_idx],
+        None if ld.z > 0.5 => &link_gpu.jump_bgs[dir_idx][ld.jump_frame.min(2)],
+        None if ld.shield_active => &link_gpu.shield_walk_bgs[dir_idx][ld.walk_step & 1],
+        None if ld.has_shield => &link_gpu.shield_passive_bgs[dir_idx][ld.walk_step & 1],
+        None => &link_gpu.walk_bgs[dir_idx][ld.walk_step & 1],
+    }
+}
+
+/// Builds a crisp 16x16 GBC elliptical ground shadow sprite positioned at Link's feet (`y = 11..15`).
+fn build_ground_shadow_16x16() -> [u8; 16 * 16 * 4] {
+    let mut rgba = [0u8; 16 * 16 * 4];
+    for y in 11..=14 {
+        let (x0, x1) = if y == 11 || y == 14 { (5, 10) } else { (3, 12) };
+        for x in x0..=x1 {
+            let dst = (y * 16 + x) * 4;
+            rgba[dst..dst + 4].copy_from_slice(&[10, 12, 18, 175]);
+        }
+    }
+    rgba
+}
+
+/// Builds a 2-frame crisp GBC shallow-water wading ripple overlay at Link's feet (`y = 10..15`).
+fn build_wading_ripple_16x16(frame: usize) -> [u8; 16 * 16 * 4] {
+    let mut rgba = [0u8; 16 * 16 * 4];
+    let foam = [224u8, 248, 255, 235];
+    let rim = [64u8, 152, 232, 215];
+    let shift = if frame == 0 { 0usize } else { 1usize };
+    // Left & right water ripple arcs around Link's boots.
+    let pts_foam: &[(usize, usize)] = &[
+        (2 + shift, 12),
+        (3 + shift, 13),
+        (4 + shift, 13),
+        (13 - shift, 12),
+        (12 - shift, 13),
+        (11 - shift, 13),
+        (6, 14),
+        (7, 14),
+        (8, 14),
+        (9, 14),
+    ];
+    let pts_rim: &[(usize, usize)] = &[
+        (2 + shift, 13),
+        (3 + shift, 14),
+        (4 + shift, 14),
+        (5, 14),
+        (13 - shift, 13),
+        (12 - shift, 14),
+        (11 - shift, 14),
+        (10, 14),
+    ];
+    for &(x, y) in pts_rim {
+        let dst = (y * 16 + x) * 4;
+        rgba[dst..dst + 4].copy_from_slice(&rim);
+    }
+    for &(x, y) in pts_foam {
+        let dst = (y * 16 + x) * 4;
+        rgba[dst..dst + 4].copy_from_slice(&foam);
+    }
+    rgba
+}
+
+/// Builds a 2-frame crisp GBC tall-grass foot rustle overlay (`hazard == 0x05`, `0xF8`/`0xF9`).
+fn build_tall_grass_rustle_16x16(frame: usize) -> [u8; 16 * 16 * 4] {
+    let mut rgba = [0u8; 16 * 16 * 4];
+    let light = [132u8, 224, 68, 235];
+    let dark = [36u8, 128, 36, 235];
+    let s = if frame == 0 { 0usize } else { 1usize };
+    let blades_dark: &[(usize, usize)] = &[
+        (3 + s, 13),
+        (4 + s, 14),
+        (7, 14),
+        (8, 14),
+        (12 - s, 13),
+        (11 - s, 14),
+    ];
+    let blades_light: &[(usize, usize)] = &[
+        (3 + s, 12),
+        (5 + s, 13),
+        (7, 13),
+        (8, 13),
+        (12 - s, 12),
+        (10 - s, 13),
+    ];
+    for &(x, y) in blades_dark {
+        let dst = (y * 16 + x) * 4;
+        rgba[dst..dst + 4].copy_from_slice(&dark);
+    }
+    for &(x, y) in blades_light {
+        let dst = (y * 16 + x) * 4;
+        rgba[dst..dst + 4].copy_from_slice(&light);
+    }
+    rgba
 }
 
 fn link_facing_index(ld: LinkDrawInfo) -> usize {
@@ -1358,13 +1608,11 @@ fn compute_link_body_quad(
     cam_min: [f32; 2],
     cam_size: [f32; 2],
 ) -> (QuadUniforms, f32) {
-    let scale = if ld.pit_fall_timer > 0 {
-        (f32::from(ld.pit_fall_timer) / 18.0).clamp(0.25, 1.0)
-    } else {
-        1.0
-    };
-    let size = 16.0 * scale;
-    let half = size * 0.5;
+    // Use full 16x16 authentic Bank 1A sprites for the 3-frame pit-fall animation (`1A:4100/4140/4160`)
+    // instead of artificially shrinking the quad.
+    let scale = 1.0f32;
+    let size = 16.0;
+    let half = 8.0;
     let (bdx, bdy) = body_offset.unwrap_or((0.0, 0.0));
     let tint = if ld.death_timer > 0 {
         if (ld.death_timer & 2) != 0 {
@@ -1372,13 +1620,6 @@ fn compute_link_body_quad(
         } else {
             [1.6, 1.6, 1.6, 0.95]
         }
-    } else if ld.pit_fall_timer > 0 {
-        [
-            0.40 + 0.60 * scale,
-            0.40 + 0.60 * scale,
-            0.45 + 0.55 * scale,
-            scale.max(0.45),
-        ]
     } else if ld.invuln_timer > 0 && (ld.invuln_timer & 2) != 0 {
         [2.2, 0.65, 0.65, 0.9]
     } else {

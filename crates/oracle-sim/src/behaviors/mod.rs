@@ -28,6 +28,7 @@ pub const PART_OCTOROK_ROCK: u8 = 0x18;
 pub const PART_MOBLIN_ARROW: u8 = 0x1A;
 
 pub const INTERACTION_BUSH_LEAVES: u8 = 0x00;
+pub const INTERACTION_KILL_ENEMY_PUFF: u8 = 0x02;
 
 /// Registers all core overworld enemy, projectile, pickup, and particle behaviors.
 pub fn register_core_behaviors(registry: &mut BehaviorRegistry) {
@@ -68,6 +69,11 @@ pub fn register_core_behaviors(registry: &mut BehaviorRegistry) {
     registry.register_shared(
         EntityKind::Particle,
         INTERACTION_BUSH_LEAVES,
+        pickups::ParticleBehavior,
+    );
+    registry.register_shared(
+        EntityKind::Particle,
+        INTERACTION_KILL_ENEMY_PUFF,
         pickups::ParticleBehavior,
     );
 }

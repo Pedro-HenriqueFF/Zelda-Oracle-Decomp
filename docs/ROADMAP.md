@@ -7,7 +7,7 @@
 ## Completed Foundation (Verified Against Both `AZ7E` & `AZ8E`)
 - **ROM & Forensics (`oracle-rom`):** SHA-256 verification, Capcom decompression (modes 0–3), all 4,096 room layouts/tilesets/palettes/animations, Bank `04`/`01` warps, Bank `05` cliff ledges, room object lists, Bank `3F` enemy stats & drops, breakable tiles, OAM metasprites, and `oracle-inspect` CLI (`info`, `banks`, `hex`, `disasm`, `ptrs`, `dump-map`, `objects`, `room`).
 - **Widescreen Engine (`oracle-world`, `oracle-render`, `oracle-app`):** Per-room isolated `wgpu` rendering for clash-free true widescreen (16:9/21:9), real ROM-tile border extension, multi-pass compositor (Day/Night lighting, water reflections, cloud shadows, Fog-of-War, CRT), authentic ROM 4-corner HUD + in-game minimap, framed PiP cave/house overlays with live interior NPCs, and `F1` Dev Inspector.
-- **Core Simulation (`oracle-sim`):** 60 Hz deterministic multi-room `WorldSim`, exact SM83 `$DB00` Link (`00:1523`) & Enemy (`00:1507`) collisions, Wooden Sword 17-tick ROM animation & breakable-tile cutting, Wooden Shield blocking, vertical-slice enemy AI (Octorok, Moblins, Red/Green Zol, Gel, Keese, Stalfos), and **101 passing tests**.
+- **Core Simulation (`oracle-sim`):** 60 Hz deterministic multi-room `WorldSim`, exact SM83 `$DB00` Link (`00:1523`) & Enemy (`00:1507`) collisions, `05:4AC3` warp spawn & walk-in/stairs/drop-in choreography, Bank `06` passive & raised Wooden Shield OAM frames, `05:6DF0`/`05:5A3B` cliff-ledge jump (`v0=$180`, gravity `$20`, jump sprite + ground shadow), `05:5DD9` pit-center suction + 3-frame Bank `1A` pit-fall animation, `05:7BAD`/`05:7C6E` deep-water drowning & shallow-water wading ripples, Wooden Sword 17-tick ROM animation & breakable-tile cutting, vertical-slice enemy AI (Octorok, Moblins, Red/Green Zol, Gel, Keese, Stalfos), and **102 passing tests**.
 
 ---
 
@@ -15,12 +15,12 @@
 
 ### Track A — Bit-Exact Core Link & Interactive World State *(2 Sessions)*
 Finish **100% SM83-accurate Link** and persistent world interactivity before building dungeons and scripts on top.
-- **Session A1 — Bit-Exact Link Mechanics & Warp Transitions:**
-  - Disassemble & implement exact `05:4AC3` `wWarpTransition` spawn/walk-in/stairs-emerge behavior for caves, houses, and dungeons.
-  - Fix Bank `06` (`06:5739`) exact directional OAM frames for Wooden Shield (idle & walk, passive vs raised).
-  - Implement exact `05:6DF0` cliff-ledge jump sprite + ground shadow OAM + gravity `$20`.
-  - Implement exact `05:6E51` pit-center suction + 3-frame Bank `1A` fall animation.
-  - Implement exact deep-water drowning (splash animation, ½ heart penalty, safe-land respawn) & shallow-water wading ripples.
+- **Session A1 — Bit-Exact Link Mechanics & Warp Transitions *(Completed)*:**
+  - [x] Disassembled & implemented exact `05:49DF`/`05:4AC3` (S) & `05:4A26`/`05:4B0A` (A) `wWarpTransition` spawn/walk-in/stairs-emerge/drop-in choreography for caves, houses, and dungeons.
+  - [x] Fixed Bank `06` (`06:5739` S / `06:59B1` A) exact directional OAM frames for Wooden Shield (all 4 directions, idle & walk, passive `1A:4400..4540` vs raised `1A:4600..47C0`, unflipped `oam=00`).
+  - [x] Implemented exact `05:6DF0`/`05:5A3B` cliff-ledge jump sprite (`Anim 0x19`, `1A:58C0/58E0/5900`) + ground shadow OAM + gravity `$20` (`v0 = $180`, 24-tick arc).
+  - [x] Implemented exact `05:5DD9` pit-center suction + 3-frame Bank `1A` fall animation (`Anim 0x0D`, `16+10+10 = 36` ticks, `1A:4100/4140/4160`).
+  - [x] Implemented exact `05:7BAD` (S) / `05:7C6E` (A) deep-water drowning (2-frame Bank `1A` splash `1A:4F40/4F60`, ½ heart penalty, `60`-tick invuln, safe-land respawn) & shallow-water wading ripples.
 - **Session A2 — Persistent Room/Global Flags, Save Slots & Interactive Tiles:**
   - Pushable blocks (`0x1D`/blocks), floor switches, torches/braziers, treasure chests (open animation + item grant), locked doors & small keys.
   - Per-game persistent room flags, global story flags, and native save slot serialization (separate Seasons & Ages campaigns).

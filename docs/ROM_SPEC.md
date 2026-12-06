@@ -27,9 +27,15 @@
   - Ages: `0`=overworld (`DC..DF, ED..EF`), `1`=Indoors/Caves (`34, 36, 44..47, AF`), `2`=Dungeons (`44..47, 4F`).
 - **Exact `RoomEdge` Bitmask (`04:4722..04:473B`):**
   - `bit 0 (0x01)` = Top-Left (`x < split`), `bit 1 (0x02)` = Top-Right (`x >= split`), `bit 2 (0x04)` = Bottom-Left (`x < split`), `bit 3 (0x08)` = Bottom-Right (`x >= split`), where `split = 96` (small room) or `128` (large room).
-- **Destination Spawn & Transitions (`05:4AC3` `wWarpDestPos` + `wWarpTransition`):**
-  - `0xFF` (`dest_col=0xF, dest_row=0xF`): bottom-center entrance; `0xF_` (`dest_row=0xF`): bottom doorway at `dest_col`.
-  - *TODO (Track A1):* Disassemble full `wWarpTransition` (`trans` byte) entry/exit walk-in, stairs-emerge, and drop-in state machine at `05:4AC3` in both ROMs.
+- **Destination Spawn & Transitions (`05:49DF`/`05:4AC3` S, `05:4A26`/`05:4B0A` A — `wWarpDestPos` + `wWarpTransition`):**
+  - `0xFF` (`dest_col=0xF, dest_row=0xF`): 4-entry `(y, x)` table at `05:4B19` S (`[80,50], [B0,78], [F0,50], [F0,78]`) indexed by `(bit6 << 1) | is_large_room` (bottom-center or top-center entrance).
+  - `0xF_` (`dest_row=0xF, dest_col < 0xF`): doorway at `dest_col * 16 + 8` on the bottom (`bit 6 == 0`) or top (`bit 6 == 1`) edge.
+  - `wWarpTransition & 0x0F` jump table (`05:49E5` S / `05:4A2C` A):
+    - `0x00`: Instant arrival (facing from destination tile `05:4A30`).
+    - `0x01` / `0x04`: Stairs emerge (`05:4A12` / `05:4B21`, SFX `0x6E`).
+    - `0x02` / `0x03`: Doorway/cave **Walk-In** (`05:4A5E` S / `05:4AA5` A): `counter1 = 0x10` (16 ticks), direction from `05:4A91` (`bit 6 == 0` -> Up, `bit 6 == 1` -> Down), walks 16 px into the room.
+    - `0x05` / `0x06`: Ceiling **Drop-In** (`05:4B32` / `05:4B83`, gravity `$20` / `$18`).
+    - `0x07`: Dungeon **Walk-Out** (`05:4BDE`, walks Down `speed = $28`).
 
 ---
 
@@ -39,17 +45,22 @@
 - **Link Wooden Sword (`06:5D1E` S / `06:5FEF` A, `07:5D92`/`07:600E`, `07:5E79`/`07:60FA`, `12:4F69..12:5015`):**
   - 10-tile hand-drawn sheet at `1A:6DC0` (S) / `1A:6DE0` (A) (identical).
   - 17-tick 4-phase timing (`3 + 3 + 8 + 3`), 2-pose body (`1A:5000/5080/5100` windup, `1A:5040/50C0/42C0` thrust), 3 px forward lunge (`12:4040..4061`), `sword.z = Link.z - 2`.
-- **Link Shield Sprites (`1A:4400..1A:47FF`, identical in both ROMs):**
-  - Passive & raised shield frames live in `1A:4400..1A:47FF`, mapped by Bank `06` `06:5739` table.
-  - *TODO (Track A1):* Verify exact Bank `06` OAM flip/index mapping for all 4 directions (idle + walk, passive vs raised shield) so every direction matches GBC pixel-for-pixel.
-- **Cliff-Ledge Jump Tables (`05:4717`, `05:4771` probe offsets, `05:7C9A` S / `05:7D09` A):**
+- **Link Wooden Shield Sprites (`06:5739` S / `06:59B1` A -> `1A:4400..1A:47FF`, byte-for-byte identical in both ROMs):**
+  - **Passive Wooden Shield** (`06:5871` step 0, `06:58FB` step 1; `oam = 00` unflipped for all 4 directions):
+    - Up: `1A:4400`, `1A:4440`; Right: `1A:4500`, `1A:4540`; Down: `1A:4480`, `1A:44C0`; Left: `1A:4080`, `1A:40C0`.
+  - **Raised Wooden Shield** (`06:5889` step 0, `06:590D` step 1; `oam = 00` unflipped for all 4 directions):
+    - Up: `1A:4600`, `1A:4640`; Right: `1A:4780`, `1A:47C0`; Down: `1A:4680`, `1A:46C0`; Left: `1A:4700`, `1A:4740`.
+- **Cliff-Ledge Jump Tables & Physics (`05:4717`, `05:4771` probe offsets, `05:7C9A` S / `05:7D09` A):**
   - 6-entry pointer table indexed by `collision_type` (`0..=5`) -> `(tile_id, angle)` pairs (`0x00=Up, 0x08=Right, 0x10=Down, 0x18=Left`), plus Seasons `0xDD` (`05:473E`).
   - `05:4771` probe offsets `(dy, dx)`: Up `(-6,0)`, Right `(0,+4)`, Down `(+8,0)`, Left `(0,-5)`.
-  - Jump physics (`05:6DF0`): `speedZ = -$180`, horizontal speed `$50`, jump SFX `0x53`.
-  - *TODO (Track A1):* Wire Link's exact jump sprite + ground shadow OAM sprite + gravity `$20`.
-- **Hazards (`05:6E51`):**
-  - Pits: `0xF3` (overworld), `0xF3..=0xF7` (caves/dungeons), `$DB00 = 0x10`. *TODO (Track A1):* Add exact pit-center suction & 3-frame Bank `1A` fall animation.
-  - Deep Water: `0xFA..=0xFF` (`$DB00 = 0x10`). *TODO (Track A1):* Replace solid-blocking placeholder with exact drowning state (splash sprite, ½ heart damage, respawn at last safe dry tile) + shallow-water wading ripples.
+  - Jump physics (`05:6DF0` + `05:5A3B` + `00:1F04`): `speedZ = -$180` (`+1.5 px/tick`), gravity `$20` (`0.125 px/tick²`, 24-tick airborne arc, peak `z = 9 px`), jump SFX `0x53`, ground shadow OAM drawn at `(x, y)` while `z > 0`.
+  - Jump poses (`Anim 0x18`, `06:5CD6`: `09 d8, 09 dc, 06 e0` -> `06:59C1..06:59E4` S / `06:5C39..06:5C5C` A, 3-frame front-flip): `1A:4C00`, `1A:4C20`, `1A:4C40`, `1A:4C60`, `1A:4CA0` with `12:4000..12:4035` OAM layouts (`00`=normal, `01`=H-flip, `02`=V-flip, `03`=HV-flip, `04`=8×16 H-mirrored, `05`=8×16 H-mirrored + V-flip). (`Anim 0x19`, `1A:58C0/5900`, is Roc's Cape glide.)
+- **Tile Hazards, Pit Suction & Drowning (`05:7BAD` S / `05:7C6E` A `hazardCollisionTable`, `05:4275`, `05:5DD9`, `05:4EDC`):**
+  - Per-`collision_type` (`0..=5`) `(tile_id, hazard_id)` tables: `0x01`/`0x02` = Pit, `0x05` = Tall Grass (`0xF8`/`0xF9` S, `0xF8` A), `0x06` = Shallow Water / Puddle (`0xD0` in both ROMs), `0x11`/`0x07`/`0x17` = Deep Water (`0xFA..=0xFD` S, `0xF9`/`0xFA`/`0xFE`/`0xFF` A).
+  - **Pit-Center Suction (`05:5DD9..05:5E25`, `05:4327` `$CCAC = $80`):** Walk speed halved while over pits; every 4 ticks (`$CCB5`), phase 0 pulls Y ±1 px toward `((y+5)&~0xF)+8`, phase 1 pulls X ±1 px toward `(x&~0xF)+8` (doubling pull cadence after 10 ticks so pit seams cannot be crossed on foot); once `(x%16)` and `(y%16)` are in `7..=9`, snaps to tile center (`05:4F11`) and triggers `Anim 0x0D` (`06:5C59`: `16 + 10 + 10 = 36` ticks -> `1A:4100`, `1A:4140` centered, `1A:4160` centered, SFX `0x65`), then deals ½ heart (`2` quarter-hearts, `05:4F82`), `60`-tick (`0x3C`) invuln (`05:4F90`), and respawns at `last_safe_pos`.
+  - **Deep-Water Drowning (`05:436A`, `05:57D9`, `05:4F07`, `06:5C40`):** Walkable `$DB00 = 0x10` triggers 28-tick drowning splash (`1A:4F40`/`1A:4F60`, 8×16 H-mirrored `oam=0x12`), ½ heart damage, `60`-tick invuln, and respawn on last safe dry tile.
+  - **Shallow-Water Wading (`hazard == 0x06`, `0xD0`) & Tall Grass (`hazard == 0x05`, `0xF8`/`0xF9`):** Distinct foot overlays (blue water ripples vs green grass rustle).
+  - **Enemy Death Poof (`3F:6424` S / `3F:6426` A):** `Interaction 0x02` (`INTERAC_KILLENEMYPUFF`, `tile_base = 0x10`, not `0x00` bush leaves); `Interaction 0xB6` (`INTERAC_GASHA_SPOT`) is invisible until a Gasha Seed is planted.
 
 ---
 

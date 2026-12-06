@@ -25,15 +25,26 @@ impl Facing {
     }
 }
 
-/// Decoded 16x16 RGBA8 Link directional walk frames, 2-pose sword-swing frames, and hand-drawn
-/// Wooden Sword blade sprites (4 cardinal + 4 diagonal with slash arc) straight from ROM Bank 1A.
+/// Decoded 16x16 RGBA8 Link directional walk frames, passive & raised Wooden Shield frames,
+/// cliff-ledge jump poses, 3-frame pit-fall & 2-frame water-splash sprites, 2-pose sword-swing
+/// frames, and hand-drawn Wooden Sword blade sprites straight from ROM Bank 1A.
 #[derive(Debug, Clone)]
 pub struct LinkSprites {
     /// Walk frames: `[dir_idx][walk_frame]` (0=Up, 1=Right, 2=Down, 3=Left; step 0..2).
     pub walk: [[[u8; 16 * 16 * 4]; 2]; 4],
-    /// Raised Wooden Shield walk/idle frames directly from Bank `1A` (`1A:4500..1A:46FF`,
-    /// byte-for-byte identical in both Seasons & Ages): `[dir_idx][walk_frame]`.
+    /// Passive Wooden Shield walk/idle frames directly from Bank `06` (`06:5871`/`06:58FB` S,
+    /// `06:5AE9`/`06:5B73` A — identical Bank `1A` tiles in both ROMs): `[dir_idx][walk_frame]`.
+    pub shield_passive: [[[u8; 16 * 16 * 4]; 2]; 4],
+    /// Raised Wooden Shield walk/idle frames directly from Bank `06` (`06:5889`/`06:590D` S,
+    /// `06:5B01`/`06:5B85` A — identical Bank `1A` tiles in both ROMs): `[dir_idx][walk_frame]`.
     pub shield_walk: [[[u8; 16 * 16 * 4]; 2]; 4],
+    /// 3-frame jump / front-flip poses (`Anim 0x18`, `06:5CD6`: `09 d8, 09 dc, 06 e0` ->
+    /// `06:59C1..06:59E4` S / `06:5C39..06:5C5C` A): `[dir_idx][phase 0..3]`.
+    pub jump: [[[u8; 16 * 16 * 4]; 3]; 4],
+    /// 3-frame falling-into-pit sprites (`Anim 0x0D`, `06:5751..06:5759` -> `1A:4100/4140/4160`).
+    pub pit_fall: [[u8; 16 * 16 * 4]; 3],
+    /// 2-frame deep-water drowning splash sprites (`Anim 0x0A`/`0x0C`, `06:575A..06:575F` -> `1A:4F40/4F60`).
+    pub water_splash: [[u8; 16 * 16 * 4]; 2],
     /// Sword-swing windup body poses (`0xAC..0xAF` in `06:593D`): `[dir_idx]`.
     pub swing_windup: [[u8; 16 * 16 * 4]; 4],
     /// Sword-swing mid/thrust/retract body poses (`0xB0..0xB7` in `06:5949`): `[dir_idx]`.
@@ -92,19 +103,78 @@ impl LinkSprites {
         let down_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4200), &link_pal, false)?;
         let down_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4200), &link_pal, true)?;
 
-        // Verified Link Wooden Shield raised walk/idle poses in Bank 1A (identical in both ROMs):
+        // Verified exact Bank 06 (`06:5871`/`06:58FB` S, `06:5AE9`/`06:5B73` A) Passive Wooden
+        // Shield walk/idle poses — `oam = 00` (unflipped!) for ALL 4 directions in both ROMs:
+        //   Up:    1A:4400, 1A:4440
+        //   Right: 1A:4500, 1A:4540
+        //   Down:  1A:4480, 1A:44C0
+        //   Left:  1A:4080, 1A:40C0 (shield on far side)
+        let passive_up_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4400), &link_pal, false)?;
+        let passive_up_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4440), &link_pal, false)?;
+        let passive_right_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4500), &link_pal, false)?;
+        let passive_right_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4540), &link_pal, false)?;
+        let passive_down_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4480), &link_pal, false)?;
+        let passive_down_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x44C0), &link_pal, false)?;
+        let passive_left_a = left_a;
+        let passive_left_b = left_b;
+
+        // Verified exact Bank 06 (`06:5889`/`06:590D` S, `06:5B01`/`06:5B85` A) Raised Wooden
+        // Shield walk/idle poses — `oam = 00` (unflipped!) for ALL 4 directions in both ROMs:
         //   Up:    1A:4600, 1A:4640
-        //   Right: 1A:4500 H-flipped, 1A:4540 H-flipped
+        //   Right: 1A:4780, 1A:47C0
         //   Down:  1A:4680, 1A:46C0
-        //   Left:  1A:4500, 1A:4540
+        //   Left:  1A:4700, 1A:4740
         let shield_up_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4600), &link_pal, false)?;
         let shield_up_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4640), &link_pal, false)?;
-        let shield_left_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4500), &link_pal, false)?;
-        let shield_left_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4540), &link_pal, false)?;
-        let shield_right_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4500), &link_pal, true)?;
-        let shield_right_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4540), &link_pal, true)?;
+        let shield_right_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4780), &link_pal, false)?;
+        let shield_right_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x47C0), &link_pal, false)?;
         let shield_down_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4680), &link_pal, false)?;
         let shield_down_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x46C0), &link_pal, false)?;
+        let shield_left_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4700), &link_pal, false)?;
+        let shield_left_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4740), &link_pal, false)?;
+
+        // Verified exact Bank 06 (`06:5CD6`: `09 d8, 09 dc, 06 e0` -> `06:59C1..06:59E4` S,
+        // `06:5C39..06:5C5C` A, `12:4000..12:4035` OAM layouts 0..5) 3-frame front-flip jump:
+        //   Phase 0 (takeoff): Up 04->1A:4C00, Right 01->1A:4C60 H, Down 05->1A:4C40 MV, Left 00->1A:4C60
+        //   Phase 1 (flip):    Up 04->1A:4C20, Right 01->1A:4CA0 H, Down 05->1A:4C00 MV, Left 00->1A:4CA0
+        //   Phase 2 (tuck):    Up 04->1A:4C40, Right 02->1A:4C60 V, Down 05->1A:4C20 MV, Left 03->1A:4C60 HV
+        let jump_up = [
+            decode_8x16_mirrored_v(rom, BankAddr::new(0x1A, 0x4C00), &link_pal, false)?,
+            decode_8x16_mirrored_v(rom, BankAddr::new(0x1A, 0x4C20), &link_pal, false)?,
+            decode_8x16_mirrored_v(rom, BankAddr::new(0x1A, 0x4C40), &link_pal, false)?,
+        ];
+        let jump_right = [
+            decode_16x16_obj_hv(rom, BankAddr::new(0x1A, 0x4C60), &link_pal, true, false)?,
+            decode_16x16_obj_hv(rom, BankAddr::new(0x1A, 0x4CA0), &link_pal, true, false)?,
+            decode_16x16_obj_hv(rom, BankAddr::new(0x1A, 0x4C60), &link_pal, false, true)?,
+        ];
+        let jump_down = [
+            decode_8x16_mirrored_v(rom, BankAddr::new(0x1A, 0x4C40), &link_pal, true)?,
+            decode_8x16_mirrored_v(rom, BankAddr::new(0x1A, 0x4C00), &link_pal, true)?,
+            decode_8x16_mirrored_v(rom, BankAddr::new(0x1A, 0x4C20), &link_pal, true)?,
+        ];
+        let jump_left = [
+            decode_16x16_obj_hv(rom, BankAddr::new(0x1A, 0x4C60), &link_pal, false, false)?,
+            decode_16x16_obj_hv(rom, BankAddr::new(0x1A, 0x4CA0), &link_pal, false, false)?,
+            decode_16x16_obj_hv(rom, BankAddr::new(0x1A, 0x4C60), &link_pal, true, true)?,
+        ];
+
+        // Verified exact Bank 06 (`06:5751..06:5759`, Anim 0x0D `06:5C59`: 16 + 10 + 10 ticks)
+        // 3-frame falling-into-pit sprites:
+        //   Frame 0: 00 04 41 -> 1A:4100 (16x16)
+        //   Frame 1: 06 42 41 -> 1A:4140 (8x16 centered)
+        //   Frame 2: 06 62 41 -> 1A:4160 (8x16 centered)
+        let pit_0 = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4100), &link_pal, false)?;
+        let pit_1 = decode_8x16_centered(rom, BankAddr::new(0x1A, 0x4140), &link_pal)?;
+        let pit_2 = decode_8x16_centered(rom, BankAddr::new(0x1A, 0x4160), &link_pal)?;
+
+        // Verified exact Bank 06 (`06:575A..06:575F`, Anim 0x0A/0x0C `06:5C40`)
+        // 2-frame deep-water drowning splash sprites (oam=0x12 -> 8x16 H-mirrored to 16x16):
+        //   Frame 0: 12 42 4f -> 1A:4F40
+        //   Frame 1: 12 62 4f -> 1A:4F60
+        let splash_pal = palettes.obj[2]; // Water/blue OBJ palette
+        let splash_0 = decode_8x16_mirrored(rom, BankAddr::new(0x1A, 0x4F40), &splash_pal)?;
+        let splash_1 = decode_8x16_mirrored(rom, BankAddr::new(0x1A, 0x4F60), &splash_pal)?;
 
         // Verified Link sword windup body poses (`06:593D`, `0xAC..0xAF`, identical in both ROMs):
         //   Up: 1A:5000, Down: 1A:5080, Left: 1A:5100, Right: H-flip of 1A:5100
@@ -149,12 +219,21 @@ impl LinkSprites {
                 [down_a, down_b],
                 [left_a, left_b],
             ],
+            shield_passive: [
+                [passive_up_a, passive_up_b],
+                [passive_right_a, passive_right_b],
+                [passive_down_a, passive_down_b],
+                [passive_left_a, passive_left_b],
+            ],
             shield_walk: [
                 [shield_up_a, shield_up_b],
                 [shield_right_a, shield_right_b],
                 [shield_down_a, shield_down_b],
                 [shield_left_a, shield_left_b],
             ],
+            jump: [jump_up, jump_right, jump_down, jump_left],
+            pit_fall: [pit_0, pit_1, pit_2],
+            water_splash: [splash_0, splash_1],
             swing_windup: [windup_up, windup_right, windup_down, windup_left],
             swing_pose: [swing_up, swing_right, swing_down, swing_left],
             sword_blades: [
@@ -298,6 +377,48 @@ pub fn decode_16x16_obj_hv(
                 rgba[dst..dst + 4].copy_from_slice(&[0, 0, 0, 0]);
             } else {
                 rgba[dst..dst + 4].copy_from_slice(&pal[color_idx]);
+            }
+        }
+    }
+    Ok(rgba)
+}
+
+/// Decodes a 2-tile (32-byte) 8x16 GBC OBJ sprite mirrored horizontally onto both halves of a
+/// 16x16 RGBA8 buffer (used by Bank 06 symmetrical `oam=0x04` and `oam=0x12` entries).
+pub fn decode_8x16_mirrored(
+    rom: &OracleRom,
+    addr: BankAddr,
+    pal: &Palette,
+) -> Result<[u8; 16 * 16 * 4], RomError> {
+    decode_8x16_mirrored_v(rom, addr, pal, false)
+}
+
+/// Decodes a 2-tile (32-byte) 8x16 GBC OBJ sprite mirrored horizontally with optional vertical flip
+/// (`oam=0x04` when `flip_y = false`, `oam=0x05` when `flip_y = true`).
+pub fn decode_8x16_mirrored_v(
+    rom: &OracleRom,
+    addr: BankAddr,
+    pal: &Palette,
+    flip_y: bool,
+) -> Result<[u8; 16 * 16 * 4], RomError> {
+    let raw = rom.slice(addr, 32)?;
+    let mut top = Tile2bpp::default();
+    let mut bot = Tile2bpp::default();
+    top.bytes.copy_from_slice(&raw[0..16]);
+    bot.bytes.copy_from_slice(&raw[16..32]);
+
+    let mut rgba = [0u8; 16 * 16 * 4];
+    for y in 0..16 {
+        let sy = if flip_y { 15 - y } else { y };
+        let tile = if sy < 8 { top } else { bot };
+        let py = sy % 8;
+        for x in 0..8 {
+            let color_idx = tile.pixel(x, py, false, false);
+            if color_idx != 0 {
+                let dst_l = (y * 16 + x) * 4;
+                let dst_r = (y * 16 + (15 - x)) * 4;
+                rgba[dst_l..dst_l + 4].copy_from_slice(&pal[color_idx]);
+                rgba[dst_r..dst_r + 4].copy_from_slice(&pal[color_idx]);
             }
         }
     }

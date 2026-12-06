@@ -14,6 +14,7 @@ use oracle_rom::tiles_breakable::{
     load_breakable_tile_rules, wooden_sword_tile_probes, BreakableTileRule, SwordTileProbe,
     WOODEN_SWORD_WEAPON_MASK,
 };
+use oracle_rom::warps::TileHazard;
 use oracle_rom::OracleRom;
 use oracle_world::RoomCoord;
 
@@ -54,6 +55,19 @@ pub trait SimDataProvider {
     }
     fn cliff_ledge_direction(&self, _collision_group: u8, _tile_id: u8) -> Option<Facing> {
         None
+    }
+    fn tile_hazard(&self, collision_group: u8, tile_id: u8) -> TileHazard {
+        if crate::is_pit_tile(tile_id, collision_group) {
+            TileHazard::Pit
+        } else if tile_id == 0xD0 {
+            TileHazard::ShallowWater
+        } else if tile_id == 0xF8 || (collision_group == 0 && tile_id == 0xF9) {
+            TileHazard::TallGrass
+        } else if tile_id >= 0xFA {
+            TileHazard::DeepWater
+        } else {
+            TileHazard::None
+        }
     }
 }
 
@@ -121,6 +135,11 @@ impl SimDataProvider for RomSimProvider<'_> {
         oracle_rom::warps::cliff_ledge_direction(self.rom, collision_group, tile_id)
             .ok()
             .flatten()
+    }
+
+    fn tile_hazard(&self, collision_group: u8, tile_id: u8) -> TileHazard {
+        oracle_rom::warps::tile_hazard(self.rom, collision_group, tile_id)
+            .unwrap_or(TileHazard::None)
     }
 }
 

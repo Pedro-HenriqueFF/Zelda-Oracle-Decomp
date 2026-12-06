@@ -901,10 +901,11 @@ fn link_can_enter_horon_and_lynna_houses_and_shops_in_both_roms() {
                 )
             });
 
-            // Verify spawn_pixels decodes 0xFF / 0xF_ sentinels cleanly inside the destination room!
+            // Verify spawn_pixels decodes 0xFF / 0xF_ sentinels cleanly inside the destination room
+            // and `apply_warp_choreography` walks Link into the interior cleanly (`05:4AC3`/`05:4A5E`)!
             let (sx, sy) = warp.spawn_pixels(160, 128);
             assert!(
-                (8..152).contains(&sx) && (8..116).contains(&sy),
+                (8..152).contains(&sx) && (8..124).contains(&sy),
                 "{}: room 0x{rid:02X} warp spawn ({sx}, {sy}) out of interior bounds (raw col={}, row={})",
                 rom.game_id(),
                 warp.dest_col,
@@ -997,58 +998,94 @@ fn link_can_enter_horon_and_lynna_houses_and_shops_in_both_roms() {
 }
 
 #[test]
-fn water_blocks_shoreline_pit_recovers_and_cliff_ledge_hops_one_way() {
+fn water_drowns_and_wades_pit_sucks_and_cliff_ledge_hops_with_exact_gravity() {
     let region = WorldRegion::Holodrum(Season::Spring);
     let room = RoomCoord::new(0, 0);
 
-    // 1. Deep water (`0xFD`) blocks Link while shallow puddle (`0xFA`) stays wadeable.
+    // 1. Tall grass (`0xF8`) sets `in_tall_grass = true` (NOT `wading`); shallow water (`0xD0`)
+    // sets `wading = true`; deep water (`0xFD`) triggers 28-tick drowning, 1/2-heart & safe respawn!
     let mut water_world = TestTileWorld::new(region);
-    water_world.set_tile(room, 4, 3, 0xFA, 0x00); // shallow puddle
-    water_world.set_tile(room, 5, 3, 0xFD, 0x00); // deep water
+    water_world.set_tile(room, 4, 3, 0xF8, 0x00); // tall grass (05:7BAD hazard 0x05)
+    water_world.set_tile(room, 5, 3, 0xD0, 0x00); // shallow puddle (05:7BAD hazard 0x06)
+    water_world.set_tile(room, 6, 3, 0xFD, 0x10); // deep water (05:7BAD hazard 0x07)
     let mut link = LinkState::spawn_at(WorldPos::from_pixels(3 * 16 + 8, 3 * 16 + 8));
-    for _ in 0..45 {
+    let start_hearts = link.hearts_quarter;
+    let mut saw_tall_grass = false;
+    let mut saw_wading = false;
+    let mut saw_drowning = false;
+    let mut saw_splash_frame = false;
+    for _ in 0..95 {
         link.step_with_tiles(
             PlayerInput {
-                right: true,
+                right: !saw_drowning,
                 ..Default::default()
             },
             &water_world,
         );
+        if link.in_tall_grass {
+            assert!(!link.wading, "tall grass 0xF8 must NOT trigger shallow-water wading ripples");
+            saw_tall_grass = true;
+        }
+        if link.wading {
+            saw_wading = true;
+        }
+        if link.drown_timer > 0 {
+            saw_drowning = true;
+            if link.drown_splash_frame().is_some() {
+                saw_splash_frame = true;
+            }
+        }
     }
-    assert!(
-        link.pos.pixel_x() >= 4 * 16 + 4,
-        "Link should wade cleanly across shallow puddle 0xFA, got x={}",
-        link.pos.pixel_x()
+    assert!(saw_tall_grass, "walking over 0xF8 must set in_tall_grass=true");
+    assert!(saw_wading, "Link should wade through shallow water 0xD0 with wading=true");
+    assert!(saw_drowning, "stepping into deep water 0xFD must trigger drown_timer");
+    assert!(saw_splash_frame, "drowning must expose 2-frame splash animation");
+    assert_eq!(link.drown_timer, 0, "drowning should finish within 95 ticks");
+    assert_eq!(
+        link.hearts_quarter,
+        start_hearts - 2,
+        "drowning must deal exactly 1/2 heart (2 quarter-hearts)"
     );
     assert!(
         link.pos.pixel_x() < 5 * 16,
-        "Link must stop at deep water 0xFD shoreline (x < 80), got x={}",
+        "drowning must respawn Link on last safe dry tile before water, got x={}",
         link.pos.pixel_x()
     );
 
-    // 2. Pit (`0xF3`) triggers fall timer -> 2 quarter-hearts damage -> recovery to `last_safe_pos`.
+    // 2. Line of pits (`0xF3` at cols 4..=5): Link cannot sprint across a pit line — suction slows
+    // Link (`$CCAC = $80`) and pulls him into the 36-tick 3-frame fall!
     let mut pit_world = TestTileWorld::new(region);
-    pit_world.set_tile(room, 4, 3, 0xF3, 0x00);
-    let mut pit_link = LinkState::spawn_at(WorldPos::from_pixels(3 * 16 + 8, 3 * 16 + 8));
-    let start_hearts = pit_link.hearts_quarter;
-    let mut saw_falling = false;
-    for _ in 0..40 {
+    pit_world.set_tile(room, 4, 3, 0xF3, 0x10);
+    pit_world.set_tile(room, 5, 3, 0xF3, 0x10);
+    let mut pit_link = LinkState::spawn_at(WorldPos::from_pixels(3 * 16 + 8, 3 * 16 + 5));
+    let pit_start_hearts = pit_link.hearts_quarter;
+    let mut saw_suction = false;
+    let mut saw_frames = [false; 3];
+    for _ in 0..95 {
         pit_link.step_with_tiles(
             PlayerInput {
-                right: !saw_falling,
+                right: !saw_frames[0],
                 ..Default::default()
             },
             &pit_world,
         );
-        if pit_link.pit_fall_timer > 0 {
-            saw_falling = true;
+        if pit_link.pit_suction_counter > 0 {
+            saw_suction = true;
+        }
+        if let Some(f) = pit_link.pit_fall_frame() {
+            saw_frames[f] = true;
         }
     }
-    assert!(saw_falling, "stepping onto pit 0xF3 must trigger pit_fall_timer");
-    assert_eq!(pit_link.pit_fall_timer, 0, "pit recovery should finish within 40 ticks");
+    assert!(saw_suction, "walking over pits 0xF3 must engage 05:5DD9 suction");
+    assert_eq!(
+        saw_frames,
+        [true, true, true],
+        "pit fall must play all 3 Bank 1A frames (16 + 10 + 10 = 36 ticks)"
+    );
+    assert_eq!(pit_link.pit_fall_timer, 0, "pit recovery should finish within 95 ticks");
     assert_eq!(
         pit_link.hearts_quarter,
-        start_hearts - 2,
+        pit_start_hearts - 2,
         "falling in a pit must deal exactly 1/2 heart (2 quarter-hearts)"
     );
     assert!(
@@ -1057,7 +1094,28 @@ fn water_blocks_shoreline_pit_recovers_and_cliff_ledge_hops_one_way() {
         pit_link.pos.pixel_x()
     );
 
-    // 3. One-way cliff ledge (real Seasons `0x54` / `col = 0x0F`): pushing Up is blocked; pushing Down hops airborne over it.
+    // 2b. Approaching a pit UP from below must also pull Link into the pit (never push him back out!).
+    let mut pit_up_link = LinkState::spawn_at(WorldPos::from_pixels(4 * 16 + 8, 4 * 16 + 8));
+    let mut fell_from_below = false;
+    for _ in 0..70 {
+        pit_up_link.step_with_tiles(
+            PlayerInput {
+                up: !fell_from_below,
+                ..Default::default()
+            },
+            &pit_world,
+        );
+        if pit_up_link.pit_fall_timer > 0 {
+            fell_from_below = true;
+        }
+    }
+    assert!(
+        fell_from_below,
+        "walking UP into a pit from below must pull Link into the pit and trigger pit_fall_timer"
+    );
+
+    // 3. One-way cliff ledge (real Seasons `0x54` / `col = 0x0F`): pushing Up is blocked;
+    // pushing Down hops airborne with exact `05:6DF0` `v0 = $180` and `05:5A3B` gravity `$20`.
     let seasons = load_both_roms()
         .into_iter()
         .find(|r| r.game_id() == GameId::Seasons)
@@ -1084,10 +1142,10 @@ fn water_blocks_shoreline_pit_recovers_and_cliff_ledge_hops_one_way() {
     );
     assert_eq!(up_link.z_subpx, 0);
 
-    // Test pushing Down from above the ledge -> hops into row 4 with z_subpx > 0!
+    // Test pushing Down from above the ledge -> hops into row 4 with exact `$20` gravity arc!
     let mut down_link = LinkState::spawn_at(WorldPos::from_pixels(4 * 16 + 8, 2 * 16 + 8));
     let mut max_z = 0i32;
-    for _ in 0..45 {
+    for _ in 0..50 {
         down_link.step_with_sim_data(
             PlayerInput {
                 down: true,
@@ -1098,7 +1156,11 @@ fn water_blocks_shoreline_pit_recovers_and_cliff_ledge_hops_one_way() {
         );
         max_z = max_z.max(down_link.z_subpx);
     }
-    assert!(max_z > 0, "hopping down a 0x54 cliff ledge must lift Link airborne (z > 0)");
+    assert!(
+        max_z >= (8 << 8),
+        "cliff-ledge hop with v0=$180, g=$20 must reach peak z >= 8 px, got {} subpx",
+        max_z
+    );
     assert!(
         down_link.pos.pixel_y() >= 4 * 16,
         "cliff-ledge hop must land Link cleanly below row 3 (y >= 64), got y={}",
@@ -1457,7 +1519,7 @@ fn real_rom_cliff_ledges_hop_real_pits_fall_rivers_block_and_shield_sprites_load
         let mut link = LinkState::spawn_at(WorldPos::from_pixels(2 * 16 + 8, 16 + 8));
         let start_hearts = link.hearts_quarter;
         let mut saw_fall = false;
-        for _ in 0..45 {
+        for _ in 0..80 {
             link.step_with_sim_data(
                 PlayerInput {
                     right: !saw_fall,
@@ -1471,10 +1533,12 @@ fn real_rom_cliff_ledges_hop_real_pits_fall_rivers_block_and_shield_sprites_load
             }
         }
         assert!(saw_fall, "Ages g2 r9E real pit F5:10 must let Link step in and fall (not block!)");
+        assert_eq!(link.pit_fall_timer, 0);
         assert_eq!(link.hearts_quarter, start_hearts - 2);
     }
 
-    // 4. Real ROM Ages river (`g0 r77`, `FA:10` at cols 1..2): blocks Link cleanly at shoreline.
+    // 4. Real ROM Ages river (`g0 r77`, `FA:10` at cols 1..2): Link steps in, drowns (splash,
+    // 1/2-heart penalty), and respawns on last safe dry ground!
     {
         let region = WorldRegion::LabrynnaPresent;
         let data = RomSimProvider::new(ages);
@@ -1497,45 +1561,121 @@ fn real_rom_cliff_ledges_hop_real_pits_fall_rivers_block_and_shield_sprites_load
             }
         }
         let mut link = LinkState::spawn_at(WorldPos::from_pixels(4 * 16 + 8, 2 * 16 + 8));
-        for _ in 0..50 {
+        let start_hearts = link.hearts_quarter;
+        let mut saw_drown = false;
+        for _ in 0..80 {
             link.step_with_sim_data(
                 PlayerInput {
-                    left: true,
+                    left: !saw_drown,
                     ..Default::default()
                 },
                 &world,
                 &data,
             );
+            if link.drown_timer > 0 {
+                saw_drown = true;
+            }
         }
+        assert!(saw_drown, "Ages g0 r77 real river FA:10 must trigger drowning");
+        assert_eq!(link.drown_timer, 0);
+        assert_eq!(link.hearts_quarter, start_hearts - 2);
         assert!(
             link.pos.pixel_x() >= 3 * 16,
-            "Ages g0 r77 real river FA:10 must block Link at x >= 48, got x={}",
+            "Ages g0 r77 drowning must respawn Link on safe shore (x >= 48), got x={}",
             link.pos.pixel_x()
         );
     }
 
-    // 5. Real ROM Link Wooden Shield sprites decode cleanly and differ from unshielded walk frames.
+    // 5. Real ROM Link Bank 06 / Bank 1A sprites (passive & raised Wooden Shield, jump, 3-frame
+    // pit-fall, 2-frame water splash) decode cleanly in BOTH ROMs!
     for rom in &roms {
         let sprites = oracle_rom::sprites::LinkSprites::load_from_rom(rom, 0).unwrap();
+        let count_opaque = |buf: &[u8; 16 * 16 * 4]| -> usize {
+            buf.as_chunks::<4>().0.iter().filter(|px| px[3] > 0).count()
+        };
         for dir in 0..4 {
-            for step in 0..2 {
-                let shield_opaque = sprites.shield_walk[dir][step]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .filter(|px| px[3] > 0)
-                    .count();
+            for (phase, frame) in sprites.jump[dir].iter().enumerate() {
                 assert!(
-                    shield_opaque > 40,
-                    "{}: Link shield_walk[{dir}][{step}] should have opaque sprite pixels",
-                    rom.game_id()
-                );
-                assert_ne!(
-                    sprites.shield_walk[dir][step], sprites.walk[dir][step],
-                    "{}: Link shield_walk[{dir}][{step}] must visibly differ from unshielded walk",
+                    count_opaque(frame) > 30,
+                    "{}: jump[{dir}][{phase}] must have opaque pixels",
                     rom.game_id()
                 );
             }
+            assert_ne!(
+                sprites.jump[dir][0], sprites.jump[dir][1],
+                "{}: jump[{dir}] front-flip phases 0 and 1 must differ",
+                rom.game_id()
+            );
+            for step in 0..2 {
+                assert!(count_opaque(&sprites.shield_passive[dir][step]) > 40);
+                assert!(count_opaque(&sprites.shield_walk[dir][step]) > 40);
+                assert_ne!(
+                    sprites.shield_walk[dir][step], sprites.walk[dir][step],
+                    "{}: raised shield_walk[{dir}][{step}] must differ from unshielded walk",
+                    rom.game_id()
+                );
+            }
+        }
+        // Left & Right raised shield sprites are distinct unflipped Bank 1A frames (`1A:4700` vs `1A:4780`).
+        assert_ne!(sprites.shield_walk[1][0], sprites.shield_walk[3][0]);
+        for (f, frame) in sprites.pit_fall.iter().enumerate() {
+            assert!(count_opaque(frame) >= 10, "pit_fall[{f}] must be non-empty");
+        }
+        assert_ne!(sprites.pit_fall[0], sprites.pit_fall[1]);
+        assert_ne!(sprites.pit_fall[1], sprites.pit_fall[2]);
+        for (f, frame) in sprites.water_splash.iter().enumerate() {
+            assert!(count_opaque(frame) >= 12, "water_splash[{f}] must be non-empty");
+        }
+        assert_ne!(sprites.water_splash[0], sprites.water_splash[1]);
+    }
+}
+
+#[test]
+fn real_rom_warp_choreography_and_hazard_tables_match_both_roms() {
+    use oracle_rom::warps::{load_room_warps, tile_hazard, TileHazard, WarpChoreography};
+
+    let roms = load_both_roms();
+    let seasons = roms.iter().find(|r| r.game_id() == GameId::Seasons).unwrap();
+    let ages = roms.iter().find(|r| r.game_id() == GameId::Ages).unwrap();
+
+    // 1. Verify Bank 05 `hazardCollisionTable` (`05:7BAD` S / `05:7C6E` A) exact per-game mappings:
+    assert_eq!(tile_hazard(seasons, 0, 0xF3).unwrap(), TileHazard::Pit);
+    assert_eq!(tile_hazard(seasons, 0, 0xF8).unwrap(), TileHazard::TallGrass);
+    assert_eq!(tile_hazard(seasons, 0, 0xF9).unwrap(), TileHazard::TallGrass);
+    assert_eq!(tile_hazard(seasons, 0, 0xD0).unwrap(), TileHazard::ShallowWater);
+    assert_eq!(tile_hazard(seasons, 0, 0xFA).unwrap(), TileHazard::DeepWater);
+    assert_eq!(tile_hazard(seasons, 0, 0xFD).unwrap(), TileHazard::DeepWater);
+
+    assert_eq!(tile_hazard(ages, 0, 0xF3).unwrap(), TileHazard::Pit);
+    assert_eq!(tile_hazard(ages, 0, 0xF8).unwrap(), TileHazard::TallGrass);
+    assert_eq!(tile_hazard(ages, 0, 0xD0).unwrap(), TileHazard::ShallowWater);
+    assert_eq!(tile_hazard(ages, 0, 0xF9).unwrap(), TileHazard::DeepWater); // Ages 0xF9 is deep water!
+    assert_eq!(tile_hazard(ages, 0, 0xFA).unwrap(), TileHazard::DeepWater);
+
+    // 2. Verify `05:4AC3` / `05:4A5E` WalkIn choreography on Horon Shop (`rE8`) & Lynna Shop (`r58`).
+    for (rom, rid) in [(seasons, 0xE8u8), (ages, 0x58u8)] {
+        let warps = load_room_warps(rom, 0, rid).unwrap();
+        let shop_warp = warps.iter().find(|w| w.is_indoor_cave()).expect("shop warp");
+        let (sx, sy) = shop_warp.spawn_pixels(160, 128);
+        let choreo = shop_warp.choreography();
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(sx, sy));
+        link.apply_warp_choreography(choreo);
+        let region = WorldRegion::Indoors {
+            game: rom.game_id(),
+            group: shop_warp.dest_group,
+        };
+        let empty = TestTileWorld::new(region);
+        for _ in 0..20 {
+            link.step_with_tiles(PlayerInput::default(), &empty);
+        }
+        assert_eq!(link.warp_walk_timer, 0);
+        if matches!(choreo, WarpChoreography::WalkIn { facing: Facing::Up, .. }) {
+            assert!(
+                link.pos.pixel_y() < sy,
+                "{}: WalkIn choreography must walk Link Up from y={sy}, got y={}",
+                rom.game_id(),
+                link.pos.pixel_y()
+            );
         }
     }
 }

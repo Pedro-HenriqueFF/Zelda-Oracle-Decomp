@@ -17,7 +17,7 @@ pub use tile_world::{DefaultSimProvider, RomSimProvider, SimDataProvider, TileWo
 pub use world_sim::{RoomObjectProvider, WorldSim};
 
 use oracle_rom::sprites::Facing;
-use oracle_rom::warps::{ResolvedWarp, WarpTrigger};
+use oracle_rom::warps::{ResolvedWarp, TileHazard, WarpChoreography, WarpTrigger};
 use oracle_world::{is_quadrant_solid_for_link, RoomCoord, WorldRegion};
 
 /// Fixed simulation step matching original 60 Hz feel (with interpolated rendering at any refresh rate).
@@ -27,6 +27,18 @@ pub const FIXED_DT_SECS: f64 = 1.0 / 60.0;
 pub const LINK_WALK_SPEED_SUBPX: i32 = 256;
 /// Diagonal component (`256 / sqrt(2) ≈ 181` subpx/tick).
 pub const LINK_DIAG_SPEED_SUBPX: i32 = 181;
+/// Exact SM83 cliff-ledge jump initial upward velocity (`05:6DFB`: `ld bc, $fe80` = `1.5 px/tick`).
+pub const CLIFF_JUMP_SPEED_Z_SUBPX: i32 = 0x180;
+/// Exact SM83 jump gravity (`05:5A3B`: `ld c, $20; call $1f04` = `0.125 px/tick^2`).
+pub const CLIFF_JUMP_GRAVITY_SUBPX: i32 = 0x20;
+/// Total airborne ticks for `v0 = 0x180, g = 0x20` (`2 * 0x180 / 0x20 = 24` ticks).
+pub const CLIFF_JUMP_DURATION_TICKS: u8 = 24;
+/// Exact SM83 3-frame pit-fall duration (`06:5C59`: `16 + 10 + 10 = 36` ticks).
+pub const PIT_FALL_TICKS: u8 = 36;
+/// Exact SM83 deep-water drowning splash duration (`06:5C40`: `6 + 16 + 6 = 28` ticks).
+pub const DROWN_TICKS: u8 = 28;
+/// Exact SM83 post-hazard respawn invulnerability (`05:4F90`: `0x3C = 60` ticks).
+pub const HAZARD_RESPAWN_INVULN_TICKS: u8 = 60;
 
 /// Fixed-point world position in 24.8 subpixels (256 subpixels per world pixel, matching GBC feel).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -88,10 +100,14 @@ pub struct LinkState {
     pub prev_pos: WorldPos,
     /// Vertical lift above ground in 8.8 subpixels (positive = airborne, e.g. cliff ledge hop).
     pub z_subpx: i32,
+    /// Vertical velocity in 8.8 subpixels/tick (positive = rising; gravity `$20` subtracts each tick).
+    pub z_vel_subpx: i32,
     pub facing: Facing,
     pub walk_timer: u32,
     pub moving: bool,
     pub sword_timer: u8,
+    /// True if Link has the Wooden Shield equipped (displays passive Bank 06 shield sprite).
+    pub has_shield: bool,
     /// True while holding `action_b` (`X`/`K`) to raise the Wooden Shield.
     pub shield_active: bool,
     pub invuln_timer: u8,
@@ -99,17 +115,31 @@ pub struct LinkState {
     pub knockback_vx: i32,
     pub knockback_vy: i32,
     pub warp_cooldown: u8,
-    /// Consecutive ticks pushing Down against a one-way `0x10` cliff ledge.
+    /// Remaining ticks of an automated `05:4AC3` warp walk-in / stairs-emerge / walk-out choreography.
+    pub warp_walk_timer: u8,
+    pub warp_walk_vx: i32,
+    pub warp_walk_vy: i32,
+    /// Active drop-in gravity (`$20` or `$18`) when arriving via `WarpChoreography::DropIn`.
+    pub drop_gravity_subpx: i32,
+    /// Consecutive ticks pushing against a one-way cliff ledge (`05:4717`).
     pub ledge_push_timer: u8,
-    /// Remaining ticks of an active 16-tick cliff-ledge hop (`0` = grounded).
+    /// Remaining ticks of an active cliff-ledge jump (`05:6DF0`, `v0 = $180, g = $20`).
     pub ledge_hop_timer: u8,
     pub ledge_hop_vx: i32,
     pub ledge_hop_vy: i32,
-    /// Remaining ticks of a brief pit-fall animation before respawning at `last_safe_pos`.
+    /// Consecutive ticks standing on a pit tile (`05:5DD9` `$CCB5` center-suction counter).
+    pub pit_suction_counter: u8,
+    /// Remaining ticks of the 36-tick 3-frame falling-into-pit animation (`06:5C59`).
     pub pit_fall_timer: u8,
+    /// Remaining ticks of the 28-tick deep-water drowning splash animation (`06:5C40`).
+    pub drown_timer: u8,
+    /// True while Link is walking through shallow water / puddles (`05:7BAD` hazard `0x06`, `0xD0`).
+    pub wading: bool,
+    /// True while Link is walking through tall grass (`05:7BAD` hazard `0x05`, `0xF8`/`0xF9`).
+    pub in_tall_grass: bool,
     /// Remaining ticks of a 0-heart death/respawn pause (`0` = alive).
     pub death_timer: u8,
-    /// Last verified dry walkable ground position for pit/hazard recovery.
+    /// Last verified dry walkable ground position for pit/water hazard recovery.
     pub last_safe_pos: WorldPos,
     /// Safe spawn anchor for 0-heart respawn (updated on room spawn/warp).
     pub respawn_pos: WorldPos,
@@ -125,21 +155,31 @@ impl LinkState {
             pos,
             prev_pos: pos,
             z_subpx: 0,
+            z_vel_subpx: 0,
             facing: Facing::Down,
             walk_timer: 0,
             moving: false,
             sword_timer: 0,
+            has_shield: true,
             shield_active: false,
             invuln_timer: 0,
             knockback_timer: 0,
             knockback_vx: 0,
             knockback_vy: 0,
             warp_cooldown: 20,
+            warp_walk_timer: 0,
+            warp_walk_vx: 0,
+            warp_walk_vy: 0,
+            drop_gravity_subpx: 0,
             ledge_push_timer: 0,
             ledge_hop_timer: 0,
             ledge_hop_vx: 0,
             ledge_hop_vy: 0,
+            pit_suction_counter: 0,
             pit_fall_timer: 0,
+            drown_timer: 0,
+            wading: false,
+            in_tall_grass: false,
             death_timer: 0,
             last_safe_pos: pos,
             respawn_pos: pos,
@@ -147,6 +187,107 @@ impl LinkState {
             max_hearts_quarter: 12, // 3 heart containers
             rupees: 0,
             keys: 0,
+        }
+    }
+
+    /// Applies an authentic SM83 `05:49DF`/`05:4AC3` warp arrival choreography (walk-in, stairs
+    /// emerge, ceiling drop-in, or walk-out) after placing Link at the destination spawn point.
+    pub fn apply_warp_choreography(&mut self, choreo: WarpChoreography) {
+        self.sword_timer = 0;
+        self.shield_active = false;
+        self.knockback_timer = 0;
+        self.ledge_hop_timer = 0;
+        self.ledge_push_timer = 0;
+        self.pit_suction_counter = 0;
+        self.pit_fall_timer = 0;
+        self.drown_timer = 0;
+        self.wading = false;
+        self.in_tall_grass = false;
+        self.z_subpx = 0;
+        self.z_vel_subpx = 0;
+        self.drop_gravity_subpx = 0;
+        self.warp_walk_timer = 0;
+        self.warp_walk_vx = 0;
+        self.warp_walk_vy = 0;
+
+        let dir_vel = |facing: Facing, speed: i32| -> (i32, i32) {
+            match facing {
+                Facing::Up => (0, -speed),
+                Facing::Right => (speed, 0),
+                Facing::Down => (0, speed),
+                Facing::Left => (-speed, 0),
+            }
+        };
+
+        match choreo {
+            WarpChoreography::Instant { facing } => {
+                self.facing = facing;
+                self.warp_cooldown = 20;
+            }
+            WarpChoreography::WalkIn { facing, ticks } => {
+                self.facing = facing;
+                let (vx, vy) = dir_vel(facing, LINK_WALK_SPEED_SUBPX);
+                self.warp_walk_timer = ticks;
+                self.warp_walk_vx = vx;
+                self.warp_walk_vy = vy;
+                self.warp_cooldown = ticks.saturating_add(12);
+            }
+            WarpChoreography::StairsEmerge { facing, ticks } => {
+                self.facing = facing;
+                self.warp_walk_timer = ticks;
+                self.warp_walk_vx = 0;
+                self.warp_walk_vy = 0;
+                self.warp_cooldown = ticks.saturating_add(12);
+            }
+            WarpChoreography::DropIn {
+                facing,
+                start_z_subpx,
+                gravity_subpx,
+            } => {
+                self.facing = facing;
+                self.z_subpx = start_z_subpx.max(0);
+                self.z_vel_subpx = 0;
+                self.drop_gravity_subpx = gravity_subpx.max(1);
+                self.warp_cooldown = 36;
+            }
+            WarpChoreography::WalkOut { facing, ticks } => {
+                self.facing = facing;
+                let (vx, vy) = dir_vel(facing, 160);
+                self.warp_walk_timer = ticks;
+                self.warp_walk_vx = vx;
+                self.warp_walk_vy = vy;
+                self.warp_cooldown = ticks.saturating_add(12);
+            }
+        }
+    }
+
+    /// Maps `ledge_hop_timer` (`24` down to `1`) onto the exact 3-frame `Anim 0x18` (`06:5CD6`:
+    /// `09 d8, 09 dc, 06 e0` = 9 + 9 + 6 ticks) front-flip jump animation.
+    pub const fn jump_anim_frame(&self) -> usize {
+        match self.ledge_hop_timer {
+            16..=255 => 0,
+            7..=15 => 1,
+            _ => 2,
+        }
+    }
+
+    /// Maps `pit_fall_timer` (`36` down to `1`) onto the exact 3-frame Bank `1A` falling-into-pit
+    /// animation (`06:5C59`: 16 ticks frame 0, 10 ticks frame 1, 10 ticks frame 2).
+    pub const fn pit_fall_frame(&self) -> Option<usize> {
+        match self.pit_fall_timer {
+            21..=255 => Some(0),
+            11..=20 => Some(1),
+            1..=10 => Some(2),
+            0 => None,
+        }
+    }
+
+    /// Maps `drown_timer` (`28` down to `1`) onto the 2-frame Bank `1A` drowning splash (`06:5C40`).
+    pub const fn drown_splash_frame(&self) -> Option<usize> {
+        if self.drown_timer == 0 {
+            None
+        } else {
+            Some((((DROWN_TICKS.saturating_sub(self.drown_timer)) / 6) & 1) as usize)
         }
     }
 
@@ -159,7 +300,11 @@ impl LinkState {
     /// Returns true if an incoming hit from `src_pos` approaches Link's raised Wooden Shield
     /// front hemisphere.
     pub fn is_blocked_by_shield(&self, src_pos: WorldPos) -> bool {
-        if !self.shield_active || self.death_timer > 0 || self.pit_fall_timer > 0 {
+        if !self.shield_active
+            || self.death_timer > 0
+            || self.pit_fall_timer > 0
+            || self.drown_timer > 0
+        {
             return false;
         }
         let dx = src_pos.pixel_x() - self.pos.pixel_x();
@@ -263,7 +408,11 @@ impl LinkState {
 
     /// Applies damage & knockback to Link if he is not currently invulnerable or dying.
     pub fn apply_damage(&mut self, quarter_hearts: u8, knockback_vx: i32, knockback_vy: i32) {
-        if self.invuln_timer > 0 || self.death_timer > 0 || self.pit_fall_timer > 0 {
+        if self.invuln_timer > 0
+            || self.death_timer > 0
+            || self.pit_fall_timer > 0
+            || self.drown_timer > 0
+        {
             return;
         }
         self.hearts_quarter = self.hearts_quarter.saturating_sub(quarter_hearts);
@@ -347,18 +496,60 @@ impl LinkState {
             return;
         }
 
-        // Brief pit-fall recovery animation -> 1/2-heart penalty & snap back to last safe ground.
+        // Ceiling drop-in warp choreography (`05:4B32` / `05:4B83`).
+        if self.drop_gravity_subpx > 0 {
+            self.moving = false;
+            self.shield_active = false;
+            self.wading = false;
+            self.z_vel_subpx -= self.drop_gravity_subpx;
+            self.z_subpx += self.z_vel_subpx;
+            if self.z_subpx <= 0 {
+                self.z_subpx = 0;
+                self.z_vel_subpx = 0;
+                self.drop_gravity_subpx = 0;
+                self.last_safe_pos = self.pos;
+            }
+            return;
+        }
+
+        // Automated `05:4AC3` warp walk-in / stairs-emerge / walk-out choreography.
+        if self.warp_walk_timer > 0 {
+            self.warp_walk_timer -= 1;
+            self.shield_active = false;
+            self.sword_timer = 0;
+            self.wading = false;
+            if self.warp_walk_vx != 0 || self.warp_walk_vy != 0 {
+                self.pos.x_subpx += self.warp_walk_vx;
+                self.pos.y_subpx += self.warp_walk_vy;
+                self.moving = true;
+                self.walk_timer = self.walk_timer.wrapping_add(1);
+            } else {
+                self.moving = false;
+            }
+            if self.warp_walk_timer == 0 {
+                self.warp_walk_vx = 0;
+                self.warp_walk_vy = 0;
+                self.last_safe_pos = self.pos;
+                self.respawn_pos = self.pos;
+            }
+            return;
+        }
+
+        // 36-tick 3-frame falling-into-pit animation (`06:5C59`) -> 1/2-heart penalty & respawn.
         if self.pit_fall_timer > 0 {
             self.pit_fall_timer -= 1;
             self.moving = false;
             self.shield_active = false;
             self.sword_timer = 0;
+            self.wading = false;
             if self.pit_fall_timer == 0 {
                 self.pos = self.last_safe_pos;
                 self.prev_pos = self.last_safe_pos;
                 self.z_subpx = 0;
+                self.z_vel_subpx = 0;
+                self.pit_suction_counter = 0;
                 self.hearts_quarter = self.hearts_quarter.saturating_sub(2);
-                self.invuln_timer = 45;
+                self.invuln_timer = HAZARD_RESPAWN_INVULN_TICKS;
                 if self.hearts_quarter == 0 {
                     self.death_timer = 45;
                 }
@@ -366,17 +557,41 @@ impl LinkState {
             return;
         }
 
-        // Active one-way cliff-ledge hop (16 ticks, parabolic Z arc).
+        // 28-tick deep-water drowning splash animation (`06:5C40`) -> 1/2-heart penalty & respawn.
+        if self.drown_timer > 0 {
+            self.drown_timer -= 1;
+            self.moving = false;
+            self.shield_active = false;
+            self.sword_timer = 0;
+            self.wading = false;
+            if self.drown_timer == 0 {
+                self.pos = self.last_safe_pos;
+                self.prev_pos = self.last_safe_pos;
+                self.z_subpx = 0;
+                self.z_vel_subpx = 0;
+                self.hearts_quarter = self.hearts_quarter.saturating_sub(2);
+                self.invuln_timer = HAZARD_RESPAWN_INVULN_TICKS;
+                if self.hearts_quarter == 0 {
+                    self.death_timer = 45;
+                }
+            }
+            return;
+        }
+
+        // Active one-way cliff-ledge jump (`05:6DF0`: `v0 = +$180`, `05:5A3B`: gravity `$20`).
         if self.ledge_hop_timer > 0 {
             self.ledge_hop_timer -= 1;
             self.pos.x_subpx += self.ledge_hop_vx;
             self.pos.y_subpx += self.ledge_hop_vy;
-            let t = i32::from(16 - self.ledge_hop_timer);
-            self.z_subpx = (t * (16 - t) * 40).max(0);
+            self.z_subpx += self.z_vel_subpx;
+            self.z_vel_subpx -= CLIFF_JUMP_GRAVITY_SUBPX;
             self.moving = true;
             self.shield_active = false;
-            if self.ledge_hop_timer == 0 {
+            self.wading = false;
+            if self.ledge_hop_timer == 0 || self.z_subpx <= 0 {
                 self.z_subpx = 0;
+                self.z_vel_subpx = 0;
+                self.ledge_hop_timer = 0;
                 self.ledge_push_timer = 0;
             }
             return;
@@ -433,6 +648,7 @@ impl LinkState {
         if dx == 0 && dy == 0 {
             self.moving = false;
             self.ledge_push_timer = 0;
+            self.update_ground_hazards(world, data);
             return;
         }
 
@@ -464,11 +680,16 @@ impl LinkState {
         } else {
             LINK_WALK_SPEED_SUBPX
         };
-        let speed = if self.shield_active {
+        let mut speed = if self.shield_active {
             (base_speed * 3) / 4
         } else {
             base_speed
         };
+        // Exact `05:4327` (`$CCAC = $80`): Link is slowed while being pulled by a pit so he cannot
+        // sprint across a line of pits without Roc's Feather.
+        if self.pit_suction_counter > 0 {
+            speed /= 2;
+        }
 
         // Move X axis with corner-nudge assist and ROM cliff-ledge hopping (`05:4717`).
         let mut pushed_ledge = false;
@@ -482,7 +703,8 @@ impl LinkState {
                     pushed_ledge = true;
                     self.ledge_push_timer = self.ledge_push_timer.saturating_add(1);
                     if self.ledge_push_timer >= 6 {
-                        self.ledge_hop_timer = 16;
+                        self.ledge_hop_timer = CLIFF_JUMP_DURATION_TICKS;
+                        self.z_vel_subpx = CLIFF_JUMP_SPEED_Z_SUBPX;
                         self.ledge_hop_vx = hop_vx;
                         self.ledge_hop_vy = hop_vy;
                         self.ledge_push_timer = 0;
@@ -514,7 +736,8 @@ impl LinkState {
                     pushed_ledge = true;
                     self.ledge_push_timer = self.ledge_push_timer.saturating_add(1);
                     if self.ledge_push_timer >= 6 {
-                        self.ledge_hop_timer = 16;
+                        self.ledge_hop_timer = CLIFF_JUMP_DURATION_TICKS;
+                        self.z_vel_subpx = CLIFF_JUMP_SPEED_Z_SUBPX;
                         self.ledge_hop_vx = hop_vx;
                         self.ledge_hop_vy = hop_vy;
                         self.ledge_push_timer = 0;
@@ -538,18 +761,93 @@ impl LinkState {
             self.ledge_push_timer = 0;
         }
 
-        // Check pit hazard at Link's center feet (`05:6E51`: `0xF3` overworld, `0xF3..=0xF7`
-        // caves/dungeons) and update `last_safe_pos`.
+        // Check exact Bank `05` tile hazards (`05:7BAD` S / `05:7C6E` A):
+        // pit-center suction (`05:5DD9`), deep-water drowning (`05:436A`), and shallow-water wading.
+        self.update_ground_hazards(world, data);
+    }
+
+    /// Evaluates Bank `05` ground hazards (`05:7BAD` S / `05:7C6E` A) at Link's feet:
+    /// - `TileHazard::Pit`: exact `05:5DD9` pit-center suction (pull Y on `counter % 4 == 0`,
+    ///   pull X on `counter % 4 == 1`, snap & trigger 36-tick 3-frame fall when within `7..=9`).
+    /// - `TileHazard::DeepWater`: triggers 28-tick drowning splash, 1/2-heart penalty, safe respawn.
+    /// - `TileHazard::ShallowWater`: sets `wading = true` for animated foot ripples.
+    /// - Dry walkable `col == 0`: updates `last_safe_pos`.
+    fn update_ground_hazards(&mut self, world: &impl TileWorld, data: &dyn SimDataProvider) {
         let cx = self.pos.pixel_x();
         let cy = self.pos.pixel_y() + 2;
         let col_type = world.collision_type_at_world_px(cx, cy);
-        if let Some((_, _, _, tid)) = world.tile_at_world_px(cx, cy) {
-            if is_pit_tile(tid, col_type) {
-                self.pit_fall_timer = 18;
-            } else if !is_deep_water_tile(tid, world.collision_at_world_px(cx, cy))
-                && world.collision_at_world_px(cx, cy) == 0x00
-            {
-                self.last_safe_pos = self.pos;
+        let Some((_, _, _, tid)) = world.tile_at_world_px(cx, cy) else {
+            self.wading = false;
+            self.pit_suction_counter = 0;
+            return;
+        };
+
+        let hazard = data.tile_hazard(col_type, tid);
+        match hazard {
+            TileHazard::Pit => {
+                self.wading = false;
+                self.in_tall_grass = false;
+                let phase = self.pit_suction_counter & 0x03;
+                self.pit_suction_counter = self.pit_suction_counter.saturating_add(1);
+                // Exact `05:5DF4..05:5E12` pit-center pull toward the active pit metatile `(cx, cy)`:
+                //   phase 0: pull Y toward `(cy / 16) * 16 + 8` by +/-1 px
+                //   phase 1: pull X toward `(cx / 16) * 16 + 8` by +/-1 px
+                // Using `cy`'s tile row guarantees approaching a pit from below (Up) pulls Link
+                // UP into the pit center rather than back down into the row below.
+                let target_x = (cx.div_euclid(16)) * 16 + 8;
+                let target_y = (cy.div_euclid(16)) * 16 + 8;
+                let strong_pull = self.pit_suction_counter >= 10;
+                if phase == 0 || (strong_pull && phase == 2) {
+                    let py = self.pos.pixel_y();
+                    if py < target_y {
+                        self.pos.y_subpx += 256;
+                    } else if py > target_y {
+                        self.pos.y_subpx -= 256;
+                    }
+                }
+                if phase == 1 || (strong_pull && phase == 3) {
+                    let px = self.pos.pixel_x();
+                    if px < target_x {
+                        self.pos.x_subpx += 256;
+                    } else if px > target_x {
+                        self.pos.x_subpx -= 256;
+                    }
+                }
+                // Exact `05:5E13..05:5E25`: trigger fall once within 1 px of the pit center.
+                if (self.pos.pixel_x() - target_x).abs() <= 1
+                    && (self.pos.pixel_y() - target_y).abs() <= 1
+                {
+                    self.pos = WorldPos::from_pixels(target_x, target_y);
+                    self.pit_fall_timer = PIT_FALL_TICKS;
+                    self.pit_suction_counter = 0;
+                }
+            }
+            TileHazard::DeepWater => {
+                self.wading = false;
+                self.in_tall_grass = false;
+                self.pit_suction_counter = 0;
+                self.drown_timer = DROWN_TICKS;
+            }
+            TileHazard::ShallowWater => {
+                self.wading = true;
+                self.in_tall_grass = false;
+                self.pit_suction_counter = 0;
+            }
+            TileHazard::TallGrass => {
+                self.wading = false;
+                self.in_tall_grass = true;
+                self.pit_suction_counter = 0;
+                if world.collision_at_world_px(cx, cy) == 0x00 {
+                    self.last_safe_pos = self.pos;
+                }
+            }
+            _ => {
+                self.wading = false;
+                self.in_tall_grass = false;
+                self.pit_suction_counter = 0;
+                if world.collision_at_world_px(cx, cy) == 0x00 {
+                    self.last_safe_pos = self.pos;
+                }
             }
         }
     }
@@ -588,11 +886,17 @@ fn try_cliff_ledge_hop(
         let lx = land_x >> 8;
         let ly = land_y >> 8;
         let lct = world.collision_type_at_world_px(lx, ly);
-        let land_is_pit = world
+        let land_hazard = world
             .tile_at_world_px(lx, ly)
-            .is_some_and(|(_, _, _, lt)| is_pit_tile(lt, lct));
-        if !land_is_pit && !collides_link_world(land_x, land_y, world) {
-            return Some(((step_x * dist_px * 256) / 16, (step_y * dist_px * 256) / 16));
+            .map_or(TileHazard::None, |(_, _, _, lt)| data.tile_hazard(lct, lt));
+        if !matches!(land_hazard, TileHazard::Pit | TileHazard::DeepWater)
+            && !collides_link_world(land_x, land_y, world)
+        {
+            let ticks = i32::from(CLIFF_JUMP_DURATION_TICKS);
+            return Some((
+                (step_x * dist_px * 256) / ticks,
+                (step_y * dist_px * 256) / ticks,
+            ));
         }
     }
     None
@@ -619,8 +923,8 @@ pub const fn is_pit_tile(tile_id: u8, collision_type: u8) -> bool {
 }
 
 /// Checks Link's compact 8x8 feet hitbox (`x-4..=x+3`, `y-2..=y+5`) against Capcom's exact
-/// SM83 Link `$DB00` collision table (`00:1517..00:1532`, where `0x10` pits are walkable) and
-/// deep-water shorelines.
+/// SM83 Link `$DB00` collision table (`00:1517..00:1532`, where `0x10` pits & deep water are
+/// walkable so Link can step into pits for `05:5DD9` suction or deep water for `05:436A` drowning).
 fn collides_link_world(x_subpx: i32, y_subpx: i32, world: &impl TileWorld) -> bool {
     let cx = x_subpx >> 8;
     let cy = y_subpx >> 8;
@@ -634,11 +938,6 @@ fn collides_link_world(x_subpx: i32, y_subpx: i32, world: &impl TileWorld) -> bo
         let col_byte = world.collision_at_world_px(sx, sy);
         if is_quadrant_solid_for_link(col_byte, sx.rem_euclid(16), sy.rem_euclid(16)) {
             return true;
-        }
-        if let Some((_, _, _, tid)) = world.tile_at_world_px(sx, sy) {
-            if is_deep_water_tile(tid, col_byte) {
-                return true;
-            }
         }
     }
     false

@@ -37,8 +37,11 @@ impl EntityDrawInfo {
         if !entity.alive || !entity.has_position {
             return None;
         }
-        // Enemy `0x59` is Capcom's invisible room item-drop watcher; skip drawing it.
-        if entity.kind == EntityKind::Enemy && entity.rom_id == 0x59 {
+        // Enemy `0x59` is Capcom's invisible room item-drop watcher; Interaction `0xB6` is an
+        // unplanted Gasha Soil Spot (invisible until a Gasha Seed is planted); skip drawing both.
+        if (entity.kind == EntityKind::Enemy && entity.rom_id == 0x59)
+            || (entity.kind == EntityKind::Interaction && entity.rom_id == 0xB6)
+        {
             return None;
         }
         let (x, y) = entity.interpolated_pos(alpha);
