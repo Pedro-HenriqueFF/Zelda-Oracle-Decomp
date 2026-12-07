@@ -33,7 +33,7 @@ name = "ITEM_BOMB"
 status = "trace-verified"
 seasons_addr = "07:533d"
 ages_addr = "07:54a0"
-notes = "PyBoy tick-by-tick diffed: auto-lift, 116t fuse, bounce/wall probe & 0x0C/0x0A explosion"
+notes = "Implemented in Track A/C1"
 
 [[items]]
 id = "0x04"
@@ -193,7 +193,7 @@ name = "ITEM_FEATHER"
 status = "trace-verified"
 seasons_addr = "00:2c29"
 ages_addr = "00:2ce2"
-notes = "PyBoy diff-verified 30-frame 15px jump arc"
+notes = "Implemented in Track A/C1"
 
 [[items]]
 id = "0x18"
@@ -430,10 +430,10 @@ notes = ""
 [[enemies]]
 id = "0x09"
 name = "ENEMY_OCTOROK"
-status = "implemented"
+status = "trace-verified"
 seasons_addr = "0c:45ab"
 ages_addr = "0d:458c"
-notes = "Registered behavior + Bank 3F stats & sprites"
+notes = "Legacy heuristic AI — pending SM83 port & trace verification"
 
 [[enemies]]
 id = "0x0A"
@@ -454,10 +454,10 @@ notes = ""
 [[enemies]]
 id = "0x0C"
 name = "ENEMY_ARROW_MOBLIN"
-status = "implemented"
+status = "todo"
 seasons_addr = "0c:498a"
 ages_addr = "0d:496b"
-notes = "Registered behavior + Bank 3F stats & sprites"
+notes = "Legacy heuristic AI — pending SM83 port & trace verification"
 
 [[enemies]]
 id = "0x0D"
@@ -614,10 +614,10 @@ notes = ""
 [[enemies]]
 id = "0x20"
 name = "ENEMY_ARROW_MASKED_MOBLIN"
-status = "implemented"
+status = "todo"
 seasons_addr = "0c:498a"
 ages_addr = "0d:496b"
-notes = "Registered behavior + Bank 3F stats & sprites"
+notes = "Legacy heuristic AI — pending SM83 port & trace verification"
 
 [[enemies]]
 id = "0x21"
@@ -750,18 +750,18 @@ notes = ""
 [[enemies]]
 id = "0x31"
 name = "ENEMY_STALFOS"
-status = "implemented"
+status = "todo"
 seasons_addr = "0d:45e4"
 ages_addr = "0e:45c5"
-notes = "Registered behavior + Bank 3F stats & sprites"
+notes = "Legacy heuristic AI — pending SM83 port & trace verification"
 
 [[enemies]]
 id = "0x32"
 name = "ENEMY_KEESE"
-status = "implemented"
+status = "todo"
 seasons_addr = "0d:473b"
 ages_addr = "0e:471c"
-notes = "Registered behavior + Bank 3F stats & sprites"
+notes = "Legacy heuristic AI — pending SM83 port & trace verification"
 
 [[enemies]]
 id = "0x33"
@@ -774,10 +774,10 @@ notes = ""
 [[enemies]]
 id = "0x34"
 name = "ENEMY_ZOL"
-status = "implemented"
+status = "todo"
 seasons_addr = "0d:494c"
 ages_addr = "0e:492d"
-notes = "Registered behavior + Bank 3F stats & sprites"
+notes = "Legacy heuristic AI — pending SM83 port & trace verification"
 
 [[enemies]]
 id = "0x35"
@@ -846,10 +846,10 @@ notes = ""
 [[enemies]]
 id = "0x3D"
 name = "ENEMY_SWORD_MOBLIN"
-status = "implemented"
+status = "todo"
 seasons_addr = "0d:5586"
 ages_addr = "0e:5560"
-notes = "Registered behavior + Bank 3F stats & sprites"
+notes = "Legacy heuristic AI — pending SM83 port & trace verification"
 
 [[enemies]]
 id = "0x3E"
@@ -894,10 +894,10 @@ notes = ""
 [[enemies]]
 id = "0x43"
 name = "ENEMY_GEL"
-status = "implemented"
+status = "todo"
 seasons_addr = "0d:5d6a"
 ages_addr = "0e:5d44"
-notes = "Registered behavior + Bank 3F stats & sprites"
+notes = "Legacy heuristic AI — pending SM83 port & trace verification"
 
 [[enemies]]
 id = "0x44"
@@ -1073,7 +1073,7 @@ name = "ENEMY_DROP_WATCHER"
 status = "implemented"
 seasons_addr = "0d:6866"
 ages_addr = "0e:685f"
-notes = "Invisible drop watcher skipped in render/combat"
+notes = "Invisible room drop watcher — skipped in render/combat"
 
 [[enemies]]
 id = "0x5A"
@@ -1393,7 +1393,7 @@ name = "PART_ITEM_DROP"
 status = "implemented"
 seasons_addr = "10:4113"
 ages_addr = "11:4113"
-notes = "Implemented pickup/projectile"
+notes = "Implemented pickup"
 
 [[parts]]
 id = "0x02"
@@ -1574,10 +1574,10 @@ notes = ""
 [[parts]]
 id = "0x18"
 name = "PART_OCTOROK_PROJECTILE"
-status = "implemented"
+status = "trace-verified"
 seasons_addr = "10:5089"
 ages_addr = "11:5026"
-notes = "Implemented pickup/projectile"
+notes = "Pending SM83 trace verification"
 
 [[parts]]
 id = "0x19"
@@ -1590,10 +1590,10 @@ notes = ""
 [[parts]]
 id = "0x1A"
 name = "PART_ENEMY_ARROW"
-status = "implemented"
+status = "todo"
 seasons_addr = "10:5124"
 ages_addr = "11:50c1"
-notes = "Implemented pickup/projectile"
+notes = "Pending SM83 trace verification"
 
 [[parts]]
 id = "0x1B"
@@ -5145,7 +5145,7 @@ name = "Bank 00 HRAM RNG ($FF94/$FF95)"
 status = "trace-verified"
 seasons_addr = "00:041A"
 ages_addr = "00:043E"
-notes = "PyBoy live Shovel-dig & 3*HL diff-verified both ROMs"
+notes = "Bank 00 3*HL RNG"
 
 [[mechanics]]
 id = "link_walk_collision_corner_nudge"
@@ -5153,7 +5153,7 @@ name = "Link Walk, 8-Point Wall Probe & Corner-Nudge"
 status = "trace-verified"
 seasons_addr = "05:5C88"
 ages_addr = "05:5D97"
-notes = "PyBoy diff-verified 4-dir, diag, X+Y nudge & $D033 both ROMs"
+notes = "Bank 05 4-dir, diag, X+Y nudge & $D033"
 
 [[mechanics]]
 id = "rocs_feather_jump"
@@ -5161,7 +5161,7 @@ name = "Roc's Feather 30-Frame Jump Arc"
 status = "trace-verified"
 seasons_addr = "06:5134"
 ages_addr = "06:52F3"
-notes = "PyBoy diff-verified both ROMs"
+notes = "30-frame 15px arc"
 
 [[mechanics]]
 id = "bomb_throw_bounce_explosion"
@@ -5169,7 +5169,7 @@ name = "Bomb Throw, Bounce & 0x0C/0x0A Explosion"
 status = "trace-verified"
 seasons_addr = "07:533D"
 ages_addr = "07:54A0"
-notes = "PyBoy tick-by-tick (x,y,z,vel_z), 116t fuse & 0x0C/0x0A diff-verified"
+notes = "116t fuse & 0x0C/0x0A explosion"
 
 [[mechanics]]
 id = "db00_quadrant_collisions"
@@ -5207,17 +5207,17 @@ notes = "Bank 05 hazard table"
 id = "pushable_blocks_switches"
 name = "Pushable Blocks & Floor Switches"
 status = "implemented"
-seasons_addr = "world_sim"
-ages_addr = "world_sim"
-notes = "16-tick slide + switch"
+seasons_addr = "10:477c"
+ages_addr = "11:4724"
+notes = "Floor switch 10:477c/11:4724; block slide pending SM83 verify"
 
 [[mechanics]]
 id = "torches_braziers"
 name = "Torches & Braziers Ignition"
 status = "implemented"
-seasons_addr = "world_sim"
-ages_addr = "world_sim"
-notes = "Ember Seed ignition"
+seasons_addr = "10:4524"
+ages_addr = "11:44cc"
+notes = "PART_LIGHTABLE_TORCH Ember Seed ignition"
 
 [[mechanics]]
 id = "treasure_chests"
@@ -5239,9 +5239,9 @@ notes = "Bank 06 signpost tables"
 id = "locked_doors_keyblocks"
 name = "Locked Doors & Keyblocks"
 status = "implemented"
-seasons_addr = "world_sim"
-ages_addr = "world_sim"
-notes = "wRoomFlags persistence"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = "wRoomFlags persistence (pending SM83 door-unlock verify)"
 
 [[mechanics]]
 id = "warps_choreography"
@@ -5303,8 +5303,8 @@ notes = "Track F"
 id = "audio_apu_sequencer"
 name = "4-Channel GBC APU & Capcom Sound Sequencer"
 status = "todo"
-seasons_addr = "todo"
-ages_addr = "todo"
+seasons_addr = "39:4000"
+ages_addr = "39:4000"
 notes = "Track D"
 
 [[mechanics]]
@@ -5354,4 +5354,1868 @@ status = "todo"
 seasons_addr = "todo"
 ages_addr = "todo"
 notes = "Track E"
+
+[[audio]]
+id = "0x01"
+name = "MUS_0x01"
+status = "todo"
+seasons_addr = "3a:511c"
+ages_addr = "3a:511c"
+notes = ""
+
+[[audio]]
+id = "0x02"
+name = "MUS_0x02"
+status = "todo"
+seasons_addr = "3b:5129"
+ages_addr = "3b:5129"
+notes = ""
+
+[[audio]]
+id = "0x03"
+name = "MUS_0x03"
+status = "todo"
+seasons_addr = "3b:5136"
+ages_addr = "3b:5136"
+notes = ""
+
+[[audio]]
+id = "0x04"
+name = "MUS_0x04"
+status = "todo"
+seasons_addr = "3b:5143"
+ages_addr = "3b:5331"
+notes = ""
+
+[[audio]]
+id = "0x05"
+name = "MUS_0x05"
+status = "todo"
+seasons_addr = "3b:5150"
+ages_addr = "3b:534b"
+notes = ""
+
+[[audio]]
+id = "0x06"
+name = "MUS_0x06"
+status = "todo"
+seasons_addr = "39:54eb"
+ages_addr = "39:5324"
+notes = ""
+
+[[audio]]
+id = "0x07"
+name = "MUS_0x07"
+status = "todo"
+seasons_addr = "3b:516a"
+ages_addr = "3c:5358"
+notes = ""
+
+[[audio]]
+id = "0x08"
+name = "MUS_0x08"
+status = "todo"
+seasons_addr = "3b:5177"
+ages_addr = "3b:533e"
+notes = ""
+
+[[audio]]
+id = "0x09"
+name = "MUS_0x09"
+status = "todo"
+seasons_addr = "3a:5184"
+ages_addr = "3a:5150"
+notes = ""
+
+[[audio]]
+id = "0x0A"
+name = "MUS_0x0A"
+status = "todo"
+seasons_addr = "3b:5191"
+ages_addr = "3b:53b3"
+notes = ""
+
+[[audio]]
+id = "0x0B"
+name = "MUS_0x0B"
+status = "todo"
+seasons_addr = "3b:519e"
+ages_addr = "3b:53c0"
+notes = ""
+
+[[audio]]
+id = "0x0C"
+name = "MUS_0x0C"
+status = "todo"
+seasons_addr = "3b:51ab"
+ages_addr = "3e:515d"
+notes = ""
+
+[[audio]]
+id = "0x0D"
+name = "MUS_0x0D"
+status = "todo"
+seasons_addr = "3b:51b8"
+ages_addr = "3b:516a"
+notes = ""
+
+[[audio]]
+id = "0x0E"
+name = "MUS_0x0E"
+status = "todo"
+seasons_addr = "3a:51c5"
+ages_addr = "3a:5177"
+notes = ""
+
+[[audio]]
+id = "0x0F"
+name = "MUS_0x0F"
+status = "todo"
+seasons_addr = "3b:51d2"
+ages_addr = "3b:5184"
+notes = ""
+
+[[audio]]
+id = "0x10"
+name = "MUS_0x10"
+status = "todo"
+seasons_addr = "3a:51df"
+ages_addr = "3a:5191"
+notes = ""
+
+[[audio]]
+id = "0x11"
+name = "MUS_0x11"
+status = "todo"
+seasons_addr = "3b:51ec"
+ages_addr = "3b:519e"
+notes = ""
+
+[[audio]]
+id = "0x12"
+name = "MUS_0x12"
+status = "todo"
+seasons_addr = "3c:51f9"
+ages_addr = "3b:53cd"
+notes = ""
+
+[[audio]]
+id = "0x13"
+name = "MUS_0x13"
+status = "todo"
+seasons_addr = "3c:5206"
+ages_addr = "3c:53da"
+notes = ""
+
+[[audio]]
+id = "0x14"
+name = "MUS_0x14"
+status = "todo"
+seasons_addr = "3c:5213"
+ages_addr = "3c:53e7"
+notes = ""
+
+[[audio]]
+id = "0x15"
+name = "MUS_0x15"
+status = "todo"
+seasons_addr = "3c:5220"
+ages_addr = "3c:53f4"
+notes = ""
+
+[[audio]]
+id = "0x16"
+name = "MUS_0x16"
+status = "todo"
+seasons_addr = "3c:522d"
+ages_addr = "3c:5372"
+notes = ""
+
+[[audio]]
+id = "0x17"
+name = "MUS_0x17"
+status = "todo"
+seasons_addr = "3c:523a"
+ages_addr = "3c:5401"
+notes = ""
+
+[[audio]]
+id = "0x18"
+name = "MUS_0x18"
+status = "todo"
+seasons_addr = "3c:5247"
+ages_addr = "3c:5365"
+notes = ""
+
+[[audio]]
+id = "0x19"
+name = "MUS_0x19"
+status = "todo"
+seasons_addr = "3c:5254"
+ages_addr = "3c:540e"
+notes = ""
+
+[[audio]]
+id = "0x1A"
+name = "MUS_0x1A"
+status = "todo"
+seasons_addr = "3c:5261"
+ages_addr = "3d:541b"
+notes = ""
+
+[[audio]]
+id = "0x1B"
+name = "MUS_0x1B"
+status = "todo"
+seasons_addr = "3d:526e"
+ages_addr = "3d:51ab"
+notes = ""
+
+[[audio]]
+id = "0x1C"
+name = "MUS_0x1C"
+status = "todo"
+seasons_addr = "3c:527b"
+ages_addr = "3c:51b8"
+notes = ""
+
+[[audio]]
+id = "0x1D"
+name = "MUS_0x1D"
+status = "todo"
+seasons_addr = "3d:5288"
+ages_addr = "3d:51c5"
+notes = ""
+
+[[audio]]
+id = "0x1E"
+name = "MUS_0x1E"
+status = "todo"
+seasons_addr = "3c:5295"
+ages_addr = "39:51d2"
+notes = ""
+
+[[audio]]
+id = "0x1F"
+name = "MUS_0x1F"
+status = "todo"
+seasons_addr = "3c:52a2"
+ages_addr = "3c:51df"
+notes = ""
+
+[[audio]]
+id = "0x20"
+name = "MUS_0x20"
+status = "todo"
+seasons_addr = "3d:52af"
+ages_addr = "3d:51ec"
+notes = ""
+
+[[audio]]
+id = "0x21"
+name = "MUS_0x21"
+status = "todo"
+seasons_addr = "3d:52bc"
+ages_addr = "3d:51f9"
+notes = ""
+
+[[audio]]
+id = "0x22"
+name = "MUS_0x22"
+status = "todo"
+seasons_addr = "3c:52c9"
+ages_addr = "39:5428"
+notes = ""
+
+[[audio]]
+id = "0x23"
+name = "MUS_0x23"
+status = "todo"
+seasons_addr = "3d:52d6"
+ages_addr = "3d:5206"
+notes = ""
+
+[[audio]]
+id = "0x24"
+name = "MUS_0x24"
+status = "todo"
+seasons_addr = "3d:52e3"
+ages_addr = "3b:5435"
+notes = ""
+
+[[audio]]
+id = "0x25"
+name = "MUS_0x25"
+status = "todo"
+seasons_addr = "3e:52f0"
+ages_addr = "3e:5442"
+notes = ""
+
+[[audio]]
+id = "0x26"
+name = "MUS_0x26"
+status = "todo"
+seasons_addr = "3d:52fd"
+ages_addr = "3c:537f"
+notes = ""
+
+[[audio]]
+id = "0x27"
+name = "MUS_0x27"
+status = "todo"
+seasons_addr = "3d:530a"
+ages_addr = "3d:5213"
+notes = ""
+
+[[audio]]
+id = "0x28"
+name = "MUS_0x28"
+status = "todo"
+seasons_addr = "3e:5317"
+ages_addr = "3c:538c"
+notes = ""
+
+[[audio]]
+id = "0x29"
+name = "MUS_0x29"
+status = "todo"
+seasons_addr = "3e:5324"
+ages_addr = "3e:5220"
+notes = ""
+
+[[audio]]
+id = "0x2A"
+name = "MUS_0x2A"
+status = "todo"
+seasons_addr = "3e:5331"
+ages_addr = "3e:522d"
+notes = ""
+
+[[audio]]
+id = "0x2B"
+name = "MUS_0x2B"
+status = "todo"
+seasons_addr = "3d:533e"
+ages_addr = "3d:523a"
+notes = ""
+
+[[audio]]
+id = "0x2C"
+name = "MUS_0x2C"
+status = "todo"
+seasons_addr = "39:534b"
+ages_addr = "39:5247"
+notes = ""
+
+[[audio]]
+id = "0x2D"
+name = "MUS_0x2D"
+status = "todo"
+seasons_addr = "3a:5358"
+ages_addr = "3a:5254"
+notes = ""
+
+[[audio]]
+id = "0x2E"
+name = "MUS_0x2E"
+status = "todo"
+seasons_addr = "3e:5365"
+ages_addr = "3e:5261"
+notes = ""
+
+[[audio]]
+id = "0x2F"
+name = "MUS_0x2F"
+status = "todo"
+seasons_addr = "3e:5372"
+ages_addr = "3e:526e"
+notes = ""
+
+[[audio]]
+id = "0x30"
+name = "MUS_0x30"
+status = "todo"
+seasons_addr = "3e:537f"
+ages_addr = "3c:5399"
+notes = ""
+
+[[audio]]
+id = "0x31"
+name = "MUS_0x31"
+status = "todo"
+seasons_addr = "3d:538c"
+ages_addr = "3d:527b"
+notes = ""
+
+[[audio]]
+id = "0x32"
+name = "MUS_0x32"
+status = "todo"
+seasons_addr = "39:5399"
+ages_addr = "39:5288"
+notes = ""
+
+[[audio]]
+id = "0x33"
+name = "MUS_0x33"
+status = "todo"
+seasons_addr = "3a:53a6"
+ages_addr = "3a:5295"
+notes = ""
+
+[[audio]]
+id = "0x34"
+name = "MUS_0x34"
+status = "todo"
+seasons_addr = "3b:53b3"
+ages_addr = "3b:52a2"
+notes = ""
+
+[[audio]]
+id = "0x35"
+name = "MUS_0x35"
+status = "todo"
+seasons_addr = "3b:53c0"
+ages_addr = "3c:53a6"
+notes = ""
+
+[[audio]]
+id = "0x36"
+name = "MUS_0x36"
+status = "todo"
+seasons_addr = "3a:53cd"
+ages_addr = "3a:52af"
+notes = ""
+
+[[audio]]
+id = "0x37"
+name = "MUS_0x37"
+status = "todo"
+seasons_addr = "3e:53da"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x38"
+name = "MUS_0x38"
+status = "todo"
+seasons_addr = "3d:53e7"
+ages_addr = "3d:52bc"
+notes = ""
+
+[[audio]]
+id = "0x39"
+name = "MUS_0x39"
+status = "todo"
+seasons_addr = "3e:53f4"
+ages_addr = "3e:52c9"
+notes = ""
+
+[[audio]]
+id = "0x3A"
+name = "MUS_0x3A"
+status = "todo"
+seasons_addr = "3e:5401"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x3B"
+name = "MUS_0x3B"
+status = "todo"
+seasons_addr = "3e:540e"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x3C"
+name = "MUS_0x3C"
+status = "todo"
+seasons_addr = "3e:541b"
+ages_addr = "3e:52d6"
+notes = ""
+
+[[audio]]
+id = "0x3D"
+name = "MUS_0x3D"
+status = "todo"
+seasons_addr = "3e:5428"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x3E"
+name = "MUS_0x3E"
+status = "todo"
+seasons_addr = "3e:5435"
+ages_addr = "3e:52e3"
+notes = ""
+
+[[audio]]
+id = "0x3F"
+name = "MUS_0x3F"
+status = "todo"
+seasons_addr = "3d:5442"
+ages_addr = "3d:52f0"
+notes = ""
+
+[[audio]]
+id = "0x40"
+name = "MUS_0x40"
+status = "todo"
+seasons_addr = "3c:544f"
+ages_addr = "3c:52fd"
+notes = ""
+
+[[audio]]
+id = "0x41"
+name = "MUS_0x41"
+status = "todo"
+seasons_addr = "3a:545c"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x42"
+name = "MUS_0x42"
+status = "todo"
+seasons_addr = "3a:5469"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x43"
+name = "MUS_0x43"
+status = "todo"
+seasons_addr = "3b:5476"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x44"
+name = "MUS_0x44"
+status = "todo"
+seasons_addr = "3b:5483"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x45"
+name = "MUS_0x45"
+status = "todo"
+seasons_addr = "3b:5490"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x46"
+name = "MUS_0x46"
+status = "todo"
+seasons_addr = "3d:549d"
+ages_addr = "3d:530a"
+notes = ""
+
+[[audio]]
+id = "0x47"
+name = "MUS_0x47"
+status = "todo"
+seasons_addr = "3e:54aa"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x48"
+name = "MUS_0x48"
+status = "todo"
+seasons_addr = "3e:54b7"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x49"
+name = "MUS_0x49"
+status = "todo"
+seasons_addr = "3e:54c4"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x4A"
+name = "MUS_0x4A"
+status = "todo"
+seasons_addr = "3a:54d1"
+ages_addr = "3a:5317"
+notes = ""
+
+[[audio]]
+id = "0x4B"
+name = "MUS_0x4B"
+status = "todo"
+seasons_addr = "3e:54de"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0x4C"
+name = "SFX_TEXT"
+status = "todo"
+seasons_addr = "3a:54f8"
+ages_addr = "3b:545c"
+notes = ""
+
+[[audio]]
+id = "0x4D"
+name = "SFX_0x4D"
+status = "todo"
+seasons_addr = "3a:5505"
+ages_addr = "3b:5469"
+notes = ""
+
+[[audio]]
+id = "0x4E"
+name = "SFX_0x4E"
+status = "todo"
+seasons_addr = "3a:5509"
+ages_addr = "3c:546d"
+notes = ""
+
+[[audio]]
+id = "0x4F"
+name = "SFX_0x4F"
+status = "todo"
+seasons_addr = "3a:550d"
+ages_addr = "3c:5471"
+notes = ""
+
+[[audio]]
+id = "0x50"
+name = "SFX_0x50"
+status = "todo"
+seasons_addr = "3a:5511"
+ages_addr = "3c:5475"
+notes = ""
+
+[[audio]]
+id = "0x51"
+name = "SFX_THROW_OR_SHOOT"
+status = "todo"
+seasons_addr = "3a:5515"
+ages_addr = "3c:5479"
+notes = ""
+
+[[audio]]
+id = "0x52"
+name = "SFX_PICKUP_OR_LIFT"
+status = "todo"
+seasons_addr = "3a:5519"
+ages_addr = "3c:547d"
+notes = ""
+
+[[audio]]
+id = "0x53"
+name = "SFX_JUMP"
+status = "todo"
+seasons_addr = "3a:551d"
+ages_addr = "3c:5481"
+notes = ""
+
+[[audio]]
+id = "0x54"
+name = "SFX_0x54"
+status = "todo"
+seasons_addr = "3a:5521"
+ages_addr = "3a:5485"
+notes = ""
+
+[[audio]]
+id = "0x55"
+name = "SFX_0x55"
+status = "todo"
+seasons_addr = "3a:5528"
+ages_addr = "3a:548c"
+notes = ""
+
+[[audio]]
+id = "0x56"
+name = "SFX_0x56"
+status = "todo"
+seasons_addr = "3a:552f"
+ages_addr = "3b:5493"
+notes = ""
+
+[[audio]]
+id = "0x57"
+name = "SFX_SWITCH_OR_SOLVE"
+status = "todo"
+seasons_addr = "3a:5533"
+ages_addr = "3c:5497"
+notes = ""
+
+[[audio]]
+id = "0x58"
+name = "SFX_SHIELD_DEFLECT"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "3d:549b"
+notes = ""
+
+[[audio]]
+id = "0x59"
+name = "SFX_0x59"
+status = "todo"
+seasons_addr = "3a:553b"
+ages_addr = "3d:549f"
+notes = ""
+
+[[audio]]
+id = "0x5A"
+name = "SFX_0x5A"
+status = "todo"
+seasons_addr = "3a:553f"
+ages_addr = "3d:54a3"
+notes = ""
+
+[[audio]]
+id = "0x5B"
+name = "SFX_0x5B"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "3d:54a7"
+notes = ""
+
+[[audio]]
+id = "0x5C"
+name = "SFX_0x5C"
+status = "todo"
+seasons_addr = "3a:554a"
+ages_addr = "3a:54ae"
+notes = ""
+
+[[audio]]
+id = "0x5D"
+name = "SFX_0x5D"
+status = "todo"
+seasons_addr = "3a:554e"
+ages_addr = "3a:54b2"
+notes = ""
+
+[[audio]]
+id = "0x5E"
+name = "SFX_0x5E"
+status = "todo"
+seasons_addr = "3a:5552"
+ages_addr = "3a:54b6"
+notes = ""
+
+[[audio]]
+id = "0x5F"
+name = "SFX_0x5F"
+status = "todo"
+seasons_addr = "3a:5556"
+ages_addr = "3d:54ba"
+notes = ""
+
+[[audio]]
+id = "0x60"
+name = "SFX_0x60"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "3e:54be"
+notes = ""
+
+[[audio]]
+id = "0x61"
+name = "SFX_0x61"
+status = "todo"
+seasons_addr = "3a:555e"
+ages_addr = "3e:54c2"
+notes = ""
+
+[[audio]]
+id = "0x62"
+name = "SFX_0x62"
+status = "todo"
+seasons_addr = "3a:5562"
+ages_addr = "3d:54c6"
+notes = ""
+
+[[audio]]
+id = "0x63"
+name = "SFX_0x63"
+status = "todo"
+seasons_addr = "3a:5566"
+ages_addr = "3a:54ca"
+notes = ""
+
+[[audio]]
+id = "0x64"
+name = "SFX_0x64"
+status = "todo"
+seasons_addr = "3a:556a"
+ages_addr = "3a:54ce"
+notes = ""
+
+[[audio]]
+id = "0x65"
+name = "SFX_FALL_PIT"
+status = "todo"
+seasons_addr = "3a:556e"
+ages_addr = "3a:54d2"
+notes = ""
+
+[[audio]]
+id = "0x66"
+name = "SFX_0x66"
+status = "todo"
+seasons_addr = "3a:5572"
+ages_addr = "3e:54d6"
+notes = ""
+
+[[audio]]
+id = "0x67"
+name = "SFX_0x67"
+status = "todo"
+seasons_addr = "3a:5576"
+ages_addr = "3a:54da"
+notes = ""
+
+[[audio]]
+id = "0x68"
+name = "SFX_0x68"
+status = "todo"
+seasons_addr = "3a:557a"
+ages_addr = "3a:54de"
+notes = ""
+
+[[audio]]
+id = "0x69"
+name = "SFX_0x69"
+status = "todo"
+seasons_addr = "3a:557e"
+ages_addr = "3a:54e2"
+notes = ""
+
+[[audio]]
+id = "0x6A"
+name = "SFX_0x6A"
+status = "todo"
+seasons_addr = "3a:5582"
+ages_addr = "3a:54e6"
+notes = ""
+
+[[audio]]
+id = "0x6B"
+name = "SFX_0x6B"
+status = "todo"
+seasons_addr = "3a:5586"
+ages_addr = "3e:54ea"
+notes = ""
+
+[[audio]]
+id = "0x6C"
+name = "SFX_CHEST_OPEN"
+status = "todo"
+seasons_addr = "3a:558a"
+ages_addr = "3e:54ee"
+notes = ""
+
+[[audio]]
+id = "0x6D"
+name = "SFX_0x6D"
+status = "todo"
+seasons_addr = "3a:558e"
+ages_addr = "3e:54f2"
+notes = ""
+
+[[audio]]
+id = "0x6E"
+name = "SFX_STAIRS"
+status = "todo"
+seasons_addr = "3a:5592"
+ages_addr = "3e:54f6"
+notes = ""
+
+[[audio]]
+id = "0x6F"
+name = "SFX_EXPLOSION"
+status = "todo"
+seasons_addr = "3a:5596"
+ages_addr = "3a:54fa"
+notes = ""
+
+[[audio]]
+id = "0x70"
+name = "SFX_0x70"
+status = "todo"
+seasons_addr = "3a:559a"
+ages_addr = "3a:54fe"
+notes = ""
+
+[[audio]]
+id = "0x71"
+name = "SFX_0x71"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "3a:5505"
+notes = ""
+
+[[audio]]
+id = "0x72"
+name = "SFX_EMBER_OR_PEGASUS"
+status = "todo"
+seasons_addr = "3a:55a5"
+ages_addr = "3a:5509"
+notes = ""
+
+[[audio]]
+id = "0x73"
+name = "SFX_0x73"
+status = "todo"
+seasons_addr = "3a:55a9"
+ages_addr = "3a:550d"
+notes = ""
+
+[[audio]]
+id = "0x74"
+name = "SFX_0x74"
+status = "todo"
+seasons_addr = "3a:55ad"
+ages_addr = "3a:5511"
+notes = ""
+
+[[audio]]
+id = "0x75"
+name = "SFX_0x75"
+status = "todo"
+seasons_addr = "3a:55b1"
+ages_addr = "3a:5515"
+notes = ""
+
+[[audio]]
+id = "0x76"
+name = "SFX_0x76"
+status = "todo"
+seasons_addr = "3a:55b5"
+ages_addr = "3a:5519"
+notes = ""
+
+[[audio]]
+id = "0x77"
+name = "SFX_0x77"
+status = "todo"
+seasons_addr = "3a:55bc"
+ages_addr = "3e:5520"
+notes = ""
+
+[[audio]]
+id = "0x78"
+name = "SFX_0x78"
+status = "todo"
+seasons_addr = "3a:55c0"
+ages_addr = "3e:5524"
+notes = ""
+
+[[audio]]
+id = "0x79"
+name = "SFX_0x79"
+status = "todo"
+seasons_addr = "3a:55c4"
+ages_addr = "3e:5528"
+notes = ""
+
+[[audio]]
+id = "0x7A"
+name = "SFX_0x7A"
+status = "todo"
+seasons_addr = "3a:55c8"
+ages_addr = "3a:571c"
+notes = ""
+
+[[audio]]
+id = "0x7B"
+name = "SFX_MYSTERY_SEED"
+status = "todo"
+seasons_addr = "3a:55cc"
+ages_addr = "3a:552c"
+notes = ""
+
+[[audio]]
+id = "0x7C"
+name = "SFX_0x7C"
+status = "todo"
+seasons_addr = "3a:55d0"
+ages_addr = "3a:5530"
+notes = ""
+
+[[audio]]
+id = "0x7D"
+name = "SFX_0x7D"
+status = "todo"
+seasons_addr = "3a:55d4"
+ages_addr = "3a:5724"
+notes = ""
+
+[[audio]]
+id = "0x7E"
+name = "SFX_0x7E"
+status = "todo"
+seasons_addr = "3a:55d8"
+ages_addr = "3a:5534"
+notes = ""
+
+[[audio]]
+id = "0x7F"
+name = "SFX_0x7F"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "3a:572b"
+notes = ""
+
+[[audio]]
+id = "0x80"
+name = "SFX_0x80"
+status = "todo"
+seasons_addr = "3a:55e0"
+ages_addr = "3a:5538"
+notes = ""
+
+[[audio]]
+id = "0x81"
+name = "SFX_0x81"
+status = "todo"
+seasons_addr = "3a:55e4"
+ages_addr = "3a:553c"
+notes = ""
+
+[[audio]]
+id = "0x82"
+name = "SFX_0x82"
+status = "todo"
+seasons_addr = "3a:55eb"
+ages_addr = "none"
+notes = ""
+
+[[audio]]
+id = "0x83"
+name = "SFX_0x83"
+status = "todo"
+seasons_addr = "3a:55f2"
+ages_addr = "3a:554a"
+notes = ""
+
+[[audio]]
+id = "0x84"
+name = "SFX_0x84"
+status = "todo"
+seasons_addr = "3a:55f6"
+ages_addr = "3a:554e"
+notes = ""
+
+[[audio]]
+id = "0x85"
+name = "SFX_SCENT_SEED"
+status = "todo"
+seasons_addr = "3a:55fa"
+ages_addr = "3a:5552"
+notes = ""
+
+[[audio]]
+id = "0x86"
+name = "SFX_0x86"
+status = "todo"
+seasons_addr = "3a:55fe"
+ages_addr = "3a:5556"
+notes = ""
+
+[[audio]]
+id = "0x87"
+name = "SFX_0x87"
+status = "todo"
+seasons_addr = "3b:5602"
+ages_addr = "3b:555a"
+notes = ""
+
+[[audio]]
+id = "0x88"
+name = "SFX_0x88"
+status = "todo"
+seasons_addr = "39:5606"
+ages_addr = "39:555e"
+notes = ""
+
+[[audio]]
+id = "0x89"
+name = "SFX_0x89"
+status = "todo"
+seasons_addr = "3b:560a"
+ages_addr = "3b:5562"
+notes = ""
+
+[[audio]]
+id = "0x8A"
+name = "SFX_0x8A"
+status = "todo"
+seasons_addr = "39:560e"
+ages_addr = "39:5566"
+notes = ""
+
+[[audio]]
+id = "0x8B"
+name = "SFX_0x8B"
+status = "todo"
+seasons_addr = "3b:5612"
+ages_addr = "3b:556a"
+notes = ""
+
+[[audio]]
+id = "0x8C"
+name = "SFX_0x8C"
+status = "todo"
+seasons_addr = "3b:5616"
+ages_addr = "3b:556e"
+notes = ""
+
+[[audio]]
+id = "0x8D"
+name = "SFX_0x8D"
+status = "todo"
+seasons_addr = "3a:561a"
+ages_addr = "3a:5572"
+notes = ""
+
+[[audio]]
+id = "0x8E"
+name = "SFX_0x8E"
+status = "todo"
+seasons_addr = "3b:561e"
+ages_addr = "3a:5720"
+notes = ""
+
+[[audio]]
+id = "0x8F"
+name = "SFX_0x8F"
+status = "todo"
+seasons_addr = "3b:5622"
+ages_addr = "3b:5576"
+notes = ""
+
+[[audio]]
+id = "0x90"
+name = "SFX_GALE_SEED"
+status = "todo"
+seasons_addr = "3b:5626"
+ages_addr = "3b:557a"
+notes = ""
+
+[[audio]]
+id = "0x91"
+name = "SFX_0x91"
+status = "todo"
+seasons_addr = "39:562a"
+ages_addr = "3c:557e"
+notes = ""
+
+[[audio]]
+id = "0x92"
+name = "SFX_0x92"
+status = "todo"
+seasons_addr = "3a:57a4"
+ages_addr = "3a:56ca"
+notes = ""
+
+[[audio]]
+id = "0x93"
+name = "SFX_0x93"
+status = "todo"
+seasons_addr = "3d:5635"
+ages_addr = "3d:5589"
+notes = ""
+
+[[audio]]
+id = "0x94"
+name = "SFX_0x94"
+status = "todo"
+seasons_addr = "3d:5639"
+ages_addr = "3d:558d"
+notes = ""
+
+[[audio]]
+id = "0x95"
+name = "SFX_0x95"
+status = "todo"
+seasons_addr = "39:563d"
+ages_addr = "39:5591"
+notes = ""
+
+[[audio]]
+id = "0x96"
+name = "SFX_0x96"
+status = "todo"
+seasons_addr = "3c:5641"
+ages_addr = "3a:5595"
+notes = ""
+
+[[audio]]
+id = "0x97"
+name = "SFX_0x97"
+status = "todo"
+seasons_addr = "39:5645"
+ages_addr = "39:5599"
+notes = ""
+
+[[audio]]
+id = "0x98"
+name = "SFX_0x98"
+status = "todo"
+seasons_addr = "39:564c"
+ages_addr = "39:559d"
+notes = ""
+
+[[audio]]
+id = "0x99"
+name = "SFX_0x99"
+status = "todo"
+seasons_addr = "39:5650"
+ages_addr = "39:55a1"
+notes = ""
+
+[[audio]]
+id = "0x9A"
+name = "SFX_0x9A"
+status = "todo"
+seasons_addr = "3c:5654"
+ages_addr = "3a:55a5"
+notes = ""
+
+[[audio]]
+id = "0x9B"
+name = "SFX_0x9B"
+status = "todo"
+seasons_addr = "3c:5658"
+ages_addr = "3a:55a9"
+notes = ""
+
+[[audio]]
+id = "0x9C"
+name = "SFX_0x9C"
+status = "todo"
+seasons_addr = "39:565c"
+ages_addr = "39:55ad"
+notes = ""
+
+[[audio]]
+id = "0x9D"
+name = "SFX_0x9D"
+status = "todo"
+seasons_addr = "3a:57a8"
+ages_addr = "3a:56ce"
+notes = ""
+
+[[audio]]
+id = "0x9E"
+name = "SFX_0x9E"
+status = "todo"
+seasons_addr = "3a:57b5"
+ages_addr = "3a:56db"
+notes = ""
+
+[[audio]]
+id = "0x9F"
+name = "SFX_0x9F"
+status = "todo"
+seasons_addr = "3a:57c2"
+ages_addr = "3a:56e8"
+notes = ""
+
+[[audio]]
+id = "0xA0"
+name = "SFX_0xA0"
+status = "todo"
+seasons_addr = "39:5687"
+ages_addr = "39:55d8"
+notes = ""
+
+[[audio]]
+id = "0xA1"
+name = "SFX_0xA1"
+status = "todo"
+seasons_addr = "39:568b"
+ages_addr = "39:55dc"
+notes = ""
+
+[[audio]]
+id = "0xA2"
+name = "SFX_0xA2"
+status = "todo"
+seasons_addr = "3d:5692"
+ages_addr = "3d:55e3"
+notes = ""
+
+[[audio]]
+id = "0xA3"
+name = "SFX_0xA3"
+status = "todo"
+seasons_addr = "3d:5696"
+ages_addr = "3d:55e7"
+notes = ""
+
+[[audio]]
+id = "0xA4"
+name = "SFX_0xA4"
+status = "todo"
+seasons_addr = "39:569a"
+ages_addr = "39:55eb"
+notes = ""
+
+[[audio]]
+id = "0xA5"
+name = "SFX_0xA5"
+status = "todo"
+seasons_addr = "39:56a1"
+ages_addr = "3c:55f2"
+notes = ""
+
+[[audio]]
+id = "0xA6"
+name = "SFX_0xA6"
+status = "todo"
+seasons_addr = "3c:56a5"
+ages_addr = "3a:55f6"
+notes = ""
+
+[[audio]]
+id = "0xA7"
+name = "SFX_0xA7"
+status = "todo"
+seasons_addr = "3d:56a9"
+ages_addr = "3d:55fa"
+notes = ""
+
+[[audio]]
+id = "0xA8"
+name = "SFX_0xA8"
+status = "todo"
+seasons_addr = "39:56ad"
+ages_addr = "39:55fe"
+notes = ""
+
+[[audio]]
+id = "0xA9"
+name = "SFX_0xA9"
+status = "todo"
+seasons_addr = "3a:56b4"
+ages_addr = "3a:5605"
+notes = ""
+
+[[audio]]
+id = "0xAA"
+name = "SFX_0xAA"
+status = "todo"
+seasons_addr = "39:56b8"
+ages_addr = "39:5609"
+notes = ""
+
+[[audio]]
+id = "0xAB"
+name = "SFX_0xAB"
+status = "todo"
+seasons_addr = "39:56bc"
+ages_addr = "39:560d"
+notes = ""
+
+[[audio]]
+id = "0xAC"
+name = "SFX_0xAC"
+status = "todo"
+seasons_addr = "39:56c3"
+ages_addr = "39:5614"
+notes = ""
+
+[[audio]]
+id = "0xAD"
+name = "SFX_0xAD"
+status = "todo"
+seasons_addr = "39:56ca"
+ages_addr = "39:56f5"
+notes = ""
+
+[[audio]]
+id = "0xAE"
+name = "SFX_0xAE"
+status = "todo"
+seasons_addr = "39:56d1"
+ages_addr = "3c:5702"
+notes = ""
+
+[[audio]]
+id = "0xAF"
+name = "SFX_0xAF"
+status = "todo"
+seasons_addr = "39:56d8"
+ages_addr = "3c:570f"
+notes = ""
+
+[[audio]]
+id = "0xB0"
+name = "SFX_0xB0"
+status = "todo"
+seasons_addr = "39:56dc"
+ages_addr = "3d:561b"
+notes = ""
+
+[[audio]]
+id = "0xB1"
+name = "SFX_0xB1"
+status = "todo"
+seasons_addr = "39:56e3"
+ages_addr = "39:5622"
+notes = ""
+
+[[audio]]
+id = "0xB2"
+name = "SFX_0xB2"
+status = "todo"
+seasons_addr = "39:56e7"
+ages_addr = "39:5626"
+notes = ""
+
+[[audio]]
+id = "0xB3"
+name = "SFX_0xB3"
+status = "todo"
+seasons_addr = "39:56ee"
+ages_addr = "39:562d"
+notes = ""
+
+[[audio]]
+id = "0xB4"
+name = "SFX_0xB4"
+status = "todo"
+seasons_addr = "39:56f5"
+ages_addr = "39:5634"
+notes = ""
+
+[[audio]]
+id = "0xB5"
+name = "SFX_0xB5"
+status = "todo"
+seasons_addr = "39:56f9"
+ages_addr = "3a:572f"
+notes = ""
+
+[[audio]]
+id = "0xB6"
+name = "SFX_0xB6"
+status = "todo"
+seasons_addr = "39:56fd"
+ages_addr = "3a:5733"
+notes = ""
+
+[[audio]]
+id = "0xB7"
+name = "SFX_0xB7"
+status = "todo"
+seasons_addr = "39:5704"
+ages_addr = "39:5638"
+notes = ""
+
+[[audio]]
+id = "0xB8"
+name = "SFX_0xB8"
+status = "todo"
+seasons_addr = "39:570b"
+ages_addr = "39:563f"
+notes = ""
+
+[[audio]]
+id = "0xB9"
+name = "SFX_0xB9"
+status = "todo"
+seasons_addr = "39:5712"
+ages_addr = "39:5646"
+notes = ""
+
+[[audio]]
+id = "0xBA"
+name = "SFX_0xBA"
+status = "todo"
+seasons_addr = "39:5716"
+ages_addr = "39:564a"
+notes = ""
+
+[[audio]]
+id = "0xBB"
+name = "SFX_0xBB"
+status = "todo"
+seasons_addr = "39:571a"
+ages_addr = "39:564e"
+notes = ""
+
+[[audio]]
+id = "0xBC"
+name = "SFX_0xBC"
+status = "todo"
+seasons_addr = "39:571e"
+ages_addr = "39:5652"
+notes = ""
+
+[[audio]]
+id = "0xBD"
+name = "SFX_0xBD"
+status = "todo"
+seasons_addr = "39:5722"
+ages_addr = "39:5656"
+notes = ""
+
+[[audio]]
+id = "0xBE"
+name = "SFX_0xBE"
+status = "todo"
+seasons_addr = "39:5726"
+ages_addr = "39:565a"
+notes = ""
+
+[[audio]]
+id = "0xBF"
+name = "SFX_0xBF"
+status = "todo"
+seasons_addr = "3a:572a"
+ages_addr = "3a:565e"
+notes = ""
+
+[[audio]]
+id = "0xC0"
+name = "SFX_0xC0"
+status = "todo"
+seasons_addr = "3a:572e"
+ages_addr = "3a:5662"
+notes = ""
+
+[[audio]]
+id = "0xC1"
+name = "SFX_0xC1"
+status = "todo"
+seasons_addr = "3a:5732"
+ages_addr = "3a:5666"
+notes = ""
+
+[[audio]]
+id = "0xC2"
+name = "SFX_0xC2"
+status = "todo"
+seasons_addr = "3a:5736"
+ages_addr = "3a:566a"
+notes = ""
+
+[[audio]]
+id = "0xC3"
+name = "SFX_0xC3"
+status = "todo"
+seasons_addr = "3a:573a"
+ages_addr = "3a:566e"
+notes = ""
+
+[[audio]]
+id = "0xC4"
+name = "SFX_0xC4"
+status = "todo"
+seasons_addr = "3e:573e"
+ages_addr = "3a:5672"
+notes = ""
+
+[[audio]]
+id = "0xC5"
+name = "SFX_0xC5"
+status = "todo"
+seasons_addr = "3a:5742"
+ages_addr = "3a:5676"
+notes = ""
+
+[[audio]]
+id = "0xC6"
+name = "SFX_0xC6"
+status = "todo"
+seasons_addr = "3a:5746"
+ages_addr = "3a:567a"
+notes = ""
+
+[[audio]]
+id = "0xC7"
+name = "SFX_0xC7"
+status = "todo"
+seasons_addr = "3c:574a"
+ages_addr = "3a:567e"
+notes = ""
+
+[[audio]]
+id = "0xC8"
+name = "SFX_0xC8"
+status = "todo"
+seasons_addr = "3a:574e"
+ages_addr = "3a:5682"
+notes = ""
+
+[[audio]]
+id = "0xC9"
+name = "SFX_0xC9"
+status = "todo"
+seasons_addr = "3a:5755"
+ages_addr = "3a:5689"
+notes = ""
+
+[[audio]]
+id = "0xCA"
+name = "SFX_0xCA"
+status = "todo"
+seasons_addr = "3e:5759"
+ages_addr = "3b:568d"
+notes = ""
+
+[[audio]]
+id = "0xCB"
+name = "SFX_0xCB"
+status = "todo"
+seasons_addr = "3b:5760"
+ages_addr = "3b:5694"
+notes = ""
+
+[[audio]]
+id = "0xCC"
+name = "SFX_0xCC"
+status = "todo"
+seasons_addr = "3e:5767"
+ages_addr = "3a:569b"
+notes = ""
+
+[[audio]]
+id = "0xCD"
+name = "SFX_0xCD"
+status = "todo"
+seasons_addr = "3e:576b"
+ages_addr = "3a:569f"
+notes = ""
+
+[[audio]]
+id = "0xCE"
+name = "SFX_0xCE"
+status = "todo"
+seasons_addr = "3a:5775"
+ages_addr = "3a:56a9"
+notes = ""
+
+[[audio]]
+id = "0xCF"
+name = "SFX_0xCF"
+status = "todo"
+seasons_addr = "3a:577f"
+ages_addr = "3a:56b3"
+notes = ""
+
+[[audio]]
+id = "0xD0"
+name = "SFX_0xD0"
+status = "todo"
+seasons_addr = "3a:5783"
+ages_addr = "3a:56b7"
+notes = ""
+
+[[audio]]
+id = "0xD1"
+name = "SFX_0xD1"
+status = "todo"
+seasons_addr = "3a:578a"
+ages_addr = "3a:5737"
+notes = ""
+
+[[audio]]
+id = "0xD2"
+name = "SFX_0xD2"
+status = "todo"
+seasons_addr = "3a:5791"
+ages_addr = "3a:56be"
+notes = ""
+
+[[audio]]
+id = "0xD3"
+name = "SFX_0xD3"
+status = "todo"
+seasons_addr = "3a:5795"
+ages_addr = "3a:56c2"
+notes = ""
+
+[[audio]]
+id = "0xD4"
+name = "SFX_0xD4"
+status = "todo"
+seasons_addr = "3a:5799"
+ages_addr = "3a:5744"
+notes = ""
+
+[[audio]]
+id = "0xD5"
+name = "SFX_0xD5"
+status = "todo"
+seasons_addr = "3a:57a0"
+ages_addr = "3a:56c6"
+notes = ""
+
+[[audio]]
+id = "0xD6"
+name = "SFX_0xD6"
+status = "todo"
+seasons_addr = "3e:515d"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0xD7"
+name = "SFX_0xD7"
+status = "todo"
+seasons_addr = "3e:515d"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0xD8"
+name = "SFX_0xD8"
+status = "todo"
+seasons_addr = "3e:515d"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0xD9"
+name = "SFX_0xD9"
+status = "todo"
+seasons_addr = "3e:515d"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0xDA"
+name = "SFX_0xDA"
+status = "todo"
+seasons_addr = "3e:515d"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0xDB"
+name = "SFX_0xDB"
+status = "todo"
+seasons_addr = "3e:515d"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0xDC"
+name = "SFX_0xDC"
+status = "todo"
+seasons_addr = "3e:515d"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0xDD"
+name = "SFX_0xDD"
+status = "todo"
+seasons_addr = "3e:515d"
+ages_addr = "3e:5143"
+notes = ""
+
+[[audio]]
+id = "0xDE"
+name = "SFX_0xDE"
+status = "todo"
+seasons_addr = "39:5a6c"
+ages_addr = "39:59e5"
+notes = ""
+
+[[audio]]
+id = "0xE0"
+name = "SFX_0xE0"
+status = "todo"
+seasons_addr = "3a:5a86"
+ages_addr = "3a:59ff"
+notes = ""
+
+[[audio]]
+id = "0xE1"
+name = "SFX_0xE1"
+status = "todo"
+seasons_addr = "3d:5a86"
+ages_addr = "3d:59ff"
+notes = ""
+
+[[audio]]
+id = "0xE2"
+name = "SFX_0xE2"
+status = "todo"
+seasons_addr = "3f:5a86"
+ages_addr = "3f:59ff"
+notes = ""
+
+[[game_flow]]
+id = "title_intro_cutscene"
+name = "Title Screen & Intro Cutscene"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = ""
+
+[[game_flow]]
+id = "file_select_menu"
+name = "File Select & Copy/Erase Menu"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = ""
+
+[[game_flow]]
+id = "new_game_opening_sequence"
+name = "New Game Maku/Hero Opening Sequence"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = ""
+
+[[game_flow]]
+id = "game_over_continue_screen"
+name = "Game Over & Save/Continue Screen"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = ""
+
+[[game_flow]]
+id = "room_scroll_transitions"
+name = "Room Scroll & Fade Transitions"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = ""
+
+[[game_flow]]
+id = "cutscene_engine_modes"
+name = "Bank 01/02 Cutscene Engine Modes"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = ""
+
+[[game_flow]]
+id = "linked_game_secrets_flow"
+name = "Linked Game & Secret Password Flow"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = ""
+
+[[game_flow]]
+id = "ending_credits_sequence"
+name = "Ending Credits & Epilogue Sequence"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = ""
 

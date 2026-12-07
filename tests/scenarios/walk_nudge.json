@@ -1,0 +1,59 @@
+{
+  "name": "walk_nudge",
+  "covers": [
+    "mechanics.link_walk_collision_corner_nudge"
+  ],
+  "seasons": {
+    "inject": {
+      "link_x": 75,
+      "link_y": 92,
+      "link_facing": 3,
+      "clear_objects": true,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 35, "buttons": ["left"] },
+      { "frames": 18, "buttons": ["right"] },
+      { "frames": 30, "buttons": ["up"] },
+      { "frames": 12, "buttons": ["up", "right"] },
+      { "frames": 49, "buttons": ["right"] },
+      { "frames": 22, "buttons": ["up"] },
+      { "frames": 18, "buttons": ["down"] }
+    ]
+  },
+  "ages": {
+    "inject": {
+      "link_x": 60,
+      "link_y": 76,
+      "link_facing": 3,
+      "clear_objects": true,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 35, "buttons": ["left"] },
+      { "frames": 10, "buttons": ["right"] },
+      { "frames": 20, "buttons": ["up"] },
+      { "frames": 16, "buttons": ["down"] },
+      { "frames": 14, "buttons": ["up", "right"] },
+      { "frames": 18, "buttons": ["right"] }
+    ]
+  },
+  "diff": {
+    "check_link_pos": true,
+    "check_adjacent_walls": true,
+    "check_rng": "exact",
+    "require_walk_coverage": true,
+    "unmapped_allowlist": [
+      "anim_counter",
+      "anim_param",
+      "invincibility",
+      "knockback",
+      "oam_flags",
+      "oam_tile_base",
+      "var03",
+      "state2",
+      "counter2",
+      "vars_30_3f_other"
+    ]
+  }
+}

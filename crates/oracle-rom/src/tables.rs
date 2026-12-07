@@ -141,6 +141,8 @@ pub struct RomTableSpec {
     pub part_code_table: BankAddr,
     /// Number of high-bit entries (`0x80..=0xFC`) in `script_opcode_table` (`0x7D` = 125).
     pub script_opcode_count: u8,
+    /// Bank `39` sound/music pointer table (`39:57CF` S / `39:5748` A, 3 bytes per sound ID).
+    pub sound_table: BankAddr,
 }
 
 pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
@@ -220,6 +222,7 @@ pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
     enemy_count: 0x80,
     part_code_table: BankAddr::new(0x10, 0x6223),
     script_opcode_count: 0x7D,
+    sound_table: BankAddr::new(0x39, 0x57CF),
 };
 
 pub const AGES_TABLES: RomTableSpec = RomTableSpec {
@@ -299,6 +302,7 @@ pub const AGES_TABLES: RomTableSpec = RomTableSpec {
     enemy_count: 0x80,
     part_code_table: BankAddr::new(0x11, 0x5E9F),
     script_opcode_count: 0x7D,
+    sound_table: BankAddr::new(0x39, 0x5748),
 };
 
 pub const fn tables_for(game: GameId) -> &'static RomTableSpec {

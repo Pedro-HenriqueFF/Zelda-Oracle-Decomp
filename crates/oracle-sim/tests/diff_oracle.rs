@@ -1,14 +1,14 @@
-//! Differential Verification Harness comparing `oracle-sim` (`WorldSim` in `ParityMode`)
-//! tick-by-tick against ground-truth PyBoy GBC WRAM/OAM traces (`dumps/traces/*.json`) for
-//! both Oracle of Seasons (`AZ7E`) and Oracle of Ages (`AZ8E`).
+//! Generic Data-Driven Differential Verification Harness comparing `oracle-sim` (`WorldSim`
+//! in `ParityMode`) tick-by-tick against ground-truth PyBoy GBC WRAM/OAM traces
+//! (`dumps/traces/*.json`) generated from declarative `tests/scenarios/*.json` specs for both
+//! Oracle of Seasons (`AZ7E`) and Oracle of Ages (`AZ8E`).
 //!
 //! When PyBoy traces are absent (e.g. fresh clone without `dumps/traces/`), trace-diff tests
 //! skip cleanly unless `ORACLE_REQUIRE_TRACES=1` is set in the environment.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use oracle_rom::sprites::Facing;
 use oracle_rom::world_data::{
     load_room_layout, load_room_tileset_id, load_tileset, LoadedTileset, RoomLayout,
 };
@@ -16,7 +16,8 @@ use oracle_rom::{GameId, OracleRom, RomSet};
 use oracle_sim::entity::{ITEM_ENT_BOMB, ITEM_ENT_EXPLOSION};
 use oracle_sim::{
     CollisionWorld, EntityKind, EquipmentItem, LinkState, OracleRng, ParityMode, PlayerInput,
-    RomSimProvider, TileWorld, WorldPos, WorldSim,
+    RomSimProvider, TileWorld, WorldPos, WorldSim, WramLinkSnapshot, WramObjectSnapshot,
+    WramSnapshot,
 };
 use oracle_world::{RoomCoord, Season, WorldRegion};
 
@@ -33,6 +34,10 @@ fn trace_dir() -> PathBuf {
     std::env::var_os("ORACLE_TRACE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| workspace_root().join("dumps").join("traces"))
+}
+
+fn scenarios_dir() -> PathBuf {
+    workspace_root().join("tests").join("scenarios")
 }
 
 fn require_traces() -> bool {
@@ -121,7 +126,7 @@ impl TileWorld for SingleRoomRomWorld {
 }
 
 // ============================================================================
-// Minimal zero-dependency JSON parser for PyBoy differential trace files
+// Minimal zero-dependency JSON parser for PyBoy differential trace & scenario files
 // ============================================================================
 
 #[derive(Debug, Clone)]
@@ -154,6 +159,12 @@ impl JsonVal {
             _ => None,
         }
     }
+    fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
     fn as_str(&self) -> Option<&str> {
         match self {
             Self::Str(s) => Some(s),
@@ -165,6 +176,12 @@ impl JsonVal {
     }
     fn field_i64(&self, k: &str) -> i64 {
         self.field(k).and_then(JsonVal::as_i64).unwrap_or(0)
+    }
+    fn field_bool(&self, k: &str) -> bool {
+        self.field(k).and_then(JsonVal::as_bool).unwrap_or(false)
+    }
+    fn field_str(&self, k: &str) -> Option<&str> {
+        self.field(k).and_then(JsonVal::as_str)
     }
 }
 
@@ -261,7 +278,6 @@ impl<'a> JsonParser<'a> {
             self.pos += 1;
         }
         let s = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|e| e.to_string())?;
-        // Handle integer or truncate float if any
         if self.bytes.get(self.pos) == Some(&b'.') {
             self.pos += 1;
             while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
@@ -323,7 +339,7 @@ fn load_trace_if_present(name: &str) -> Option<JsonVal> {
             panic!("ORACLE_REQUIRE_TRACES=1 but missing trace file {}", path.display());
         }
         eprintln!(
-            "[diff_oracle] skipping {name} (not found at {}; run `python tools/gbc_oracle.py --generate-standard-traces`)",
+            "[diff_oracle] skipping {name} (not found at {}; run `.venv\\Scripts\\python.exe tools\\gbc_oracle.py --run-scenarios tests\\scenarios`)",
             path.display()
         );
         return None;
@@ -346,6 +362,499 @@ fn buttons_to_input(arr: &[JsonVal]) -> PlayerInput {
         }
     }
     inp
+}
+
+fn parse_hex_u16(s: &str) -> u16 {
+    u16::from_str_radix(s.trim_start_matches("0x").trim_start_matches("0X"), 16).unwrap_or(0)
+}
+
+fn build_wram_snapshot(game: GameId, trace: &JsonVal, world: &SingleRoomRomWorld) -> WramSnapshot {
+    let meta = trace.field("meta").expect("trace meta");
+    let snap = meta
+        .field("initial_snapshot")
+        .expect("trace meta.initial_snapshot required (regenerate traces via gbc_oracle.py)");
+    let rng_arr = snap.field("rng").unwrap().as_arr().unwrap();
+    let l = snap.field("link").unwrap();
+
+    let link = WramLinkSnapshot {
+        x: l.field_i64("x") as u8,
+        x_sub: l.field_i64("x_sub") as u8,
+        y: l.field_i64("y") as u8,
+        y_sub: l.field_i64("y_sub") as u8,
+        z: l.field_i64("z") as i8,
+        z_sub: l.field_i64("z_sub") as u8,
+        speed_z: l.field_i64("speed_z") as i16,
+        facing: l.field_i64("direction") as u8,
+        angle: l.field_i64("angle") as u8,
+        adjacent_walls: l.field_i64("adjacent_walls") as u8,
+        in_air: l.field_i64("in_air") as u8,
+        inv_a: snap.field_i64("inv_a") as u8,
+        inv_b: snap.field_i64("inv_b") as u8,
+        num_bombs: snap.field_i64("num_bombs") as u8,
+    };
+
+    let mut objects = Vec::new();
+    for obj in snap.field("objects").unwrap().as_arr().unwrap() {
+        let kind = match obj.field_str("kind").unwrap_or("") {
+            "enemy" => EntityKind::Enemy,
+            "part" => EntityKind::Part,
+            "interaction" => EntityKind::Interaction,
+            "item" => EntityKind::Pickup,
+            _ => continue,
+        };
+        let mut vars = [0u8; 16];
+        if let Some(arr) = obj.field("vars_30_3f").and_then(JsonVal::as_arr) {
+            for (i, v) in arr.iter().take(16).enumerate() {
+                vars[i] = v.as_i64().unwrap_or(0) as u8;
+            }
+        }
+        objects.push(WramObjectSnapshot {
+            kind,
+            wram_addr: parse_hex_u16(obj.field_str("addr").unwrap_or("0")),
+            rom_id: obj.field_i64("id") as u8,
+            subid: obj.field_i64("subid") as u8,
+            var03: obj.field_i64("var03") as u8,
+            state: obj.field_i64("state") as u8,
+            state2: obj.field_i64("state2") as u8,
+            counter1: obj.field_i64("counter1") as u8,
+            counter2: obj.field_i64("counter2") as u8,
+            direction: obj.field_i64("direction") as u8,
+            angle: obj.field_i64("angle") as u8,
+            x: obj.field_i64("x") as u8,
+            x_sub: obj.field_i64("x_sub") as u8,
+            y: obj.field_i64("y") as u8,
+            y_sub: obj.field_i64("y_sub") as u8,
+            z: obj.field_i64("z") as i8,
+            z_sub: obj.field_i64("z_sub") as u8,
+            speed: obj.field_i64("speed") as u8,
+            speed_z: obj.field_i64("speed_z") as i16,
+            oam_flags: obj.field_i64("oam_flags") as u8,
+            oam_tile_base: obj.field_i64("oam_tile_base") as u8,
+            invincibility: obj.field_i64("invincibility") as u8,
+            knockback: obj.field_i64("knockback") as u8,
+            vars_30_3f: vars,
+        });
+    }
+
+    WramSnapshot {
+        game,
+        group: snap.field_i64("group") as u8,
+        room_id: snap.field_i64("room") as u8,
+        room_width_px: i32::from(world.layout.width as u16 * 16),
+        room_height_px: i32::from(world.layout.height as u16 * 16),
+        frame_counter: snap.field_i64("frame_counter") as u8,
+        rng_lo: rng_arr[0].as_i64().unwrap() as u8,
+        rng_hi: rng_arr[1].as_i64().unwrap() as u8,
+        link,
+        objects,
+    }
+}
+
+fn run_declarative_scenario(spec_path: &Path) {
+    let raw = std::fs::read_to_string(spec_path).expect("read scenario JSON");
+    let spec = JsonParser::parse(&raw).expect("parse scenario JSON");
+    let scen_name = spec
+        .field_str("name")
+        .unwrap_or_else(|| spec_path.file_stem().unwrap().to_str().unwrap());
+
+    let covers = spec
+        .field("covers")
+        .and_then(JsonVal::as_arr)
+        .expect("scenario must declare non-empty covers");
+    assert!(!covers.is_empty(), "{scen_name}: covers must not be empty");
+    assert!(
+        spec.field("seasons").is_some() && spec.field("ages").is_some(),
+        "{scen_name}: scenario must define both seasons and ages"
+    );
+
+    let diff = spec.field("diff").expect("scenario must declare diff config");
+    let allowlist = diff
+        .field("unmapped_allowlist")
+        .and_then(JsonVal::as_arr)
+        .unwrap_or_else(|| panic!("{scen_name}: diff.unmapped_allowlist must be present"));
+    for entry in allowlist {
+        let name = entry.as_str().unwrap_or("");
+        assert!(
+            matches!(
+                name,
+                "anim_counter"
+                    | "anim_param"
+                    | "invincibility"
+                    | "knockback"
+                    | "oam_flags"
+                    | "oam_tile_base"
+                    | "var03"
+                    | "state2"
+                    | "counter2"
+                    | "vars_30_3f_other"
+            ),
+            "{scen_name}: unknown unmapped_allowlist field {name:?}"
+        );
+    }
+
+    let check_link_pos = diff.field_bool("check_link_pos");
+    let check_adjacent_walls = diff.field_bool("check_adjacent_walls");
+    let check_link_z = diff.field_bool("check_link_z");
+    let check_bomb_lifecycle = diff.field_bool("check_bomb_lifecycle");
+    let require_walk_coverage = diff.field_bool("require_walk_coverage");
+    let expect_airborne_frames = diff.field("expect_airborne_frames").and_then(JsonVal::as_i64);
+    let min_rng_transitions = diff.field_i64("min_rng_transitions") as usize;
+    let check_rng_mode = diff.field_str("check_rng").unwrap_or("exact");
+
+    let check_enemies: Vec<u8> = diff
+        .field("check_enemies")
+        .and_then(JsonVal::as_arr)
+        .map(|a| a.iter().filter_map(JsonVal::as_i64).map(|v| v as u8).collect())
+        .unwrap_or_default();
+    let check_parts: Vec<u8> = diff
+        .field("check_parts")
+        .and_then(JsonVal::as_arr)
+        .map(|a| a.iter().filter_map(JsonVal::as_i64).map(|v| v as u8).collect())
+        .unwrap_or_default();
+    let require_part_seen: Vec<u8> = diff
+        .field("require_part_seen")
+        .and_then(JsonVal::as_arr)
+        .map(|a| a.iter().filter_map(JsonVal::as_i64).map(|v| v as u8).collect())
+        .unwrap_or_default();
+
+    for (game, prefix) in [(GameId::Seasons, "seasons"), (GameId::Ages, "ages")] {
+        let trace_file = format!("{prefix}_{scen_name}.json");
+        let Some(trace) = load_trace_if_present(&trace_file) else {
+            continue;
+        };
+        let rom = load_rom(game);
+        let data = RomSimProvider::new(&rom);
+        let meta = trace.field("meta").unwrap();
+        let group = meta.field_i64("group") as u8;
+        let room_id = meta.field_i64("room") as u8;
+        let world = SingleRoomRomWorld::load(&rom, group, room_id);
+        let region = region_for(game, group);
+        let snap = build_wram_snapshot(game, &trace, &world);
+        let (mut sim, mut link) = WorldSim::load_from_wram_snapshot(&snap, &data);
+
+        let frames = trace.field("frames").unwrap().as_arr().unwrap();
+        assert!(!frames.is_empty(), "{game} {scen_name}: empty frames");
+
+        let mut prev_pos = (i32::from(snap.link.x), i32::from(snap.link.y));
+        let (mut saw_left, mut saw_right, mut saw_up, mut saw_down, mut saw_diag) =
+            (false, false, false, false, false);
+        let (mut saw_nudge_x, mut saw_nudge_y, mut saw_wall_stop) = (false, false, false);
+
+        let mut gbc_air: Vec<i32> = Vec::new();
+        let mut sim_air: Vec<i32> = Vec::new();
+
+        let mut gbc_bomb_air: Vec<(usize, i32, i32, i32, i32)> = Vec::new();
+        let mut gbc_bomb_land: Option<usize> = None;
+        let mut gbc_bomb_explode: Option<usize> = None;
+        let mut gbc_exp_oam: Option<(u8, u8)> = None;
+        let mut sim_bomb_air: Vec<(usize, i32, i32, i32, i32)> = Vec::new();
+        let mut sim_bomb_land: Option<usize> = None;
+        let mut sim_bomb_explode: Option<usize> = None;
+        let mut sim_exp_oam: Option<(u8, u8)> = None;
+
+        let mut prev_rng = (sim.rng_state().lo, sim.rng_state().hi);
+        let mut rng_transitions = 0usize;
+        let mut parts_seen: HashSet<u8> = HashSet::new();
+
+        for (idx, f) in frames.iter().enumerate() {
+            // GBC executes joypad inputs on the following frame (1-frame input lag).
+            let inputs = if idx == 0 {
+                PlayerInput::default()
+            } else {
+                buttons_to_input(frames[idx - 1].field("inputs").unwrap().as_arr().unwrap())
+            };
+            sim.step_with_world(&mut link, inputs, region, &world, &data);
+
+            let frame_idx = f.field_i64("frame");
+            let gl = f.field("link").unwrap();
+            let gx = gl.field_i64("x") as i32;
+            let gy = gl.field_i64("y") as i32;
+            let gz = gl.field_i64("z") as i32;
+            let gwalls = gl.field_i64("adjacent_walls") as u8;
+            let sx = link.pos.pixel_x() - world.origin_x;
+            let sy = link.pos.pixel_y() - world.origin_y;
+
+            if check_link_pos {
+                assert_eq!(
+                    (sx, sy),
+                    (gx, gy),
+                    "{game} {scen_name} frame {frame_idx}: link ({sx},{sy}) != GBC ({gx},{gy}) (sim_walls=0x{:02X}, gbc_walls=0x{:02X})",
+                    link.adjacent_walls,
+                    gwalls
+                );
+            }
+            if check_adjacent_walls {
+                assert_eq!(
+                    link.adjacent_walls, gwalls,
+                    "{game} {scen_name} frame {frame_idx}: adjacent_walls mismatch"
+                );
+            }
+            if check_link_z {
+                if gz < 0 {
+                    gbc_air.push(-gz);
+                }
+                if link.z_subpx > 0 {
+                    sim_air.push((link.z_subpx + 255) >> 8);
+                }
+            }
+
+            // RNG check
+            let trng = f.field("rng").unwrap().as_arr().unwrap();
+            let cur_gbc_rng = (
+                trng[0].as_i64().unwrap() as u8,
+                trng[1].as_i64().unwrap() as u8,
+            );
+            if cur_gbc_rng != prev_rng {
+                rng_transitions += 1;
+            }
+            match check_rng_mode {
+                "exact" => {
+                    assert_eq!(
+                        (sim.rng_state().lo, sim.rng_state().hi),
+                        cur_gbc_rng,
+                        "{game} {scen_name} frame {frame_idx}: RNG drift (sim={:02X?}, gbc={cur_gbc_rng:02X?})",
+                        (sim.rng_state().lo, sim.rng_state().hi)
+                    );
+                }
+                "until_explosion" => {
+                    if sim_bomb_explode.is_none() {
+                        assert_eq!(
+                            (sim.rng_state().lo, sim.rng_state().hi),
+                            cur_gbc_rng,
+                            "{game} {scen_name} frame {frame_idx}: RNG drift before explosion"
+                        );
+                    }
+                }
+                "monotonic_steps" => {
+                    if cur_gbc_rng != prev_rng {
+                        let mut rng = OracleRng::from_hram(prev_rng.0, prev_rng.1);
+                        let mut matched = false;
+                        for _ in 0..8 {
+                            let _ = rng.next_byte();
+                            if (rng.lo, rng.hi) == cur_gbc_rng {
+                                matched = true;
+                                break;
+                            }
+                        }
+                        assert!(
+                            matched,
+                            "{game} {scen_name} frame {frame_idx}: live GBC RNG {prev_rng:02X?} -> {cur_gbc_rng:02X?} did not match Bank 00 OracleRng"
+                        );
+                        sim.set_rng(rng);
+                    }
+                }
+                other => panic!("unknown check_rng mode: {other}"),
+            }
+            prev_rng = cur_gbc_rng;
+
+            // Walk coverage tracking
+            if require_walk_coverage && idx > 0 {
+                let dx = sx - prev_pos.0;
+                let dy = sy - prev_pos.1;
+                if dx < 0 { saw_left = true; }
+                if dx > 0 { saw_right = true; }
+                if dy < 0 { saw_up = true; }
+                if dy > 0 { saw_down = true; }
+                if dx != 0 && dy != 0 { saw_diag = true; }
+                if inputs.left && !inputs.up && !inputs.down && dy != 0 { saw_nudge_y = true; }
+                if inputs.up && !inputs.left && !inputs.right && dx != 0 { saw_nudge_x = true; }
+                if link.pushing { saw_wall_stop = true; }
+                prev_pos = (sx, sy);
+            }
+
+            // Bomb lifecycle tracking
+            let gbc_objs = f.field("objects").unwrap().as_arr().unwrap();
+            if check_bomb_lifecycle {
+                for obj in gbc_objs {
+                    if obj.field_str("addr") == Some("0xD700") {
+                        let st = obj.field_i64("state");
+                        let st2 = obj.field_i64("state2");
+                        let x = obj.field_i64("x") as i32;
+                        let y = obj.field_i64("y") as i32;
+                        let z = obj.field_i64("z") as i32;
+                        let sz = obj.field_i64("speed_z") as i32;
+                        if st == 2 && st2 == 3 {
+                            gbc_bomb_air.push((idx, x, y, -z, sz));
+                        } else if st == 1 && gbc_bomb_land.is_none() {
+                            gbc_bomb_land = Some(idx);
+                        } else if st == 255 && gbc_bomb_explode.is_none() {
+                            gbc_bomb_explode = Some(idx);
+                            gbc_exp_oam = Some((
+                                obj.field_i64("oam_tile_base") as u8,
+                                obj.field_i64("oam_flags") as u8,
+                            ));
+                        }
+                    }
+                }
+                if let Some(bomb) = sim
+                    .entities()
+                    .iter()
+                    .find(|e| e.alive && e.kind == EntityKind::Projectile && e.rom_id == ITEM_ENT_BOMB)
+                {
+                    let bx = bomb.pos.pixel_x() - world.origin_x;
+                    let by = bomb.pos.pixel_y() - world.origin_y;
+                    let bz_ceil = (bomb.z_subpx + 255) >> 8;
+                    if bomb.state == 2 && bomb.state2 == 3 {
+                        sim_bomb_air.push((idx, bx, by, bz_ceil, -bomb.vel_z));
+                    } else if bomb.state == 1 && sim_bomb_land.is_none() {
+                        sim_bomb_land = Some(idx);
+                    }
+                }
+                if let Some(exp) = sim
+                    .entities()
+                    .iter()
+                    .find(|e| e.alive && e.kind == EntityKind::Projectile && e.rom_id == ITEM_ENT_EXPLOSION)
+                {
+                    if sim_bomb_explode.is_none() {
+                        sim_bomb_explode = Some(idx);
+                        sim_exp_oam = Some((exp.oam_tile_base, exp.oam_flags));
+                    }
+                }
+            }
+
+            // Enemies per-frame lockstep check
+            for &eid in &check_enemies {
+                let g_enemies: Vec<&JsonVal> = gbc_objs
+                    .iter()
+                    .filter(|o| o.field_str("kind") == Some("enemy") && o.field_i64("id") == i64::from(eid))
+                    .collect();
+                let s_enemies: Vec<_> = sim
+                    .entities()
+                    .iter()
+                    .filter(|e| e.alive && e.kind == EntityKind::Enemy && e.rom_id == eid)
+                    .collect();
+                assert_eq!(
+                    s_enemies.len(),
+                    g_enemies.len(),
+                    "{game} {scen_name} frame {frame_idx}: enemy 0x{eid:02X} count sim={} != gbc={}",
+                    s_enemies.len(),
+                    g_enemies.len()
+                );
+                for (se, ge) in s_enemies.iter().zip(g_enemies.iter()) {
+                    let sx_px = (se.pos.x_subpx >> 8) - world.origin_x;
+                    let sx_sub = (se.pos.x_subpx & 0xFF) as u8;
+                    let sy_px = (se.pos.y_subpx >> 8) - world.origin_y;
+                    let sy_sub = (se.pos.y_subpx & 0xFF) as u8;
+                    let g_vars = ge.field("vars_30_3f").unwrap().as_arr().unwrap();
+                    let g_tuple = (
+                        ge.field_i64("subid") as u8,
+                        ge.field_i64("state") as u8,
+                        ge.field_i64("counter1") as u8,
+                        ge.field_i64("angle") as u8,
+                        ge.field_i64("direction") as u8,
+                        ge.field_i64("x") as i32,
+                        ge.field_i64("x_sub") as u8,
+                        ge.field_i64("y") as i32,
+                        ge.field_i64("y_sub") as u8,
+                        g_vars[0].as_i64().unwrap() as u8,
+                        g_vars[2].as_i64().unwrap() as u8,
+                    );
+                    let s_tuple = (
+                        se.subid,
+                        se.state,
+                        se.counter1,
+                        se.angle,
+                        se.facing.index() as u8,
+                        sx_px,
+                        sx_sub,
+                        sy_px,
+                        sy_sub,
+                        se.vars_30_3f[0],
+                        se.vars_30_3f[2],
+                    );
+                    assert_eq!(
+                        s_tuple, g_tuple,
+                        "{game} {scen_name} frame {frame_idx}: enemy 0x{eid:02X} (sub,st,c1,ang,dir,x,xs,y,ys,v30,v32) sim != gbc"
+                    );
+                }
+            }
+
+            // Parts / Projectiles per-frame lockstep check
+            for &pid in &check_parts {
+                let g_parts: Vec<&JsonVal> = gbc_objs
+                    .iter()
+                    .filter(|o| o.field_str("kind") == Some("part") && o.field_i64("id") == i64::from(pid))
+                    .collect();
+                let s_parts: Vec<_> = sim
+                    .entities()
+                    .iter()
+                    .filter(|e| {
+                        e.alive
+                            && matches!(e.kind, EntityKind::Part | EntityKind::Projectile)
+                            && e.rom_id == pid
+                    })
+                    .collect();
+                assert_eq!(
+                    s_parts.len(),
+                    g_parts.len(),
+                    "{game} {scen_name} frame {frame_idx}: part 0x{pid:02X} count sim={} != gbc={}",
+                    s_parts.len(),
+                    g_parts.len()
+                );
+                if !s_parts.is_empty() {
+                    parts_seen.insert(pid);
+                }
+                for (sp, gp) in s_parts.iter().zip(g_parts.iter()) {
+                    let sx_px = (sp.pos.x_subpx >> 8) - world.origin_x;
+                    let sx_sub = (sp.pos.x_subpx & 0xFF) as u8;
+                    let sy_px = (sp.pos.y_subpx >> 8) - world.origin_y;
+                    let sy_sub = (sp.pos.y_subpx & 0xFF) as u8;
+                    let g_tuple = (
+                        gp.field_i64("state") as u8,
+                        gp.field_i64("angle") as u8,
+                        gp.field_i64("x") as u8,
+                        gp.field_i64("x_sub") as u8,
+                        gp.field_i64("y") as u8,
+                        gp.field_i64("y_sub") as u8,
+                        gp.field_i64("speed") as u8,
+                    );
+                    let s_tuple = (
+                        sp.state,
+                        sp.angle,
+                        sx_px as u8,
+                        sx_sub,
+                        sy_px as u8,
+                        sy_sub,
+                        sp.speed,
+                    );
+                    assert_eq!(
+                        s_tuple, g_tuple,
+                        "{game} {scen_name} frame {frame_idx}: part 0x{pid:02X} (st,ang,x,xs,y,ys,spd) sim != gbc"
+                    );
+                }
+            }
+        }
+
+        if require_walk_coverage {
+            assert!(saw_left && saw_right && saw_up && saw_down, "{game} {scen_name}: must test all 4 cardinal moves");
+            assert!(saw_diag, "{game} {scen_name}: must test diagonal movement");
+            assert!(saw_nudge_y, "{game} {scen_name}: must observe Bank 05 corner-nudge along Y");
+            assert!(saw_nudge_x, "{game} {scen_name}: must observe Bank 05 corner-nudge along X");
+            assert!(saw_wall_stop, "{game} {scen_name}: must observe solid wall stop");
+        }
+        if let Some(exp_air) = expect_airborne_frames {
+            assert_eq!(gbc_air.len() as i64, exp_air, "{game} {scen_name}: GBC airborne length");
+            assert_eq!(sim_air, gbc_air, "{game} {scen_name}: Z arc must match GBC 1:1");
+        }
+        if check_bomb_lifecycle {
+            assert!(gbc_bomb_air.len() >= 30, "{game} {scen_name}: expected thrown bomb bounce arc");
+            assert_eq!(sim_bomb_air, gbc_bomb_air, "{game} {scen_name}: bomb arc must match GBC 1:1");
+            assert_eq!(sim_bomb_land, gbc_bomb_land, "{game} {scen_name}: bomb land frame must match");
+            assert_eq!(sim_bomb_explode, gbc_bomb_explode, "{game} {scen_name}: bomb explode frame must match");
+            assert_eq!(gbc_exp_oam, Some((0x0C, 0x0A)));
+            assert_eq!(sim_exp_oam, gbc_exp_oam);
+        }
+        for &pid in &require_part_seen {
+            assert!(
+                parts_seen.contains(&pid),
+                "{game} {scen_name}: expected part 0x{pid:02X} to spawn and match during trace"
+            );
+        }
+        assert!(
+            rng_transitions >= min_rng_transitions,
+            "{game} {scen_name}: expected >= {min_rng_transitions} RNG transitions, got {rng_transitions}"
+        );
+    }
 }
 
 // ============================================================================
@@ -395,376 +904,17 @@ fn bank00_rng_and_parity_invariants_always_run() {
     assert_eq!(heights[31], 0);
 }
 
-// ============================================================================
-// Differential PyBoy GBC Trace Tests (Seasons AZ7E & Ages AZ8E)
-// ============================================================================
-
 #[test]
-fn diff_link_walk_collision_corner_nudge_both_roms() {
-    for (game, file) in [
-        (GameId::Seasons, "seasons_walk_nudge.json"),
-        (GameId::Ages, "ages_walk_nudge.json"),
-    ] {
-        let Some(trace) = load_trace_if_present(file) else {
-            continue;
-        };
-        let rom = load_rom(game);
-        let data = RomSimProvider::new(&rom);
-        let meta = trace.field("meta").unwrap();
-        let group = meta.field_i64("group") as u8;
-        let room_id = meta.field_i64("room") as u8;
-        let init_link = meta.field("initial_link").unwrap();
-        let start_x = init_link.field_i64("x") as i32;
-        let start_y = init_link.field_i64("y") as i32;
-
-        let world = SingleRoomRomWorld::load(&rom, group, room_id);
-        let region = region_for(game, group);
-        let mut sim = WorldSim::new_parity(ParityMode::gbc_overworld(RoomCoord::from_room_index(room_id)));
-        let mut link = LinkState::spawn_at(WorldPos::from_pixels(
-            world.origin_x + start_x,
-            world.origin_y + start_y,
-        ));
-        link.facing = Facing::Left;
-        link.warp_cooldown = 0;
-
-        let frames = trace.field("frames").unwrap().as_arr().unwrap();
-        // GBC processes joypad 1 frame after PyBoy presses it (first movement frame is f=1).
-        let first_move_idx = frames
-            .iter()
-            .position(|f| {
-                let l = f.field("link").unwrap();
-                l.field_i64("x") != i64::from(start_x) || l.field_i64("y") != i64::from(start_y)
-            })
-            .expect("expected movement in walk_nudge trace");
-
-        let mut saw_nudge_y = false;
-        let mut saw_nudge_x = false;
-        let mut saw_wall_stop = false;
-        let mut saw_left = false;
-        let mut saw_right = false;
-        let mut saw_up = false;
-        let mut saw_down = false;
-        let mut saw_diag = false;
-        let mut prev_pos = (start_x, start_y);
-
-        for idx in first_move_idx..frames.len() {
-            let f = &frames[idx];
-            // GBC executes joypad inputs on the following frame (1-frame input lag).
-            let inp_arr = frames[idx - 1].field("inputs").unwrap().as_arr().unwrap();
-            let inputs = buttons_to_input(inp_arr);
-            sim.step_with_world(&mut link, inputs, region, &world, &data);
-
-            let gl = f.field("link").unwrap();
-            let gx = gl.field_i64("x") as i32;
-            let gy = gl.field_i64("y") as i32;
-            let gwalls = gl.field_i64("adjacent_walls") as u8;
-            let sx = link.pos.pixel_x() - world.origin_x;
-            let sy = link.pos.pixel_y() - world.origin_y;
-            let frame_idx = f.field_i64("frame");
-
-            assert_eq!(
-                (sx, sy),
-                (gx, gy),
-                "{game} walk_nudge frame {frame_idx}: sim ({sx},{sy}) != GBC ({gx},{gy}) (sim_walls=0x{:02X}, gbc_walls=0x{:02X})",
-                link.adjacent_walls,
-                gwalls
-            );
-            assert_eq!(
-                link.adjacent_walls, gwalls,
-                "{game} walk_nudge frame {frame_idx}: adjacent_walls mismatch"
-            );
-            let trng = f.field("rng").unwrap().as_arr().unwrap();
-            assert_eq!(
-                (sim.rng_state().lo, sim.rng_state().hi),
-                (trng[0].as_i64().unwrap() as u8, trng[1].as_i64().unwrap() as u8),
-                "{game} walk_nudge frame {frame_idx}: unexpected RNG drift"
-            );
-
-            let dx = sx - prev_pos.0;
-            let dy = sy - prev_pos.1;
-            if dx < 0 { saw_left = true; }
-            if dx > 0 { saw_right = true; }
-            if dy < 0 { saw_up = true; }
-            if dy > 0 { saw_down = true; }
-            if dx != 0 && dy != 0 { saw_diag = true; }
-            if inputs.left && !inputs.up && !inputs.down && dy != 0 {
-                saw_nudge_y = true;
-            }
-            if inputs.up && !inputs.left && !inputs.right && dx != 0 {
-                saw_nudge_x = true;
-            }
-            if link.pushing {
-                saw_wall_stop = true;
-            }
-            prev_pos = (sx, sy);
-        }
-        assert!(saw_left && saw_right && saw_up && saw_down, "{game}: must test all 4 cardinal moves");
-        assert!(saw_diag, "{game}: must test diagonal movement");
-        assert!(saw_nudge_y, "{game}: must observe Bank 05 corner-nudge along Y");
-        assert!(saw_nudge_x, "{game}: must observe Bank 05 corner-nudge along X");
-        assert!(saw_wall_stop, "{game}: must observe solid wall stop");
-    }
-}
-
-#[test]
-fn diff_rocs_feather_jump_arc_both_roms() {
-    for (game, file) in [
-        (GameId::Seasons, "seasons_rocs_feather.json"),
-        (GameId::Ages, "ages_rocs_feather.json"),
-    ] {
-        let Some(trace) = load_trace_if_present(file) else {
-            continue;
-        };
-        let rom = load_rom(game);
-        let data = RomSimProvider::new(&rom);
-        let meta = trace.field("meta").unwrap();
-        let group = meta.field_i64("group") as u8;
-        let room_id = meta.field_i64("room") as u8;
-        let init_link = meta.field("initial_link").unwrap();
-        let start_x = init_link.field_i64("x") as i32;
-        let start_y = init_link.field_i64("y") as i32;
-
-        let world = SingleRoomRomWorld::load(&rom, group, room_id);
-        let region = region_for(game, group);
-        let mut sim = WorldSim::new_parity(ParityMode::gbc_overworld(RoomCoord::from_room_index(room_id)));
-        let mut link = LinkState::spawn_at(WorldPos::from_pixels(
-            world.origin_x + start_x,
-            world.origin_y + start_y,
-        ));
-        link.warp_cooldown = 0;
-        link.inventory.grant_item(EquipmentItem::RocsFeather, game);
-        link.inventory.assign_slot_b(EquipmentItem::RocsFeather);
-
-        let frames = trace.field("frames").unwrap().as_arr().unwrap();
-        let gbc_air: Vec<i32> = frames
-            .iter()
-            .filter_map(|f| {
-                let z = f.field("link")?.field_i64("z") as i32;
-                if z < 0 { Some(-z) } else { None }
-            })
-            .collect();
-        assert_eq!(gbc_air.len(), 30, "{game}: GBC Roc's Feather arc must be 30 airborne frames");
-
-        let mut sim_air = Vec::new();
-        for t in 0..35 {
-            sim.step_with_world(
-                &mut link,
-                PlayerInput {
-                    action_b: t == 0,
-                    ..Default::default()
-                },
-                region,
-                &world,
-                &data,
-            );
-            if link.z_subpx > 0 {
-                // GBC `z_int = (z_signed_subpx >> 8)` is floor(z_signed); for negative z, `-(z_signed >> 8)` == ceil(|z|)!
-                let ceil_px = (link.z_subpx + 255) >> 8;
-                sim_air.push(ceil_px);
-            }
-        }
-        assert_eq!(sim_air, gbc_air, "{game}: Roc's Feather tick-by-tick Z arc must match GBC 1:1");
-        let last_rng = frames.last().unwrap().field("rng").unwrap().as_arr().unwrap();
-        assert_eq!(
-            (sim.rng_state().lo, sim.rng_state().hi),
-            (last_rng[0].as_i64().unwrap() as u8, last_rng[1].as_i64().unwrap() as u8),
-            "{game}: Roc's Feather must have zero spurious RNG drift"
-        );
-    }
-}
-
-#[test]
-fn diff_bomb_throw_bounce_and_explosion_oam_both_roms() {
-    for (game, file) in [
-        (GameId::Seasons, "seasons_bomb_throw.json"),
-        (GameId::Ages, "ages_bomb_throw.json"),
-    ] {
-        let Some(trace) = load_trace_if_present(file) else {
-            continue;
-        };
-        let rom = load_rom(game);
-        let data = RomSimProvider::new(&rom);
-        let meta = trace.field("meta").unwrap();
-        let group = meta.field_i64("group") as u8;
-        let room_id = meta.field_i64("room") as u8;
-        let init_link = meta.field("initial_link").unwrap();
-        let start_x = init_link.field_i64("x") as i32;
-        let start_y = init_link.field_i64("y") as i32;
-
-        let world = SingleRoomRomWorld::load(&rom, group, room_id);
-        let region = region_for(game, group);
-        let mut sim = WorldSim::new_parity(ParityMode::gbc_overworld(RoomCoord::from_room_index(room_id)));
-        let mut link = LinkState::spawn_at(WorldPos::from_pixels(
-            world.origin_x + start_x,
-            world.origin_y + start_y,
-        ));
-        link.facing = Facing::Right;
-        link.warp_cooldown = 0;
-        link.inventory.grant_item(EquipmentItem::Bombs, game);
-        link.inventory.bombs = 10;
-        link.inventory.assign_slot_b(EquipmentItem::Bombs);
-
-        let frames = trace.field("frames").unwrap().as_arr().unwrap();
-        let mut gbc_air_frames: Vec<(usize, i32, i32, i32, i32)> = Vec::new();
-        let mut gbc_land_frame: Option<usize> = None;
-        let mut gbc_explode_frame: Option<usize> = None;
-        let mut gbc_explosion_tile_flags: Option<(u8, u8)> = None;
-        for (i, f) in frames.iter().enumerate() {
-            for obj in f.field("objects").unwrap().as_arr().unwrap() {
-                if obj.field("addr").and_then(JsonVal::as_str) == Some("0xD700") {
-                    let st = obj.field_i64("state");
-                    let st2 = obj.field_i64("state2");
-                    let x = obj.field_i64("x") as i32;
-                    let y = obj.field_i64("y") as i32;
-                    let z = obj.field_i64("z") as i32;
-                    let sz = obj.field_i64("speed_z") as i32;
-                    if st == 2 && st2 == 3 {
-                        gbc_air_frames.push((i, x, y, -z, sz));
-                    } else if st == 1 && gbc_land_frame.is_none() {
-                        gbc_land_frame = Some(i);
-                    } else if st == 255 && gbc_explode_frame.is_none() {
-                        gbc_explode_frame = Some(i);
-                        gbc_explosion_tile_flags = Some((
-                            obj.field_i64("oam_tile_base") as u8,
-                            obj.field_i64("oam_flags") as u8,
-                        ));
-                    }
-                }
-            }
-        }
-        assert!(gbc_air_frames.len() >= 30, "{game}: expected thrown bomb bounce arc in trace");
-        let gbc_land_frame = gbc_land_frame.expect("expected bomb landing frame in trace");
-        let gbc_explode_frame = gbc_explode_frame.expect("expected bomb detonation frame in trace");
-        assert_eq!(
-            gbc_explosion_tile_flags,
-            Some((0x0C, 0x0A)),
-            "{game}: GBC bomb explosion must use oam_tile_base=0x0C, oam_flags=0x0A"
-        );
-
-        // Drive `WorldSim` with the EXACT same button schedule from `trace["frames"]`
-        // (1-frame GBC joypad delay: trace frame `i` processes `trace["frames"][i - 1]["inputs"]`).
-        let mut sim_air_frames: Vec<(usize, i32, i32, i32, i32)> = Vec::new();
-        let mut sim_land_frame: Option<usize> = None;
-        let mut sim_explode_frame: Option<usize> = None;
-        let mut sim_explosion_oam: Option<(u8, u8)> = None;
-
-        for i in 1..frames.len() {
-            let inp_arr = frames[i - 1].field("inputs").unwrap().as_arr().unwrap();
-            let inputs = buttons_to_input(inp_arr);
-            sim.step_with_world(&mut link, inputs, region, &world, &data);
-
-            if sim_explode_frame.is_none() {
-                let trng = frames[i].field("rng").unwrap().as_arr().unwrap();
-                assert_eq!(
-                    (sim.rng_state().lo, sim.rng_state().hi),
-                    (trng[0].as_i64().unwrap() as u8, trng[1].as_i64().unwrap() as u8),
-                    "{game} bomb_throw frame {i}: unexpected RNG drift"
-                );
-            }
-
-            if let Some(bomb) = sim
-                .entities()
-                .iter()
-                .find(|e| e.alive && e.kind == EntityKind::Projectile && e.rom_id == ITEM_ENT_BOMB)
-            {
-                let bx = bomb.pos.pixel_x() - world.origin_x;
-                let by = bomb.pos.pixel_y() - world.origin_y;
-                let bz_ceil = (bomb.z_subpx + 255) >> 8;
-                if bomb.state == 2 && bomb.state2 == 3 {
-                    sim_air_frames.push((i, bx, by, bz_ceil, -bomb.vel_z));
-                } else if bomb.state == 1 && sim_land_frame.is_none() {
-                    sim_land_frame = Some(i);
-                }
-            }
-            if let Some(exp) = sim
-                .entities()
-                .iter()
-                .find(|e| e.alive && e.kind == EntityKind::Projectile && e.rom_id == ITEM_ENT_EXPLOSION)
-            {
-                if sim_explode_frame.is_none() {
-                    sim_explode_frame = Some(i);
-                    sim_explosion_oam = Some((exp.oam_tile_base, exp.oam_flags));
-                }
-            }
-        }
-
-        assert_eq!(
-            sim_air_frames, gbc_air_frames,
-            "{game}: thrown bomb tick-by-tick (frame, x, y, z, vel_z) must match GBC 1:1"
-        );
-        assert_eq!(
-            sim_land_frame,
-            Some(gbc_land_frame),
-            "{game}: thrown bomb landing frame must match GBC 1:1"
-        );
-        assert_eq!(
-            sim_explode_frame,
-            Some(gbc_explode_frame),
-            "{game}: bomb detonation frame must match GBC 1:1"
-        );
-        assert_eq!(
-            sim_explosion_oam,
-            gbc_explosion_tile_flags,
-            "{game}: sim explosion OAM (tile_base, flags) must match GBC"
-        );
-    }
-}
-
-#[test]
-fn diff_bank00_rng_live_trace_both_roms() {
-    for (game, file) in [
-        (GameId::Seasons, "seasons_rng_shovel.json"),
-        (GameId::Ages, "ages_rng_shovel.json"),
-    ] {
-        let Some(trace) = load_trace_if_present(file) else {
-            continue;
-        };
-        let meta = trace.field("meta").unwrap();
-        let init_rng = meta.field("initial_rng").unwrap().as_arr().unwrap();
-        let mut sim = WorldSim::new_parity(ParityMode::gbc_overworld(RoomCoord::from_room_index(
-            meta.field_i64("room") as u8,
-        )));
-        let mut rng = OracleRng::from_hram(
-            init_rng[0].as_i64().unwrap() as u8,
-            init_rng[1].as_i64().unwrap() as u8,
-        );
-        sim.set_rng(rng);
-
-        let frames = trace.field("frames").unwrap().as_arr().unwrap();
-        let mut prev = (rng.lo, rng.hi);
-        let mut transitions = 0usize;
-
-        for f in frames {
-            let trng = f.field("rng").unwrap().as_arr().unwrap();
-            let cur = (
-                trng[0].as_i64().unwrap() as u8,
-                trng[1].as_i64().unwrap() as u8,
-            );
-            if cur != prev {
-                transitions += 1;
-                let mut matched = false;
-                for _ in 0..8 {
-                    let _ = rng.next_byte();
-                    if (rng.lo, rng.hi) == cur {
-                        matched = true;
-                        break;
-                    }
-                }
-                assert!(
-                    matched,
-                    "{game} frame {}: live GBC RNG {:?} -> {:?} did not match Bank 00 OracleRng",
-                    f.field_i64("frame"),
-                    prev,
-                    cur
-                );
-                sim.set_rng(rng);
-                assert_eq!((sim.rng_state().lo, sim.rng_state().hi), cur);
-                prev = cur;
-            }
-        }
-        assert!(
-            transitions >= 3,
-            "{game}: expected >= 3 live RNG transitions in {file}, got {transitions}"
-        );
+fn diff_all_declarative_scenarios_both_roms() {
+    let mut specs: Vec<PathBuf> = std::fs::read_dir(scenarios_dir())
+        .expect("read tests/scenarios")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
+    specs.sort();
+    assert!(!specs.is_empty(), "expected declarative scenarios in tests/scenarios/");
+    for spec_path in specs {
+        run_declarative_scenario(&spec_path);
     }
 }

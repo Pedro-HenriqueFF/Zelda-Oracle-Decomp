@@ -24,7 +24,9 @@ fn print_usage() {
     println!("  oracle-inspect text --game <seasons|ages> --group <hex> --index <hex> [--dir <path>]");
     println!("  oracle-inspect font --game <seasons|ages> --out <file.png> [--dir <path>]");
     println!("  oracle-inspect coverage --init [--force] [--out <docs/coverage.toml>] [--dir <path>] [--status]");
-    println!("  oracle-inspect coverage --set <category>.<id> <todo|implemented|trace-verified> [--notes \"...\"] [--file <docs/coverage.toml>] [--status]");
+    println!("  oracle-inspect coverage --set <category>.<id> <todo|implemented|blocked> [--notes \"...\"] [--file <docs/coverage.toml>] [--status]");
+    println!("  oracle-inspect coverage --sync [--scenarios <tests/scenarios>] [--file <docs/coverage.toml>] [--status]");
+    println!("  oracle-inspect coverage --check [--scenarios <tests/scenarios>] [--file <docs/coverage.toml>]");
     println!("  oracle-inspect coverage --status [--file <docs/coverage.toml>]");
 }
 
@@ -735,10 +737,12 @@ fn cmd_coverage(args: &[String]) -> Result<(), String> {
     let has_init = args.iter().any(|a| a == "--init");
     let has_force = args.iter().any(|a| a == "--force");
     let has_status = args.iter().any(|a| a == "--status");
+    let has_sync = args.iter().any(|a| a == "--sync");
+    let has_check = args.iter().any(|a| a == "--check");
     let set_pos = args.iter().position(|a| a == "--set");
 
-    if !has_init && !has_status && set_pos.is_none() {
-        return Err("specify --init, --set <category>.<id> <status>, or --status".into());
+    if !has_init && !has_status && !has_sync && !has_check && set_pos.is_none() {
+        return Err("specify --init, --set <category>.<id> <status>, --sync, --check, or --status".into());
     }
 
     if has_init {
@@ -780,11 +784,17 @@ fn cmd_coverage(args: &[String]) -> Result<(), String> {
             .ok_or("missing <category>.<id> after --set")?;
         let status_str = args
             .get(pos + 2)
-            .ok_or("missing <todo|implemented|trace-verified> after --set <category>.<id>")?;
+            .ok_or("missing <todo|implemented|blocked> after --set <category>.<id>")?;
         let (category, id) = key
             .split_once('.')
             .ok_or_else(|| format!("invalid --set key {key:?}: expected <category>.<id>"))?;
         let status = coverage::CoverageStatus::parse(status_str)?;
+        if status == coverage::CoverageStatus::TraceVerified {
+            return Err(
+                "manual `--set ... trace-verified` is disabled: add a dual-ROM scenario in tests/scenarios/ and run `oracle-inspect coverage --sync` or `cargo run -p xtask -- verify`"
+                    .into(),
+            );
+        }
         let notes = get_flag(args, "--notes");
         let file_path = PathBuf::from(
             get_flag(args, "--file").unwrap_or_else(|| "docs/coverage.toml".to_string()),
@@ -804,6 +814,54 @@ fn cmd_coverage(args: &[String]) -> Result<(), String> {
     let file_path = PathBuf::from(
         get_flag(args, "--file").unwrap_or_else(|| "docs/coverage.toml".to_string()),
     );
+    let scenarios_dir = PathBuf::from(
+        get_flag(args, "--scenarios").unwrap_or_else(|| "tests/scenarios".to_string()),
+    );
+
+    if has_sync {
+        let raw = fs::read_to_string(&file_path)
+            .map_err(|e| format!("read {}: {e}", file_path.display()))?;
+        let mut ledger = coverage::parse_coverage_toml(&raw)?;
+        let scenarios = coverage::load_scenario_covers(&scenarios_dir)?;
+        let report = ledger.sync_from_scenarios(&scenarios);
+        if !report.invalid_covers.is_empty() {
+            return Err(format!("invalid scenario covers: {:?}", report.invalid_covers));
+        }
+        if !report.placeholder_addrs.is_empty() {
+            return Err(format!("placeholder addresses remain: {:?}", report.placeholder_addrs));
+        }
+        fs::write(&file_path, ledger.to_toml()).map_err(|e| e.to_string())?;
+        println!(
+            "Synced {} (promoted: {}, downgraded_stale: {})",
+            file_path.display(),
+            report.promoted.len(),
+            report.stale_trace_verified.len()
+        );
+        if has_status {
+            print!("{}", coverage::format_coverage_dashboard(&ledger));
+        }
+        return Ok(());
+    }
+
+    if has_check {
+        let raw = fs::read_to_string(&file_path)
+            .map_err(|e| format!("read {}: {e}", file_path.display()))?;
+        let ledger = coverage::parse_coverage_toml(&raw)?;
+        let scenarios = coverage::load_scenario_covers(&scenarios_dir)?;
+        let report = ledger.check_against_scenarios(&scenarios);
+        if !report.is_consistent() {
+            return Err(format!(
+                "coverage consistency check failed: stale={:?}, unpromoted={:?}, invalid_covers={:?}, placeholders={:?}",
+                report.stale_trace_verified,
+                report.unpromoted_covered,
+                report.invalid_covers,
+                report.placeholder_addrs
+            ));
+        }
+        println!("Coverage ledger {} is consistent with {} scenario(s).", file_path.display(), scenarios.len());
+        return Ok(());
+    }
+
     let raw = fs::read_to_string(&file_path)
         .map_err(|e| format!("read {}: {e}", file_path.display()))?;
     let ledger = coverage::parse_coverage_toml(&raw)?;

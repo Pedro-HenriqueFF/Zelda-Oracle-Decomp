@@ -23,6 +23,15 @@ impl Facing {
             Self::Left => 3,
         }
     }
+
+    pub const fn from_index(idx: u8) -> Self {
+        match idx & 3 {
+            0 => Self::Up,
+            1 => Self::Right,
+            2 => Self::Down,
+            _ => Self::Left,
+        }
+    }
 }
 
 /// Authentic GBC OAM palette slot used for Link hit-flash (`05:424d` S / `05:428f` A: `ld (hl), $0d` -> `OBJ[5]`).

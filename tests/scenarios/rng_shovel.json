@@ -1,0 +1,62 @@
+{
+  "name": "rng_shovel",
+  "covers": [
+    "mechanics.bank00_rng"
+  ],
+  "seasons": {
+    "inject": {
+      "link_x": 72,
+      "link_y": 72,
+      "link_facing": 1,
+      "inv_b": "0x15",
+      "clear_objects": true,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 2, "buttons": ["b"] },
+      { "frames": 22, "buttons": [] },
+      { "frames": 18, "buttons": ["right"] },
+      { "frames": 2, "buttons": ["b"] },
+      { "frames": 22, "buttons": [] },
+      { "frames": 18, "buttons": ["right"] },
+      { "frames": 2, "buttons": ["b"] },
+      { "frames": 22, "buttons": [] }
+    ]
+  },
+  "ages": {
+    "inject": {
+      "link_x": 40,
+      "link_y": 56,
+      "link_facing": 1,
+      "inv_b": "0x15",
+      "clear_objects": true,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 2, "buttons": ["b"] },
+      { "frames": 22, "buttons": [] },
+      { "frames": 18, "buttons": ["right"] },
+      { "frames": 2, "buttons": ["b"] },
+      { "frames": 22, "buttons": [] },
+      { "frames": 18, "buttons": ["right"] },
+      { "frames": 2, "buttons": ["b"] },
+      { "frames": 22, "buttons": [] }
+    ]
+  },
+  "diff": {
+    "check_rng": "monotonic_steps",
+    "min_rng_transitions": 3,
+    "unmapped_allowlist": [
+      "anim_counter",
+      "anim_param",
+      "invincibility",
+      "knockback",
+      "oam_flags",
+      "oam_tile_base",
+      "var03",
+      "state2",
+      "counter2",
+      "vars_30_3f_other"
+    ]
+  }
+}

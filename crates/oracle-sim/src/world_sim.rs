@@ -79,6 +79,69 @@ pub struct ParityMode {
     pub room_height_px: i32,
 }
 
+/// Captured GBC Link WRAM (`$D000`) + equipment state for `WorldSim::load_from_wram_snapshot`.
+#[derive(Debug, Clone)]
+pub struct WramLinkSnapshot {
+    pub x: u8,
+    pub x_sub: u8,
+    pub y: u8,
+    pub y_sub: u8,
+    pub z: i8,
+    pub z_sub: u8,
+    pub speed_z: i16,
+    pub facing: u8,
+    pub angle: u8,
+    pub adjacent_walls: u8,
+    pub in_air: u8,
+    pub inv_a: u8,
+    pub inv_b: u8,
+    pub num_bombs: u8,
+}
+
+/// Captured GBC object slot (`$Dx00..$DxFF`) for `WorldSim::load_from_wram_snapshot`.
+#[derive(Debug, Clone)]
+pub struct WramObjectSnapshot {
+    pub kind: EntityKind,
+    pub wram_addr: u16,
+    pub rom_id: u8,
+    pub subid: u8,
+    pub var03: u8,
+    pub state: u8,
+    pub state2: u8,
+    pub counter1: u8,
+    pub counter2: u8,
+    pub direction: u8,
+    pub angle: u8,
+    pub x: u8,
+    pub x_sub: u8,
+    pub y: u8,
+    pub y_sub: u8,
+    pub z: i8,
+    pub z_sub: u8,
+    pub speed: u8,
+    pub speed_z: i16,
+    pub oam_flags: u8,
+    pub oam_tile_base: u8,
+    pub invincibility: u8,
+    pub knockback: u8,
+    pub vars_30_3f: [u8; 16],
+}
+
+/// Complete initial WRAM snapshot captured from PyBoy for deterministic differential replay.
+#[derive(Debug, Clone)]
+pub struct WramSnapshot {
+    pub game: GameId,
+    pub group: u8,
+    pub room_id: u8,
+    pub room_width_px: i32,
+    pub room_height_px: i32,
+    pub frame_counter: u8,
+    pub rng_lo: u8,
+    pub rng_hi: u8,
+    pub link: WramLinkSnapshot,
+    pub objects: Vec<WramObjectSnapshot>,
+}
+
 impl ParityMode {
     pub const fn gbc_overworld(room: RoomCoord) -> Self {
         Self {
@@ -153,6 +216,95 @@ impl WorldSim {
         let mut sim = Self::new();
         sim.parity_mode = Some(mode);
         sim
+    }
+
+    /// Initializes a `ParityMode` `WorldSim` and `LinkState` directly from a captured GBC WRAM
+    /// snapshot (`$D000` Link, `$D040..$DFFF` active objects, `$FF94/$FF95` RNG, and inventory),
+    /// preserving exact subpixel positions, counters, and `vars_30_3f` without re-running `on_spawn`.
+    pub fn load_from_wram_snapshot(
+        snap: &WramSnapshot,
+        data: &dyn SimDataProvider,
+    ) -> (Self, LinkState) {
+        let room = RoomCoord::from_room_index(snap.room_id);
+        let mut sim = Self::new_parity(ParityMode {
+            room,
+            room_width_px: snap.room_width_px,
+            room_height_px: snap.room_height_px,
+        });
+        sim.set_rng_hram(snap.rng_lo, snap.rng_hi);
+
+        let origin_x = i32::from(room.col) * snap.room_width_px;
+        let origin_y = i32::from(room.row) * snap.room_height_px;
+        let l = &snap.link;
+        let link_pos = WorldPos {
+            x_subpx: ((origin_x + i32::from(l.x)) << 8) | i32::from(l.x_sub),
+            y_subpx: ((origin_y + i32::from(l.y)) << 8) | i32::from(l.y_sub),
+        };
+        let mut link = LinkState::spawn_at(link_pos);
+        link.facing = Facing::from_index(l.facing);
+        link.angle = l.angle;
+        link.adjacent_walls = l.adjacent_walls;
+        link.warp_cooldown = 0;
+        let signed_z_sub = (i32::from(l.z) << 8) | i32::from(l.z_sub);
+        link.z_subpx = -signed_z_sub;
+        link.z_vel_subpx = -i32::from(l.speed_z);
+        link.rocs_feather_jump = l.in_air != 0 && link.z_subpx > 0;
+
+        link.inventory.slot_a = None;
+        link.inventory.slot_b = None;
+        if let Some(item) = EquipmentItem::from_treasure_id(l.inv_a) {
+            link.inventory.grant_item(item, snap.game);
+            link.inventory.assign_slot_a(item);
+        }
+        if let Some(item) = EquipmentItem::from_treasure_id(l.inv_b) {
+            link.inventory.grant_item(item, snap.game);
+            link.inventory.assign_slot_b(item);
+        }
+        link.inventory.bombs = l.num_bombs;
+
+        for obj in &snap.objects {
+            let id = EntityId(sim.next_entity_id);
+            sim.next_entity_id = sim.next_entity_id.wrapping_add(1).max(1);
+            let pos = WorldPos {
+                x_subpx: ((origin_x + i32::from(obj.x)) << 8) | i32::from(obj.x_sub),
+                y_subpx: ((origin_y + i32::from(obj.y)) << 8) | i32::from(obj.y_sub),
+            };
+            let req = EntitySpawnRequest {
+                kind: obj.kind,
+                game: snap.game,
+                rom_id: obj.rom_id,
+                subid: obj.subid,
+                var03: obj.var03,
+                home_room: room,
+                pos,
+                facing: Facing::from_index(obj.direction),
+                flags: Default::default(),
+            };
+            let mut entity = Entity::new(id, req, true);
+            if matches!(entity.kind, EntityKind::Enemy) && entity.rom_id != 0x59 {
+                if let Some(stats) = data.enemy_stats(entity.rom_id, entity.subid) {
+                    entity.apply_enemy_stats(stats);
+                }
+            }
+            entity.wram_addr = obj.wram_addr;
+            entity.state = obj.state;
+            entity.state2 = obj.state2;
+            entity.counter1 = obj.counter1;
+            entity.counter2 = obj.counter2;
+            entity.facing = Facing::from_index(obj.direction);
+            entity.angle = obj.angle;
+            entity.z_subpx = -((i32::from(obj.z) << 8) | i32::from(obj.z_sub));
+            entity.vel_z = -i32::from(obj.speed_z);
+            entity.speed = obj.speed;
+            entity.oam_flags = obj.oam_flags;
+            entity.oam_tile_base = obj.oam_tile_base;
+            entity.invuln_timer = obj.invincibility;
+            entity.knockback_timer = obj.knockback;
+            entity.vars_30_3f = obj.vars_30_3f;
+            sim.entities.push(entity);
+        }
+
+        (sim, link)
     }
 
     /// Enables or disables single-room GBC `ParityMode`.
@@ -1161,7 +1313,42 @@ impl WorldSim {
         // 2c. Step Track C1 runtime item entities (Bombs, Explosions, Thrown tiles, Seed effects).
         self.step_item_entities(link, region, world, data, &mut emitted);
 
-        // 3. Step all live entities across the active widescreen window.
+        // 3. Step all live entities in exact GBC `updateAllObjects` (`00:3382`) order:
+        //    Enemies (`00:2E86`) run first; any Part/Projectile they spawn is materialized
+        //    immediately so it executes its State 0 init in the same frame (`10:61DC`), followed
+        //    by all remaining non-Enemy entities.
+        {
+            let ctx = SimContext {
+                tick: self.tick,
+                region,
+                link,
+                world,
+                data,
+                rng: &self.rng,
+            };
+            let mut enemy_events: Vec<SimEvent> = Vec::new();
+            for entity in &mut self.entities {
+                if !entity.alive || entity.kind != EntityKind::Enemy {
+                    continue;
+                }
+                entity.prev_pos = entity.pos;
+                if entity.invuln_timer > 0 {
+                    entity.invuln_timer -= 1;
+                }
+                let behavior = self.registry.resolve(entity);
+                behavior.step(entity, &ctx, &mut enemy_events);
+            }
+            for ev in enemy_events {
+                match ev {
+                    SimEvent::SpawnEntity(req)
+                        if matches!(req.kind, EntityKind::Part | EntityKind::Projectile) =>
+                    {
+                        self.spawn_entity_internal(req, true, region, link, world, data);
+                    }
+                    other => emitted.push(other),
+                }
+            }
+        }
         {
             let ctx = SimContext {
                 tick: self.tick,
@@ -1172,7 +1359,7 @@ impl WorldSim {
                 rng: &self.rng,
             };
             for entity in &mut self.entities {
-                if !entity.alive {
+                if !entity.alive || entity.kind == EntityKind::Enemy {
                     continue;
                 }
                 if matches!(entity.kind, EntityKind::Projectile | EntityKind::Particle)

@@ -235,6 +235,10 @@ pub struct Entity {
     pub alive: bool,
     /// Deterministic per-entity scratch registers (matching GBC `var30..var3f` without heap allocs).
     pub custom: [i32; 4],
+    /// Exact GBC `$Dx30..$Dx3F` byte registers (`var30..=var3f`).
+    pub vars_30_3f: [u8; 16],
+    /// Original GBC WRAM address when loaded from a WRAM snapshot (e.g. `0xD080`), else `0`.
+    pub wram_addr: u16,
 }
 
 impl Entity {
@@ -288,6 +292,8 @@ impl Entity {
             has_position,
             alive: true,
             custom: [0; 4],
+            vars_30_3f: [0; 16],
+            wram_addr: 0,
         }
     }
 
@@ -381,6 +387,15 @@ impl SimContext<'_> {
     pub fn next_random_byte(&self) -> u8 {
         let mut r = self.rng.get();
         let out = r.next_byte();
+        self.rng.set(r);
+        out
+    }
+
+    /// Advances the shared Bank `00` SM83 RNG (`$FF94/$FF95`) and returns `(A, H, L)` after `3 * HL`.
+    #[inline]
+    pub fn next_random_ahl(&self) -> (u8, u8, u8) {
+        let mut r = self.rng.get();
+        let out = r.next_byte_with_hl();
         self.rng.set(r);
         out
     }

@@ -4,19 +4,21 @@
 //! Reads the actual code/jump tables from both Oracle of Seasons (`AZ7E`) and Oracle of Ages
 //! (`AZ8E`) with zero external TOML dependencies.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::path::Path;
 
 use crate::rom::{BankAddr, GameId, OracleRom, RomError};
 use crate::tables::tables_for;
 
 /// Verification status of a single ROM item, enemy, part, interaction, script opcode, dungeon,
-/// or core mechanic.
+/// audio track/SFX, game-flow state, or core mechanic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoverageStatus {
     Todo,
     Implemented,
     TraceVerified,
+    Blocked,
 }
 
 impl CoverageStatus {
@@ -25,6 +27,7 @@ impl CoverageStatus {
             Self::Todo => "todo",
             Self::Implemented => "implemented",
             Self::TraceVerified => "trace-verified",
+            Self::Blocked => "blocked",
         }
     }
 
@@ -33,13 +36,14 @@ impl CoverageStatus {
             "todo" => Ok(Self::Todo),
             "implemented" => Ok(Self::Implemented),
             "trace-verified" => Ok(Self::TraceVerified),
+            "blocked" => Ok(Self::Blocked),
             other => Err(format!("invalid coverage status: {other:?}")),
         }
     }
 
     pub const fn weight_score(self) -> f64 {
         match self {
-            Self::Todo => 0.0,
+            Self::Todo | Self::Blocked => 0.0,
             Self::Implemented => 0.5,
             Self::TraceVerified => 1.0,
         }
@@ -234,6 +238,31 @@ pub fn resolve_script_opcode_addr(rom: &OracleRom, op: u8) -> Result<BankAddr, R
     Ok(BankAddr::new(spec.script_bank, ptr))
 }
 
+/// Resolves a Bank `39` sound/music entry (`39:57CF` S / `39:5748` A, 3 bytes `[bank_off, lo, hi]`).
+pub fn resolve_sound_addr(rom: &OracleRom, id: u8) -> Result<Option<BankAddr>, RomError> {
+    if id == 0 {
+        return Ok(None);
+    }
+    let spec = tables_for(rom.game_id());
+    let entry_addr = spec.sound_table.offset(u16::from(id) * 3);
+    let data = rom.slice(entry_addr, 3)?;
+    let bank_off = data[0];
+    let ptr = u16::from_le_bytes([data[1], data[2]]);
+    if (bank_off & 0x80) != 0 || !(0x4000..0x8000).contains(&ptr) {
+        return Ok(None);
+    }
+    let bank = 0x39u8.saturating_add(bank_off);
+    if usize::from(bank) >= rom.bank_count() {
+        return Ok(None);
+    }
+    let target = BankAddr::new(bank, ptr);
+    let first = rom.read_u8(target)?;
+    if first == 0xFF {
+        return Ok(None);
+    }
+    Ok(Some(target))
+}
+
 fn known_item_name(id: u8) -> String {
     match id {
         0x00 => "ITEM_NONE".into(),
@@ -296,6 +325,27 @@ fn known_part_name(id: u8) -> String {
         0x1C => "PART_STALFOS_BONE".into(),
         0x1D => "PART_ENEMY_SWORD".into(),
         _ => format!("PART_0x{id:02X}"),
+    }
+}
+
+fn known_sound_name(id: u8) -> String {
+    match id {
+        0x4C => "SFX_TEXT".into(),
+        0x51 => "SFX_THROW_OR_SHOOT".into(),
+        0x52 => "SFX_PICKUP_OR_LIFT".into(),
+        0x53 => "SFX_JUMP".into(),
+        0x57 => "SFX_SWITCH_OR_SOLVE".into(),
+        0x58 => "SFX_SHIELD_DEFLECT".into(),
+        0x65 => "SFX_FALL_PIT".into(),
+        0x6C => "SFX_CHEST_OPEN".into(),
+        0x6E => "SFX_STAIRS".into(),
+        0x6F => "SFX_EXPLOSION".into(),
+        0x72 => "SFX_EMBER_OR_PEGASUS".into(),
+        0x7B => "SFX_MYSTERY_SEED".into(),
+        0x85 => "SFX_SCENT_SEED".into(),
+        0x90 => "SFX_GALE_SEED".into(),
+        _ if id < 0x4C => format!("MUS_0x{id:02X}"),
+        _ => format!("SFX_0x{id:02X}"),
     }
 }
 
@@ -372,7 +422,7 @@ pub fn generate_coverage_toml(seasons: &OracleRom, ages: &OracleRom) -> Result<S
     let mut out = String::with_capacity(64 * 1024);
     let _ = writeln!(out, "# Unified Zelda Oracle Engine — ROM-Generated Coverage Ledger");
     let _ = writeln!(out, "# Generated from AZ7E (Seasons) and AZ8E (Ages) via `oracle-inspect coverage --init`.");
-    let _ = writeln!(out, "# Statuses: \"todo\" | \"implemented\" | \"trace-verified\" (PyBoy WRAM/OAM diffed).");
+    let _ = writeln!(out, "# Statuses: \"todo\" | \"implemented\" | \"trace-verified\" (computed from dual-ROM diff scenarios) | \"blocked\".");
     let _ = writeln!(out, "# Note: script_opcode_table (0B:4009 S / 0C:4009 A) has 125 entries (0x80..=0xFC) plus 0x00 and 0x01..=0x7F.");
     let _ = writeln!(out);
 
@@ -390,12 +440,9 @@ pub fn generate_coverage_toml(seasons: &OracleRom, ages: &OracleRom) -> Result<S
             "none".into()
         };
         let (status, notes) = match id {
-            0x03 => (
-                CoverageStatus::TraceVerified,
-                "PyBoy tick-by-tick diffed: auto-lift, 116t fuse, bounce/wall probe & 0x0C/0x0A explosion",
-            ),
-            0x17 => (CoverageStatus::TraceVerified, "PyBoy diff-verified 30-frame 15px jump arc"),
-            0x01 | 0x05 | 0x16 | 0x19 | 0x20..=0x24 => (CoverageStatus::Implemented, "Implemented in Track A/C1"),
+            0x01 | 0x03 | 0x05 | 0x16 | 0x17 | 0x19 | 0x20..=0x24 => {
+                (CoverageStatus::Implemented, "Implemented in Track A/C1")
+            }
             _ => (CoverageStatus::Todo, ""),
         };
         write_entry(&mut out, "items", &format!("0x{id:02X}"), &known_item_name(id), status, &sa, &aa, notes);
@@ -407,10 +454,14 @@ pub fn generate_coverage_toml(seasons: &OracleRom, ages: &OracleRom) -> Result<S
         let sa = resolve_enemy_code_addr(seasons, id)?.to_string();
         let aa = resolve_enemy_code_addr(ages, id)?.to_string();
         let (status, notes) = match id {
-            0x09 | 0x0C | 0x20 | 0x31 | 0x32 | 0x34 | 0x3D | 0x43 => {
-                (CoverageStatus::Implemented, "Registered behavior + Bank 3F stats & sprites")
-            }
-            0x59 => (CoverageStatus::Implemented, "Invisible drop watcher skipped in render/combat"),
+            0x09 | 0x0C | 0x20 | 0x31 | 0x32 | 0x34 | 0x3D | 0x43 => (
+                CoverageStatus::Todo,
+                "Legacy heuristic AI — pending SM83 port & trace verification",
+            ),
+            0x59 => (
+                CoverageStatus::Implemented,
+                "Invisible room drop watcher — skipped in render/combat",
+            ),
             _ => (CoverageStatus::Todo, ""),
         };
         write_entry(&mut out, "enemies", &format!("0x{id:02X}"), &known_enemy_name(id), status, &sa, &aa, notes);
@@ -430,7 +481,8 @@ pub fn generate_coverage_toml(seasons: &OracleRom, ages: &OracleRom) -> Result<S
             "none".into()
         };
         let (status, notes) = match id {
-            0x01 | 0x18 | 0x1A => (CoverageStatus::Implemented, "Implemented pickup/projectile"),
+            0x01 => (CoverageStatus::Implemented, "Implemented pickup"),
+            0x18 | 0x1A => (CoverageStatus::Todo, "Pending SM83 trace verification"),
             _ => (CoverageStatus::Todo, ""),
         };
         write_entry(&mut out, "parts", &format!("0x{id:02X}"), &known_part_name(id), status, &sa, &aa, notes);
@@ -507,19 +559,19 @@ pub fn generate_coverage_toml(seasons: &OracleRom, ages: &OracleRom) -> Result<S
 
     // 7. Core Mechanics
     let mechanics = [
-        ("bank00_rng", "Bank 00 HRAM RNG ($FF94/$FF95)", CoverageStatus::TraceVerified, "00:041A", "00:043E", "PyBoy live Shovel-dig & 3*HL diff-verified both ROMs"),
-        ("link_walk_collision_corner_nudge", "Link Walk, 8-Point Wall Probe & Corner-Nudge", CoverageStatus::TraceVerified, "05:5C88", "05:5D97", "PyBoy diff-verified 4-dir, diag, X+Y nudge & $D033 both ROMs"),
-        ("rocs_feather_jump", "Roc's Feather 30-Frame Jump Arc", CoverageStatus::TraceVerified, "06:5134", "06:52F3", "PyBoy diff-verified both ROMs"),
-        ("bomb_throw_bounce_explosion", "Bomb Throw, Bounce & 0x0C/0x0A Explosion", CoverageStatus::TraceVerified, "07:533D", "07:54A0", "PyBoy tick-by-tick (x,y,z,vel_z), 116t fuse & 0x0C/0x0A diff-verified"),
+        ("bank00_rng", "Bank 00 HRAM RNG ($FF94/$FF95)", CoverageStatus::Implemented, "00:041A", "00:043E", "Bank 00 3*HL RNG"),
+        ("link_walk_collision_corner_nudge", "Link Walk, 8-Point Wall Probe & Corner-Nudge", CoverageStatus::Implemented, "05:5C88", "05:5D97", "Bank 05 4-dir, diag, X+Y nudge & $D033"),
+        ("rocs_feather_jump", "Roc's Feather 30-Frame Jump Arc", CoverageStatus::Implemented, "06:5134", "06:52F3", "30-frame 15px arc"),
+        ("bomb_throw_bounce_explosion", "Bomb Throw, Bounce & 0x0C/0x0A Explosion", CoverageStatus::Implemented, "07:533D", "07:54A0", "116t fuse & 0x0C/0x0A explosion"),
         ("db00_quadrant_collisions", "$DB00 Link & Enemy Quadrant/Strip Collisions", CoverageStatus::Implemented, "00:14FE", "00:1510", "Link vs Enemy tables"),
         ("cliff_ledge_hop", "One-Way Cliff Ledge Jump", CoverageStatus::Implemented, "05:4717", "05:4759", "Bank 05 ledge tables"),
         ("pit_suction_fall", "Pit-Center Suction & 36-Tick Fall", CoverageStatus::Implemented, "05:5DD9", "05:5EE8", "Bank 05/1A fall"),
         ("deep_water_drowning", "Deep-Water Drowning & Shallow Wading", CoverageStatus::Implemented, "05:436A", "05:43AC", "Bank 05 hazard table"),
-        ("pushable_blocks_switches", "Pushable Blocks & Floor Switches", CoverageStatus::Implemented, "world_sim", "world_sim", "16-tick slide + switch"),
-        ("torches_braziers", "Torches & Braziers Ignition", CoverageStatus::Implemented, "world_sim", "world_sim", "Ember Seed ignition"),
+        ("pushable_blocks_switches", "Pushable Blocks & Floor Switches", CoverageStatus::Implemented, "10:477c", "11:4724", "Floor switch 10:477c/11:4724; block slide pending SM83 verify"),
+        ("torches_braziers", "Torches & Braziers Ignition", CoverageStatus::Implemented, "10:4524", "11:44cc", "PART_LIGHTABLE_TORCH Ember Seed ignition"),
         ("treasure_chests", "Treasure Chests & Hold-Up Poses", CoverageStatus::Implemented, "06:402D", "06:402D", "chestData + treasureObjectData"),
         ("signposts", "Signposts Reading", CoverageStatus::Implemented, "06:40B4", "06:40B4", "Bank 06 signpost tables"),
-        ("locked_doors_keyblocks", "Locked Doors & Keyblocks", CoverageStatus::Implemented, "world_sim", "world_sim", "wRoomFlags persistence"),
+        ("locked_doors_keyblocks", "Locked Doors & Keyblocks", CoverageStatus::Implemented, "todo", "todo", "wRoomFlags persistence (pending SM83 door-unlock verify)"),
         ("warps_choreography", "Warp Sources, Destinations & Arrival Choreography", CoverageStatus::Implemented, "05:49DF", "05:4A26", "WalkIn/Stairs/DropIn/WalkOut"),
         ("hit_flash_palette_cycling", "GBC OBJ[5]/OBJ[2] Hit-Flash Palette Cycling", CoverageStatus::Implemented, "05:4237", "05:4279", "4-tick cadence"),
         ("compressed_text_rom_font", "Compressed Text Decoder & Bank 1C ROM Font", CoverageStatus::Implemented, "3F:4F88", "3F:4F59", "Full control codes"),
@@ -527,7 +579,7 @@ pub fn generate_coverage_toml(seasons: &OracleRom, ages: &OracleRom) -> Result<S
         ("inventory_subscreen", "Interactive ROM Inventory Subscreen", CoverageStatus::Implemented, "02:554B", "02:5581", "A/B quick-equip"),
         ("save_slots", "Per-Game Save Slots & wRoomFlags", CoverageStatus::Implemented, "00:09A8", "00:09CC", "Binary SaveSlot"),
         ("linked_game_secrets", "Linked Game & Secret Password Codec", CoverageStatus::Todo, "todo", "todo", "Track F"),
-        ("audio_apu_sequencer", "4-Channel GBC APU & Capcom Sound Sequencer", CoverageStatus::Todo, "todo", "todo", "Track D"),
+        ("audio_apu_sequencer", "4-Channel GBC APU & Capcom Sound Sequencer", CoverageStatus::Todo, "39:4000", "39:4000", "Track D"),
         ("swimming_diving", "Flippers Swimming & Mermaid Diving", CoverageStatus::Todo, "todo", "todo", "Track E"),
         ("ice_physics", "Ice Tile Momentum & Sliding", CoverageStatus::Todo, "05:5BE1", "05:5CE8", "Track E"),
         ("conveyor_belts", "Conveyor Belt Directional Push", CoverageStatus::Todo, "todo", "todo", "Track E"),
@@ -539,7 +591,249 @@ pub fn generate_coverage_toml(seasons: &OracleRom, ages: &OracleRom) -> Result<S
         write_entry(&mut out, "mechanics", id, name, status, sa, aa, notes);
     }
 
+    // 8. Audio (Bank 39 Music & SFX IDs)
+    for id in 0x01u8..=0xE2u8 {
+        let sa = resolve_sound_addr(seasons, id)?;
+        let aa = resolve_sound_addr(ages, id)?;
+        if sa.is_none() && aa.is_none() {
+            continue;
+        }
+        let s_str = sa.map_or_else(|| "none".into(), |a| a.to_string());
+        let a_str = aa.map_or_else(|| "none".into(), |a| a.to_string());
+        write_entry(
+            &mut out,
+            "audio",
+            &format!("0x{id:02X}"),
+            &known_sound_name(id),
+            CoverageStatus::Todo,
+            &s_str,
+            &a_str,
+            "",
+        );
+    }
+
+    // 9. Game Flow (Title, File Select, Game Over, Cutscenes, Linked)
+    let game_flow = [
+        ("title_intro_cutscene", "Title Screen & Intro Cutscene"),
+        ("file_select_menu", "File Select & Copy/Erase Menu"),
+        ("new_game_opening_sequence", "New Game Maku/Hero Opening Sequence"),
+        ("game_over_continue_screen", "Game Over & Save/Continue Screen"),
+        ("room_scroll_transitions", "Room Scroll & Fade Transitions"),
+        ("cutscene_engine_modes", "Bank 01/02 Cutscene Engine Modes"),
+        ("linked_game_secrets_flow", "Linked Game & Secret Password Flow"),
+        ("ending_credits_sequence", "Ending Credits & Epilogue Sequence"),
+    ];
+    for (id, name) in game_flow {
+        write_entry(&mut out, "game_flow", id, name, CoverageStatus::Todo, "todo", "todo", "");
+    }
+
     Ok(out)
+}
+
+/// Scenario `covers` declaration extracted from `tests/scenarios/*.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScenarioCoverSpec {
+    pub name: String,
+    pub covers: Vec<String>,
+    pub has_seasons: bool,
+    pub has_ages: bool,
+}
+
+/// Result of reconciling `docs/coverage.toml` against `tests/scenarios/*.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CoverageVerificationReport {
+    pub promoted: Vec<String>,
+    pub stale_trace_verified: Vec<String>,
+    pub unpromoted_covered: Vec<String>,
+    pub invalid_covers: Vec<String>,
+    pub placeholder_addrs: Vec<String>,
+}
+
+impl CoverageVerificationReport {
+    pub fn is_consistent(&self) -> bool {
+        self.stale_trace_verified.is_empty()
+            && self.unpromoted_covered.is_empty()
+            && self.invalid_covers.is_empty()
+            && self.placeholder_addrs.is_empty()
+    }
+}
+
+/// Loads `covers` and game presence from all `*.json` files in `scenarios_dir`.
+pub fn load_scenario_covers(scenarios_dir: &Path) -> Result<Vec<ScenarioCoverSpec>, String> {
+    let entries = std::fs::read_dir(scenarios_dir)
+        .map_err(|e| format!("read {}: {e}", scenarios_dir.display()))?;
+    let mut paths: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
+    paths.sort();
+
+    let mut out = Vec::new();
+    for path in paths {
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        let name = extract_json_string_field(&raw, "name")
+            .unwrap_or_else(|| path.file_stem().unwrap().to_str().unwrap().to_string());
+        let covers = extract_json_string_array(&raw, "covers")?;
+        let has_seasons = raw.contains("\"seasons\"");
+        let has_ages = raw.contains("\"ages\"");
+        out.push(ScenarioCoverSpec {
+            name,
+            covers,
+            has_seasons,
+            has_ages,
+        });
+    }
+    Ok(out)
+}
+
+fn extract_json_string_field(raw: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let pos = raw.find(&needle)?;
+    let after = &raw[pos + needle.len()..];
+    let colon = after.find(':')?;
+    let rest = after[colon + 1..].trim_start();
+    let inner = rest.strip_prefix('"')?;
+    let end = inner.find('"')?;
+    Some(inner[..end].to_string())
+}
+
+fn extract_json_string_array(raw: &str, key: &str) -> Result<Vec<String>, String> {
+    let needle = format!("\"{key}\"");
+    let pos = raw
+        .find(&needle)
+        .ok_or_else(|| format!("missing \"{key}\" array in scenario JSON"))?;
+    let after = &raw[pos + needle.len()..];
+    let lbrack = after
+        .find('[')
+        .ok_or_else(|| format!("missing '[' for \"{key}\""))?;
+    let rbrack = after[lbrack..]
+        .find(']')
+        .ok_or_else(|| format!("missing ']' for \"{key}\""))?;
+    let slice = &after[lbrack + 1..lbrack + rbrack];
+    let mut items = Vec::new();
+    let mut rest = slice;
+    while let Some(q0) = rest.find('"') {
+        let after_q0 = &rest[q0 + 1..];
+        let Some(q1) = after_q0.find('"') else {
+            return Err(format!("unterminated string in \"{key}\""));
+        };
+        items.push(after_q0[..q1].to_string());
+        rest = &after_q0[q1 + 1..];
+    }
+    Ok(items)
+}
+
+type CoveredEntryMap = BTreeMap<(String, String), Vec<String>>;
+
+impl CoverageLedger {
+    fn compute_covered_map(
+        &self,
+        scenarios: &[ScenarioCoverSpec],
+    ) -> (CoveredEntryMap, Vec<String>) {
+        let mut covered: CoveredEntryMap = BTreeMap::new();
+        let mut invalid_covers = Vec::new();
+
+        for s in scenarios {
+            if !s.has_seasons || !s.has_ages {
+                continue;
+            }
+            for c in &s.covers {
+                let Some((cat, id)) = c.split_once('.') else {
+                    invalid_covers.push(format!("{}: invalid cover {c:?}", s.name));
+                    continue;
+                };
+                if let Some(entry) = self
+                    .entries
+                    .iter()
+                    .find(|e| e.category == cat && e.id.eq_ignore_ascii_case(id))
+                {
+                    covered
+                        .entry((entry.category.clone(), entry.id.clone()))
+                        .or_default()
+                        .push(s.name.clone());
+                } else {
+                    invalid_covers.push(format!("{}: unknown entry {c:?}", s.name));
+                }
+            }
+        }
+        (covered, invalid_covers)
+    }
+
+    /// Checks whether `trace-verified` entries and ROM addresses match `scenarios` without mutating.
+    pub fn check_against_scenarios(
+        &self,
+        scenarios: &[ScenarioCoverSpec],
+    ) -> CoverageVerificationReport {
+        let (covered, invalid_covers) = self.compute_covered_map(scenarios);
+        let mut report = CoverageVerificationReport {
+            invalid_covers,
+            ..Default::default()
+        };
+
+        for e in &self.entries {
+            if e.seasons_addr == "world_sim" || e.ages_addr == "world_sim" {
+                report
+                    .placeholder_addrs
+                    .push(format!("{}.{}", e.category, e.id));
+            }
+            let key = (e.category.clone(), e.id.clone());
+            let is_covered = covered.contains_key(&key);
+            if e.status == CoverageStatus::TraceVerified && !is_covered {
+                report
+                    .stale_trace_verified
+                    .push(format!("{}.{}", e.category, e.id));
+            } else if e.status != CoverageStatus::TraceVerified && is_covered {
+                report
+                    .unpromoted_covered
+                    .push(format!("{}.{}", e.category, e.id));
+            }
+        }
+        report
+    }
+
+    /// Recomputes `trace-verified` entries directly from passing dual-ROM `scenarios`.
+    pub fn sync_from_scenarios(
+        &mut self,
+        scenarios: &[ScenarioCoverSpec],
+    ) -> CoverageVerificationReport {
+        let (covered, invalid_covers) = self.compute_covered_map(scenarios);
+        let mut report = CoverageVerificationReport {
+            invalid_covers,
+            ..Default::default()
+        };
+
+        for e in &mut self.entries {
+            if e.seasons_addr == "world_sim" || e.ages_addr == "world_sim" {
+                report
+                    .placeholder_addrs
+                    .push(format!("{}.{}", e.category, e.id));
+            }
+            let key = (e.category.clone(), e.id.clone());
+            if let Some(names) = covered.get(&key) {
+                let mut uniq: BTreeSet<&str> = BTreeSet::new();
+                for n in names {
+                    uniq.insert(n.as_str());
+                }
+                let joined: Vec<&str> = uniq.into_iter().collect();
+                if e.status != CoverageStatus::TraceVerified {
+                    report.promoted.push(format!("{}.{}", e.category, e.id));
+                    e.status = CoverageStatus::TraceVerified;
+                }
+                let tag = format!("Verified by scenario(s): {}", joined.join(", "));
+                if e.notes.is_empty() || e.notes.starts_with("Verified by scenario") {
+                    e.notes = tag;
+                }
+            } else if e.status == CoverageStatus::TraceVerified {
+                report
+                    .stale_trace_verified
+                    .push(format!("{}.{}", e.category, e.id));
+                e.status = CoverageStatus::Implemented;
+            }
+        }
+        report
+    }
 }
 
 /// Parses a `coverage.toml` file into a [`CoverageLedger`].
@@ -598,28 +892,31 @@ pub fn parse_coverage_toml(src: &str) -> Result<CoverageLedger, String> {
 
 /// Formats a weighted completion & parity dashboard from a [`CoverageLedger`].
 pub fn format_coverage_dashboard(ledger: &CoverageLedger) -> String {
-    const WEIGHTS: [(&str, &str, f64); 7] = [
-        ("mechanics", "Core Mechanics", 0.25),
-        ("enemies", "Enemies", 0.20),
-        ("items", "Items", 0.15),
-        ("dungeons", "Dungeons", 0.15),
-        ("interactions", "Interactions", 0.10),
-        ("script_opcodes", "Script Opcodes", 0.10),
+    const WEIGHTS: [(&str, &str, f64); 9] = [
+        ("mechanics", "Core Mechanics", 0.20),
+        ("enemies", "Enemies", 0.18),
+        ("items", "Items", 0.13),
+        ("dungeons", "Dungeons", 0.13),
+        ("interactions", "Interactions", 0.09),
+        ("script_opcodes", "Script Opcodes", 0.08),
         ("parts", "Parts", 0.05),
+        ("audio", "Audio", 0.07),
+        ("game_flow", "Game Flow", 0.07),
     ];
 
     let mut out = String::new();
     let _ = writeln!(out, "=== Unified Zelda Oracle Engine — Coverage & Parity Dashboard ===");
     let _ = writeln!(
         out,
-        "{:<16} {:>6} {:>7} {:>7} {:>6} {:>7} {:>9}",
-        "Category", "Total", "TraceV", "Impl", "Todo", "Weight", "Parity%"
+        "{:<16} {:>6} {:>7} {:>7} {:>6} {:>5} {:>7} {:>9}",
+        "Category", "Total", "TraceV", "Impl", "Todo", "Blkd", "Weight", "Parity%"
     );
-    let _ = writeln!(out, "{}", "-".repeat(66));
+    let _ = writeln!(out, "{}", "-".repeat(72));
 
     let mut total_entries = 0usize;
     let mut total_tv = 0usize;
     let mut total_impl = 0usize;
+    let mut total_blkd = 0usize;
     let mut weighted_parity = 0.0f64;
     let mut weighted_impl = 0.0f64;
     let mut weighted_strict = 0.0f64;
@@ -629,6 +926,7 @@ pub fn format_coverage_dashboard(ledger: &CoverageLedger) -> String {
         let n = cat.len();
         let tv = cat.iter().filter(|e| e.status == CoverageStatus::TraceVerified).count();
         let im = cat.iter().filter(|e| e.status == CoverageStatus::Implemented).count();
+        let bl = cat.iter().filter(|e| e.status == CoverageStatus::Blocked).count();
         let td = cat.iter().filter(|e| e.status == CoverageStatus::Todo).count();
         let parity = if n == 0 {
             0.0
@@ -641,31 +939,34 @@ pub fn format_coverage_dashboard(ledger: &CoverageLedger) -> String {
         total_entries += n;
         total_tv += tv;
         total_impl += im;
+        total_blkd += bl;
         weighted_parity += weight * parity;
         weighted_impl += weight * impl_frac;
         weighted_strict += weight * strict_frac;
 
         let _ = writeln!(
             out,
-            "{:<16} {:>6} {:>7} {:>7} {:>6} {:>6.0}% {:>8.2}%",
+            "{:<16} {:>6} {:>7} {:>7} {:>6} {:>5} {:>6.0}% {:>8.2}%",
             label,
             n,
             tv,
             im,
             td,
+            bl,
             weight * 100.0,
             parity * 100.0
         );
     }
 
-    let _ = writeln!(out, "{}", "-".repeat(66));
+    let _ = writeln!(out, "{}", "-".repeat(72));
     let _ = writeln!(
         out,
-        "Totals: {} entries ({} trace-verified, {} implemented, {} todo)",
+        "Totals: {} entries ({} trace-verified, {} implemented, {} todo, {} blocked)",
         total_entries,
         total_tv,
         total_impl,
-        total_entries.saturating_sub(total_tv + total_impl)
+        total_entries.saturating_sub(total_tv + total_impl + total_blkd),
+        total_blkd
     );
     let _ = writeln!(
         out,
@@ -714,13 +1015,82 @@ mod tests {
         let enemies = ledger.entries.iter().filter(|e| e.category == "enemies").count();
         let opcodes = ledger.entries.iter().filter(|e| e.category == "script_opcodes").count();
         let dungeons = ledger.entries.iter().filter(|e| e.category == "dungeons").count();
+        let audio = ledger.entries.iter().filter(|e| e.category == "audio").count();
+        let game_flow = ledger.entries.iter().filter(|e| e.category == "game_flow").count();
         assert_eq!(items, 44);
         assert_eq!(enemies, 128);
         assert_eq!(opcodes, 127);
         assert_eq!(dungeons, 20);
+        assert!(audio >= 200);
+        assert_eq!(game_flow, 8);
+        assert!(
+            !ledger
+                .entries
+                .iter()
+                .any(|e| e.seasons_addr == "world_sim" || e.ages_addr == "world_sim"),
+            "no world_sim placeholder addresses allowed"
+        );
 
         let dash = format_coverage_dashboard(&ledger);
         assert!(dash.contains("Weighted Parity Score"));
+        assert!(dash.contains("Audio"));
+        assert!(dash.contains("Game Flow"));
+    }
+
+    #[test]
+    fn computed_trace_verified_and_blocked_status_reconcile() {
+        let mut ledger = CoverageLedger {
+            entries: vec![
+                CoverageEntry {
+                    category: "enemies".into(),
+                    id: "0x09".into(),
+                    name: "ENEMY_OCTOROK".into(),
+                    status: CoverageStatus::Todo,
+                    seasons_addr: "0c:45ab".into(),
+                    ages_addr: "0d:458c".into(),
+                    notes: "".into(),
+                },
+                CoverageEntry {
+                    category: "enemies".into(),
+                    id: "0x0C".into(),
+                    name: "ENEMY_ARROW_MOBLIN".into(),
+                    status: CoverageStatus::TraceVerified,
+                    seasons_addr: "0c:4700".into(),
+                    ages_addr: "0d:4700".into(),
+                    notes: "".into(),
+                },
+                CoverageEntry {
+                    category: "mechanics".into(),
+                    id: "locked_doors".into(),
+                    name: "Locked Doors".into(),
+                    status: CoverageStatus::Blocked,
+                    seasons_addr: "world_sim".into(),
+                    ages_addr: "todo".into(),
+                    notes: "Blocked test".into(),
+                },
+            ],
+        };
+
+        let scenarios = vec![ScenarioCoverSpec {
+            name: "octorok_ai".into(),
+            covers: vec!["enemies.0x09".into()],
+            has_seasons: true,
+            has_ages: true,
+        }];
+
+        let pre = ledger.check_against_scenarios(&scenarios);
+        assert!(!pre.is_consistent());
+        assert_eq!(pre.unpromoted_covered, vec!["enemies.0x09"]);
+        assert_eq!(pre.stale_trace_verified, vec!["enemies.0x0C"]);
+        assert_eq!(pre.placeholder_addrs, vec!["mechanics.locked_doors"]);
+
+        let sync = ledger.sync_from_scenarios(&scenarios);
+        assert_eq!(sync.promoted, vec!["enemies.0x09"]);
+        assert_eq!(ledger.entries[0].status, CoverageStatus::TraceVerified);
+        assert_eq!(ledger.entries[1].status, CoverageStatus::Implemented);
+
+        let reparsed = parse_coverage_toml(&ledger.to_toml()).expect("roundtrip");
+        assert_eq!(reparsed.entries[2].status, CoverageStatus::Blocked);
     }
 
     #[test]

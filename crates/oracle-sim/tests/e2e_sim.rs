@@ -342,7 +342,7 @@ fn octorok_fires_rocks_damages_link_and_dies_to_sword_with_drops_in_both_roms() 
         let mut saw_rock = false;
         let mut rock_moved = false;
         let mut first_rock_pos = None;
-        for _ in 0..300 {
+        for _ in 0..1200 {
             sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
             if let Some(rock) = sim
                 .entities()

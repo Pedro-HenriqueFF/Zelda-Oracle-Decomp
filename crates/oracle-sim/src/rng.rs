@@ -53,16 +53,23 @@ impl OracleRng {
         }
     }
 
-    /// Advances the RNG by one `getRandomNumber` call and returns the new `$FF94` (`A`) byte.
-    pub fn next_byte(&mut self) -> u8 {
+    /// Advances the RNG by one `getRandomNumber` call and returns `(new_lo, new_hi, prod_lo)`,
+    /// matching SM83 registers `(A, H, L)` after `3 * HL` (`00:042F` S / `00:0453` A).
+    pub fn next_byte_with_hl(&mut self) -> (u8, u8, u8) {
         let old_lo = self.lo;
         let hl = u16::from_le_bytes([old_lo, self.hi]);
         let prod = hl.wrapping_mul(3);
+        let prod_lo = (prod & 0xFF) as u8;
         let new_hi = (prod >> 8) as u8;
         let new_lo = new_hi.wrapping_add(old_lo);
         self.hi = new_hi;
         self.lo = new_lo;
-        new_lo
+        (new_lo, new_hi, prod_lo)
+    }
+
+    /// Advances the RNG by one `getRandomNumber` call and returns the new `$FF94` (`A`) byte.
+    pub fn next_byte(&mut self) -> u8 {
+        self.next_byte_with_hl().0
     }
 
     /// Advances twice and returns a 16-bit little-endian value.
@@ -90,5 +97,9 @@ mod tests {
         // 0x76D4 * 3 = 0x1647C & 0xFFFF = 0x647C -> new_hi = 0x64, new_lo = 0x64 + 0xD4 = 0x38
         assert_eq!(rng.next_byte(), 0x38);
         assert_eq!((rng.lo, rng.hi), (0x38, 0x64));
+
+        // Verify exact (A, H, L) tuple on boot default: 0x0D37 * 3 = 0x27A5
+        let mut rng2 = OracleRng::boot_default();
+        assert_eq!(rng2.next_byte_with_hl(), (0x5E, 0x27, 0xA5));
     }
 }

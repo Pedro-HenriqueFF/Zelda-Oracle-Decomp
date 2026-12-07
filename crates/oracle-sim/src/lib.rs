@@ -22,7 +22,10 @@ pub use script_vm::{
 pub use tile_world::{
     ChestRewardInfo, DefaultSimProvider, RomSimProvider, SimDataProvider, TileWorld,
 };
-pub use world_sim::{ParityMode, RoomObjectProvider, SlidingBlock, WorldSim};
+pub use world_sim::{
+    ParityMode, RoomObjectProvider, SlidingBlock, WorldSim, WramLinkSnapshot, WramObjectSnapshot,
+    WramSnapshot,
+};
 
 use oracle_rom::sprites::Facing;
 use oracle_rom::warps::{ResolvedWarp, TileHazard, WarpChoreography, WarpTrigger};

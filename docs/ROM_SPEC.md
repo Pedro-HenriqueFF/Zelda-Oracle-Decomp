@@ -19,7 +19,9 @@
   - Bank `03` velocity table (`03:404B`): `speed = $28` -> `±256` cardinal / `±181` diag; `speed = $3C` (Pegasus) -> `±384` cardinal / `±271` diag (`0x010F`).
 - **WRAM Bank 1 Object Pool (`$D000..$DFFF`) & Per-Game Globals:**
   - Interleaved 64-byte slots (`+$00` enabled, `+$01` id, `+$02` subid, `+$04` state, `+$05` state2, `+$06` counter1, `+$07` counter2, `+$08` direction, `+$09` angle, `+$0A..$0D` y/x, `+$0E..$0F` signed z, `+$10` speed, `+$14..$15` speedZ, `+$1C` oamFlags, `+$1D` oamTileIndexBase): Link `$D000`, Companion `$D100`, Parent Items `$D200..$D500`, Child Items `$D600..$DF00`, Interactions `$Dx40`, Enemies `$Dx80`, Parts `$DxC0`.
-  - Globals (S / A): `wActiveGroup` (`$CC49` / `$CC2D`), `wActiveRoom` (`$CC4C` / `$CC30`), `wInventoryB/A` (`$C680/$C681` / `$C688/$C689`), `wNumBombs` (`$C6AA` / `$C6B0`), `wLinkInAir` (`$CC77` / `$CC5C`), `wRoomCollisions` (`$CE00`), `wRoomLayout` (`$CF00`), `wFrameCounter` (`$CC00`), OAM shadow (`$CB00..$CB9F`).
+  - Globals (S / A): `wActiveGroup` (`$CC49` / `$CC2D`), `wActiveRoom` (`$CC4C` / `$CC30`), `wWarpDestGroup` (`$CC63` / `$CC47`), `wWarpDestRoom` (`$CC64` / `$CC48`), `wWarpTransition` (`$CC65` / `$CC49`), `wWarpDestPos` (`$CC66` / `$CC4A`), `wWarpTransition2` (`$CC67` / `$CC4B`), `wFadeCounter` (`$C4AB` both), `wInventoryB/A` (`$C680/$C681` / `$C688/$C689`), `wNumBombs` (`$C6AA` / `$C6B0`), `wLinkInAir` (`$CC77` / `$CC5C`), `wRoomCollisions` (`$CE00`), `wRoomLayout` (`$CF00`), `wFrameCounter` (`$CC00`), OAM shadow (`$CB00..$CB9F`).
+  - `updateAllObjects` (`00:3382` S): Link (`05:4000`), Items (`07:485A`), Collisions (`00:359C`), Enemies (`00:2E86`), Parts (`10:61DC`), Interactions (`00:3B0A`).
+  - Warp injection (`00:1970`/`01:599A`/`01:5A81`/`01:5C85` S, `00:1997`/`01:5B90`/`01:5C94`/`01:5E0E` A): setting `wWarpDestGroup = (group & 7) | 0x80`, `wWarpDestRoom = room`, `wWarpTransition = 0`, `wWarpDestPos = (ty << 4) | tx`, `wWarpTransition2 = 1` triggers an instant room warp.
 - **Tileset Header (`8` bytes):** `collision_type = (b[0] >> 4) & 0x0F` (`wActiveCollisions`, `0..=5`). Always read `tileset.header.collision_type` per room — never hardcode from map group!
 - **Exact `$DB00` Collision Decoder (`00:14FE..00:1559`):**
   - `< 0x10` (`00:1533`): `bit 3 (0x08) = TL`, `bit 2 (0x04) = TR`, `bit 1 (0x02) = BL`, `bit 0 (0x01) = BR`.
@@ -97,6 +99,12 @@
   - `partCodeTable`: `10:6223` (S, `0x54`) / `11:5E9F` (A, `0x5B`).
   - `interactionCodeTable`: `00:3B60` (S, `0xE8`) / `00:3B8B` (A, `0xE7`).
   - Verified Enemy IDs (both ROMs): `0x09` Octorok, `0x0B` Leever, `0x0C` Arrow Moblin, `0x12` Gibdo, `0x1A` Sand Crab, `0x1B` Spiny Beetle, `0x1E` Hardhat Beetle, `0x20` Arrow Masked Moblin, `0x22` Arrow Shrouded Stalfos, `0x31` Stalfos, `0x32` Keese, `0x34` Zol (`subid 0` = Green, `subid 1` = Red), `0x3D` Sword/Pig Moblin, `0x43` Gel.
+  - **`ENEMY_OCTOROK` (`0x09`, `0C:45AB` S / `0D:458C` A) & `PART_OCTOROK_PROJECTILE` (`0x18`, `10:5089` S / `11:5026` A):**
+    - Speed: `$14` (`128` subpx/t) for even `subid`, `$1E` (`192` subpx/t) for odd `subid`.
+    - Tables (`0C:4632`/`468B`/`46B6` S, `0D:4613`/`466C`/`4697` A): shoot mask `[07, 07, 03, 03, 01]`, wait timers `[1E, 2D, 3C, 4B, 2D, 3C, 4B, 5A]`, walk timers `[19, 21, 29, 31]`.
+    - States `0x00` (init via `0C:434F` single `(A, H, L)` RNG), `0x08` (shoot vs wait roll), `0x09` (wait countdown -> `0C:434F` + `1/4` chance `00:1E62`/`00:1EC3` aim at Link), `0x0A` (walk via `0C:414C`/`0C:429E` 4-point collision + `±$60` corner-nudge, wall bounce `0C:43C6`), `0x0B` (`16`-tick windup -> spawn `Part 0x18` at integer `(x, y)` + `SFX 0x51`).
+    - `Part 0x18`: State `0` sets `speed = $50` (`512` subpx/t); State `1` checks `00:2142` room bounds & `00:14CA`/`00:14D6` projectile collision table, then moves; State `2->3` bounces back (`speed = $0A`, `vel_z = -$E0`, `g = $0E`, `counter1 = $20`).
+  - **Parts & Audio Tables:** `PART_LIGHTABLE_TORCH` (`10:4524` S / `11:44CC` A), `PART_BUTTON` (`10:477C` S / `11:4724` A), Bank `39` sound/music pointer table (`39:57CF` S / `39:5748` A, 3 bytes `[bank_off, lo, hi]`).
 - **Gameplay Common Particles (`Interaction 0x00..=0x0F`, cut-bush leaves):** Loaded from `gfxHeaderComp[0x83]` (`02:512F` S / `02:5164` A) into VRAM Bank 1 `$8000..=$84DF` (78 tiles).
 
 ---

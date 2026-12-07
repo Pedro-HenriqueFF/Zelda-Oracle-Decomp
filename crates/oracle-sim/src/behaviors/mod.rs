@@ -41,6 +41,11 @@ pub fn register_core_behaviors(registry: &mut BehaviorRegistry) {
         PART_OCTOROK_ROCK,
         octorok::OctorokRockBehavior,
     );
+    registry.register_shared(
+        EntityKind::Part,
+        PART_OCTOROK_ROCK,
+        octorok::OctorokRockBehavior,
+    );
 
     registry.register_shared(
         EntityKind::Enemy,
@@ -193,4 +198,207 @@ pub fn step_knockback(entity: &mut Entity, ctx: &SimContext<'_>) -> bool {
         entity.vel_y = 0;
     }
     true
+}
+
+/// Exact Bank `00` `objectGetAngleTowardPoint` (`00:1E62..00:1F02`, table at `00:1EC3`).
+/// Returns a 32-direction angle (`0x00..=0x1F`) from `(src_y, src_x)` toward `(dst_y, dst_x)`.
+pub fn object_get_angle_toward_point(src_y: u8, src_x: u8, dst_y: u8, dst_x: u8) -> u8 {
+    const ANGLE_TABLE: [u8; 64] = [
+        0x18, 0x19, 0x1A, 0x1B, 0x1C, 0, 0, 0,
+        0x00, 0x1F, 0x1E, 0x1D, 0x1C, 0, 0, 0,
+        0x08, 0x07, 0x06, 0x05, 0x04, 0, 0, 0,
+        0x00, 0x01, 0x02, 0x03, 0x04, 0, 0, 0,
+        0x18, 0x17, 0x16, 0x15, 0x14, 0, 0, 0,
+        0x10, 0x11, 0x12, 0x13, 0x14, 0, 0, 0,
+        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0, 0, 0,
+        0x10, 0x0F, 0x0E, 0x0D, 0x0C, 0, 0, 0,
+    ];
+
+    let b = dst_y.wrapping_add(8);
+    let c = dst_x.wrapping_add(8);
+    let mut e = 0u8;
+
+    let (mut dy, _) = src_y.wrapping_add(8).overflowing_sub(b);
+    if src_y.wrapping_add(8) < b {
+        dy = dy.wrapping_neg();
+        e = 4;
+    }
+
+    let (mut dx, _) = src_x.wrapping_add(8).overflowing_sub(c);
+    if src_x.wrapping_add(8) < c {
+        dx = dx.wrapping_neg();
+        e += 2;
+    }
+
+    let (major, minor) = if dx < dy {
+        e += 1;
+        (dy, dx)
+    } else {
+        (dx, dy)
+    };
+
+    let step = (major >> 3).wrapping_mul(2);
+    let mut idx = 0u8;
+    let mut acc = step;
+    if acc <= minor {
+        idx += 1;
+        acc = acc.wrapping_add(step);
+        if acc <= minor {
+            idx += 1;
+            acc = acc.wrapping_add(step);
+            if acc <= minor {
+                idx += 1;
+                acc = acc.wrapping_add(step);
+                if acc <= minor {
+                    idx += 1;
+                }
+            }
+        }
+    }
+
+    ANGLE_TABLE[usize::from(e) * 8 + usize::from(idx)]
+}
+
+/// Exact `ecom_updateCardinalAngleTowardTarget` (`0C:43B4` S / `0D:43B4` A).
+pub fn ecom_cardinal_angle_toward_link(entity: &Entity, ctx: &SimContext<'_>) -> u8 {
+    let (rw, rh) = ctx.region.room_pixel_size();
+    let ox = i32::from(entity.home_room.col) * rw;
+    let oy = i32::from(entity.home_room.row) * rh;
+    let src_x = (entity.pos.pixel_x() - ox) as u8;
+    let src_y = (entity.pos.pixel_y() - oy) as u8;
+    let dst_x = (ctx.link.pos.pixel_x() - ox) as u8;
+    let dst_y = (ctx.link.pos.pixel_y() - oy) as u8;
+    object_get_angle_toward_point(src_y, src_x, dst_y, dst_x).wrapping_add(4) & 0x18
+}
+
+/// Exact Bank `03` (`03:404B`) cardinal velocity in 8.8 subpixels/tick for `speed`.
+pub const fn bank03_cardinal_speed_subpx(speed: u8) -> i32 {
+    match speed {
+        0x0A => 64,
+        0x14 => 128,
+        0x1E => 192,
+        0x28 => 256,
+        0x32 => 320,
+        0x3C => 384,
+        0x50 => 512,
+        _ => (speed as i32 * 256) / 40,
+    }
+}
+
+/// Applies `entity.speed` along cardinal `entity.angle & 0x18` (`00:1FDB` `objectApplySpeed`).
+pub fn apply_cardinal_speed(entity: &mut Entity) {
+    let s = bank03_cardinal_speed_subpx(entity.speed);
+    match entity.angle & 0x18 {
+        0x00 => entity.pos.y_subpx -= s,
+        0x08 => entity.pos.x_subpx += s,
+        0x10 => entity.pos.y_subpx += s,
+        _ => entity.pos.x_subpx -= s,
+    }
+}
+
+/// Exact Bank `00` projectile/object tile collision (`00:14CA` + `00:14D6`), where `0x10`
+/// (pits/water) is passable (`0x00`) and `0x0F` is solid.
+pub const fn is_quadrant_solid_for_projectile(col: u8, local_x: i32, local_y: i32) -> bool {
+    const PROJ_STRIP: [u8; 16] = [
+        0x00, 0xC3, 0x03, 0xC0, 0x00, 0xC3, 0xC3, 0x00, 0x00, 0xC3, 0x03, 0xC0, 0xC0, 0xC1, 0xFF,
+        0x00,
+    ];
+    if col < 0x10 {
+        let bit = match (local_x >= 8, local_y >= 8) {
+            (false, false) => 0x08,
+            (true, false) => 0x04,
+            (false, true) => 0x02,
+            (true, true) => 0x01,
+        };
+        (col & bit) != 0
+    } else {
+        let idx = (col & 0x0F) as usize;
+        let shift = if idx < 8 { local_x >> 1 } else { local_y >> 1 };
+        let clamped = if shift < 0 { 0 } else if shift > 7 { 7 } else { shift as u32 };
+        let mask = 0x80u8 >> clamped;
+        (PROJ_STRIP[idx] & mask) != 0
+    }
+}
+
+/// Exact Bank `0C` `ecom_applyVelocityForTopDownEnemyNoHoles` (`0C:414C..0C:42DE` S / `0D:414C` A).
+/// Checks the 4 directional probes from `0C:429E`, updates position or applies `±0x60` subpixel
+/// corner-nudge, and returns `true` if movement occurred (`$FF8D != 0`).
+pub fn ecom_apply_velocity_topdown_no_holes(entity: &mut Entity, ctx: &SimContext<'_>) -> bool {
+    let dir = (entity.angle & 0x18) >> 3;
+    let probes: [(i32, i32); 4] = match dir {
+        0 => [(-6, -9), (5, -9), (0, 0), (0, 0)], // Up
+        1 => [(0, 0), (0, 0), (8, -6), (8, 5)],   // Right
+        2 => [(-6, 8), (5, 8), (0, 0), (0, 0)],   // Down
+        _ => [(0, 0), (0, 0), (-9, -6), (-9, 5)], // Left
+    };
+    let cx = entity.pos.pixel_x();
+    let cy = entity.pos.pixel_y();
+    let mut walls = 0u8;
+    for (dx, dy) in probes {
+        let px = cx + dx;
+        let py = cy + dy;
+        let col = ctx.world.collision_at_world_px(px, py);
+        let solid = is_quadrant_solid(col, px.rem_euclid(16), py.rem_euclid(16));
+        walls = (walls << 1) | u8::from(solid);
+    }
+
+    let s = bank03_cardinal_speed_subpx(entity.speed);
+    let (vx, vy) = match entity.angle & 0x18 {
+        0x00 => (0, -s),
+        0x08 => (s, 0),
+        0x10 => (0, s),
+        _ => (-s, 0),
+    };
+    let min_sub: u8 = if entity.speed < 0x32 { 0x20 } else { 0x60 };
+    let mut moved = false;
+
+    // Vertical component (`walls & 0x0C`)
+    let v_walls = walls & 0x0C;
+    if v_walls == 0 {
+        let old_int = entity.pos.y_subpx >> 8;
+        entity.pos.y_subpx += vy;
+        let new_int = entity.pos.y_subpx >> 8;
+        let b = (vy & 0xFF) as u8;
+        if new_int != old_int || b >= min_sub {
+            moved = true;
+        }
+    } else if v_walls != 0x0C {
+        let bit3 = (v_walls & 0x08) != 0;
+        let nudge_x = if bit3 { 0x60 } else { -0x60 };
+        let test_angle = if bit3 { entity.angle } else { entity.angle ^ 0x10 };
+        if test_angle < 0x11 {
+            entity.pos.x_subpx += nudge_x;
+            if entity.speed < 0x32 {
+                moved = true;
+            }
+        }
+    }
+
+    // Horizontal component (`walls & 0x03`)
+    let h_walls = walls & 0x03;
+    if h_walls == 0 {
+        let old_int = entity.pos.x_subpx >> 8;
+        entity.pos.x_subpx += vx;
+        let new_int = entity.pos.x_subpx >> 8;
+        let b = (vx & 0xFF) as u8;
+        if new_int != old_int || b >= min_sub {
+            moved = true;
+        }
+    } else if h_walls != 0x03 {
+        let bit0 = (h_walls & 0x01) != 0;
+        let nudge_y = if bit0 { -0x60 } else { 0x60 };
+        let test_angle = if bit0 {
+            entity.angle.wrapping_sub(0x10)
+        } else {
+            entity.angle
+        };
+        if test_angle.wrapping_add(8) & 0x1F < 0x11 {
+            entity.pos.y_subpx += nudge_y;
+            if entity.speed < 0x32 {
+                moved = true;
+            }
+        }
+    }
+
+    moved
 }

@@ -1,0 +1,53 @@
+{
+  "name": "rocs_feather",
+  "covers": [
+    "items.0x17",
+    "mechanics.rocs_feather_jump"
+  ],
+  "seasons": {
+    "inject": {
+      "link_x": 96,
+      "link_y": 96,
+      "link_facing": 2,
+      "inv_b": "0x17",
+      "clear_objects": true,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 2, "buttons": ["b"] },
+      { "frames": 36, "buttons": [] }
+    ]
+  },
+  "ages": {
+    "inject": {
+      "link_x": 72,
+      "link_y": 96,
+      "link_facing": 2,
+      "inv_b": "0x17",
+      "clear_objects": true,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 2, "buttons": ["b"] },
+      { "frames": 36, "buttons": [] }
+    ]
+  },
+  "diff": {
+    "check_link_pos": true,
+    "check_link_z": true,
+    "check_rng": "exact",
+    "expect_airborne_frames": 30,
+    "unmapped_allowlist": [
+      "anim_counter",
+      "anim_param",
+      "invincibility",
+      "knockback",
+      "oam_flags",
+      "oam_tile_base",
+      "var03",
+      "state2",
+      "counter2",
+      "vars_30_3f_other"
+    ]
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "name": "bomb_throw",
+  "covers": [
+    "items.0x03",
+    "mechanics.bomb_throw_bounce_explosion"
+  ],
+  "seasons": {
+    "inject": {
+      "link_x": 72,
+      "link_y": 72,
+      "link_facing": 1,
+      "inv_b": "0x03",
+      "inv_a": "0x16",
+      "bombs_bcd": "0x10",
+      "clear_objects": true,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 2, "buttons": ["b"] },
+      { "frames": 12, "buttons": [] },
+      { "frames": 2, "buttons": ["b", "right"] },
+      { "frames": 145, "buttons": [] }
+    ]
+  },
+  "ages": {
+    "inject": {
+      "link_x": 40,
+      "link_y": 104,
+      "link_facing": 1,
+      "inv_b": "0x03",
+      "inv_a": "0x16",
+      "bombs_bcd": "0x10",
+      "clear_objects": true,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 2, "buttons": ["b"] },
+      { "frames": 12, "buttons": [] },
+      { "frames": 2, "buttons": ["b", "right"] },
+      { "frames": 145, "buttons": [] }
+    ]
+  },
+  "diff": {
+    "check_bomb_lifecycle": true,
+    "check_rng": "until_explosion",
+    "unmapped_allowlist": [
+      "anim_counter",
+      "anim_param",
+      "invincibility",
+      "knockback",
+      "oam_flags",
+      "oam_tile_base",
+      "var03",
+      "state2",
+      "counter2",
+      "vars_30_3f_other"
+    ]
+  }
+}
