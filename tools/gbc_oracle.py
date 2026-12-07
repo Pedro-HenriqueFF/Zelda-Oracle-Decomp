@@ -23,6 +23,9 @@ GAME_WRAM = {
         "warp_dest_pos": 0xCC66,
         "warp_transition2": 0xCC67,
         "fade_counter": 0xC4AB,
+        "disabled_objects": 0xCCA4,
+        "scroll_mode": 0xCD00,
+        "text_active": 0xCBA0,
     },
     "ages": {
         "rom": "Legend of Zelda, The - Oracle of Ages (USA, Australia).gbc",
@@ -38,6 +41,9 @@ GAME_WRAM = {
         "warp_dest_pos": 0xCC4A,
         "warp_transition2": 0xCC4B,
         "fade_counter": 0xC4AB,
+        "disabled_objects": 0xCC8A,
+        "scroll_mode": 0xCD00,
+        "text_active": 0xCBA0,
     },
 }
 
@@ -149,7 +155,7 @@ def warp_to_room(
     room: int,
     x: int,
     y: int,
-    settle_frames: int = 40,
+    settle_frames: int = 2,
 ) -> None:
     cfg = GAME_WRAM[game]
     tile_x = (int(x) // 16) & 0x0F
@@ -168,6 +174,9 @@ def warp_to_room(
             and pb.memory[cfg["active_group"]] == (group & 0x07)
             and pb.memory[cfg["active_room"]] == (room & 0xFF)
             and pb.memory[1, 0xD004] == 1
+            and (pb.memory[cfg["scroll_mode"]] & 0x0E) == 0
+            and pb.memory[cfg["text_active"]] == 0
+            and (pb.memory[cfg["disabled_objects"]] & 0x84) == 0
             and pb.memory[cfg["fade_counter"]] == 0
             and pb.memory[1, 0xD006] == 0
         ):
@@ -176,7 +185,8 @@ def warp_to_room(
         raise RuntimeError(
             f"{game}: warp timeout targeting g{group} r0x{room:02X} "
             f"(cur=g{pb.memory[cfg['active_group']]} r0x{pb.memory[cfg['active_room']]:02X}, "
-            f"link_state={pb.memory[1, 0xD004]}, fade={pb.memory[cfg['fade_counter']]})"
+            f"link_state={pb.memory[1, 0xD004]}, scroll=0x{pb.memory[cfg['scroll_mode']]:02X}, "
+            f"disabled=0x{pb.memory[cfg['disabled_objects']]:02X}, fade={pb.memory[cfg['fade_counter']]})"
         )
 
     for _ in range(max(0, int(settle_frames))):
@@ -190,7 +200,7 @@ def get_or_create_room_state(
     x: int,
     y: int,
     states_dir: Path = Path("dumps/states"),
-    settle_frames: int = 24,
+    settle_frames: int = 2,
     out_state: Path | None = None,
 ) -> Path:
     base_state = states_dir / f"{game}_overworld.state"
@@ -473,7 +483,7 @@ def run_declarative_scenario(spec_path: Path, states_dir: Path = Path("dumps/sta
                 x=parse_int(w["x"]),
                 y=parse_int(w["y"]),
                 states_dir=states_dir,
-                settle_frames=int(w.get("settle_frames", 24)),
+                settle_frames=int(w.get("settle_frames", 2)),
             )
         else:
             state_file = states_dir / f"{game}_overworld.state"
@@ -517,7 +527,7 @@ def main() -> None:
     parser.add_argument("--keyframes-dir", help="Optional directory to save PNG keyframes")
     parser.add_argument("--keyframe-step", type=int, default=8, help="Keyframe capture interval")
     parser.add_argument("--warp", nargs=4, metavar=("GROUP", "ROOM", "X", "Y"), help="Warp to (group, room, x, y) from base state")
-    parser.add_argument("--settle-frames", type=int, default=24, help="Frames to settle after warp")
+    parser.add_argument("--settle-frames", type=int, default=2, help="Frames to settle after warp")
     parser.add_argument("--out-state", help="Output .state path when using --warp")
     parser.add_argument("--run-scenario", help="Run a single declarative scenario JSON file")
     parser.add_argument("--run-scenarios", help="Run all declarative scenario JSON files in a directory")

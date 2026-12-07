@@ -496,7 +496,7 @@ fn red_zol_splits_into_two_gels_and_green_zol_hops_in_both_roms() {
 
         // Red Zol (`0x34`, `subid = 1`) splits into 2 Gels (`0x43`) after sword hit!
         let mut sim = WorldSim::new();
-        let mut link = LinkState::spawn_at(WorldPos::from_pixels(52, 64));
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(50, 64));
         link.facing = Facing::Right;
 
         let zol_id = sim.spawn_entity_with_data(

@@ -10,7 +10,7 @@
       "room": "0xC4",
       "x": 24,
       "y": 88,
-      "settle_frames": 40
+      "settle_frames": 2
     },
     "inject": {
       "link_facing": 1,
@@ -27,7 +27,7 @@
       "room": "0x64",
       "x": 24,
       "y": 104,
-      "settle_frames": 40
+      "settle_frames": 2
     },
     "inject": {
       "link_facing": 1,

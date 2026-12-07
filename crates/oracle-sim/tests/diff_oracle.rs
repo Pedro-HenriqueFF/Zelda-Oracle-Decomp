@@ -517,6 +517,58 @@ fn run_declarative_scenario(spec_path: &Path) {
         .map(|a| a.iter().filter_map(JsonVal::as_i64).map(|v| v as u8).collect())
         .unwrap_or_default();
 
+    // Enforce strict coupling between `covers` declarations and active `diff` checks so a
+    // scenario cannot promote a ledger entry without verifying its behavior frame-by-frame.
+    for c in covers {
+        let cov = c.as_str().unwrap_or("");
+        if let Some(hex) = cov.strip_prefix("enemies.0x") {
+            let eid = u8::from_str_radix(hex, 16)
+                .unwrap_or_else(|_| panic!("{scen_name}: invalid enemy cover {cov:?}"));
+            assert!(
+                check_enemies.contains(&eid),
+                "{scen_name}: covers {cov} requires {eid} in diff.check_enemies"
+            );
+        } else if let Some(hex) = cov.strip_prefix("parts.0x") {
+            let pid = u8::from_str_radix(hex, 16)
+                .unwrap_or_else(|_| panic!("{scen_name}: invalid part cover {cov:?}"));
+            assert!(
+                check_parts.contains(&pid) && require_part_seen.contains(&pid),
+                "{scen_name}: covers {cov} requires {pid} in diff.check_parts and diff.require_part_seen"
+            );
+        } else if cov == "items.0x03" {
+            assert!(
+                check_bomb_lifecycle,
+                "{scen_name}: covers items.0x03 requires diff.check_bomb_lifecycle=true"
+            );
+        } else if cov == "items.0x17" {
+            assert!(
+                check_link_z && expect_airborne_frames.is_some(),
+                "{scen_name}: covers items.0x17 requires diff.check_link_z=true and diff.expect_airborne_frames"
+            );
+        } else if cov == "mechanics.bank00_rng" {
+            assert!(
+                min_rng_transitions >= 3,
+                "{scen_name}: covers mechanics.bank00_rng requires diff.min_rng_transitions >= 3"
+            );
+        } else if cov == "mechanics.link_walk_collision_corner_nudge" {
+            assert!(
+                check_link_pos && check_adjacent_walls && require_walk_coverage,
+                "{scen_name}: covers {cov} requires check_link_pos, check_adjacent_walls, and require_walk_coverage"
+            );
+        } else {
+            let has_any = check_link_pos
+                || check_link_z
+                || check_bomb_lifecycle
+                || !check_enemies.is_empty()
+                || !check_parts.is_empty()
+                || min_rng_transitions > 0;
+            assert!(
+                has_any,
+                "{scen_name}: covers {cov} requires at least one active per-frame diff check"
+            );
+        }
+    }
+
     for (game, prefix) in [(GameId::Seasons, "seasons"), (GameId::Ages, "ages")] {
         let trace_file = format!("{prefix}_{scen_name}.json");
         let Some(trace) = load_trace_if_present(&trace_file) else {
@@ -902,6 +954,32 @@ fn bank00_rng_and_parity_invariants_always_run() {
     assert_eq!(*heights.iter().max().unwrap(), 3840);
     assert_eq!(heights[30], 480);
     assert_eq!(heights[31], 0);
+
+    // 4. Exact Bank 00:1BCA + Bank 3F partDataTable (rx=2, ry=2) vs Link $D026/$D027 (6, 6):
+    //    Matches ages_octorok_ai frame 161 (32,87) miss vs frame 162 (30,87) hit 1:1.
+    let mut rock_sim = WorldSim::new_parity(ParityMode::gbc_overworld(RoomCoord::from_room_index(0x64)));
+    let link_at_24_88 = LinkState::spawn_at(WorldPos::from_pixels(24, 88));
+    let rock_id = rock_sim.spawn_entity_with_data(
+        oracle_sim::EntitySpawnRequest {
+            kind: EntityKind::Projectile,
+            game: GameId::Ages,
+            rom_id: 0x18,
+            subid: 0,
+            var03: 0,
+            home_room: RoomCoord::from_room_index(0x64),
+            pos: WorldPos::from_pixels(32, 87),
+            facing: oracle_rom::sprites::Facing::Left,
+            flags: Default::default(),
+        },
+        WorldRegion::LabrynnaPresent,
+        &link_at_24_88,
+        &SingleRoomRomWorld::load(&load_rom(GameId::Ages), 0, 0x64),
+        &RomSimProvider::new(&load_rom(GameId::Ages)),
+    );
+    let rock = rock_sim.entities().iter().find(|e| e.id == rock_id).unwrap();
+    assert_eq!((rock.hitbox.half_w, rock.hitbox.half_h), (2, 2));
+    assert!(!link_at_24_88.body_hitbox().overlaps(link_at_24_88.pos, rock.hitbox, WorldPos::from_pixels(32, 87)));
+    assert!(link_at_24_88.body_hitbox().overlaps(link_at_24_88.pos, rock.hitbox, WorldPos::from_pixels(30, 87)));
 }
 
 #[test]

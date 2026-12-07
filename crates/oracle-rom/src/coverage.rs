@@ -673,56 +673,155 @@ pub fn load_scenario_covers(scenarios_dir: &Path) -> Result<Vec<ScenarioCoverSpe
     for path in paths {
         let raw = std::fs::read_to_string(&path)
             .map_err(|e| format!("read {}: {e}", path.display()))?;
-        let name = extract_json_string_field(&raw, "name")
-            .unwrap_or_else(|| path.file_stem().unwrap().to_str().unwrap().to_string());
-        let covers = extract_json_string_array(&raw, "covers")?;
-        let has_seasons = raw.contains("\"seasons\"");
-        let has_ages = raw.contains("\"ages\"");
-        out.push(ScenarioCoverSpec {
-            name,
-            covers,
-            has_seasons,
-            has_ages,
-        });
+        let default_name = path.file_stem().unwrap().to_str().unwrap();
+        out.push(parse_scenario_cover_json(&raw, default_name)?);
     }
     Ok(out)
 }
 
-fn extract_json_string_field(raw: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let pos = raw.find(&needle)?;
-    let after = &raw[pos + needle.len()..];
-    let colon = after.find(':')?;
-    let rest = after[colon + 1..].trim_start();
-    let inner = rest.strip_prefix('"')?;
-    let end = inner.find('"')?;
-    Some(inner[..end].to_string())
-}
-
-fn extract_json_string_array(raw: &str, key: &str) -> Result<Vec<String>, String> {
-    let needle = format!("\"{key}\"");
-    let pos = raw
-        .find(&needle)
-        .ok_or_else(|| format!("missing \"{key}\" array in scenario JSON"))?;
-    let after = &raw[pos + needle.len()..];
-    let lbrack = after
-        .find('[')
-        .ok_or_else(|| format!("missing '[' for \"{key}\""))?;
-    let rbrack = after[lbrack..]
-        .find(']')
-        .ok_or_else(|| format!("missing ']' for \"{key}\""))?;
-    let slice = &after[lbrack + 1..lbrack + rbrack];
-    let mut items = Vec::new();
-    let mut rest = slice;
-    while let Some(q0) = rest.find('"') {
-        let after_q0 = &rest[q0 + 1..];
-        let Some(q1) = after_q0.find('"') else {
-            return Err(format!("unterminated string in \"{key}\""));
-        };
-        items.push(after_q0[..q1].to_string());
-        rest = &after_q0[q1 + 1..];
+/// Parses top-level `name`, `covers`, and `seasons`/`ages` object fields structurally from a
+/// scenario JSON file (never matching prose inside strings).
+pub fn parse_scenario_cover_json(raw: &str, default_name: &str) -> Result<ScenarioCoverSpec, String> {
+    enum JVal {
+        Str(String),
+        Arr(Vec<JVal>),
+        Obj(BTreeMap<String, JVal>),
+        Other,
     }
-    Ok(items)
+    struct P<'a> {
+        b: &'a [u8],
+        i: usize,
+    }
+    impl<'a> P<'a> {
+        fn ws(&mut self) {
+            while self.i < self.b.len() && self.b[self.i].is_ascii_whitespace() {
+                self.i += 1;
+            }
+        }
+        fn peek(&mut self) -> Option<u8> {
+            self.ws();
+            self.b.get(self.i).copied()
+        }
+        fn str(&mut self) -> Result<String, String> {
+            self.ws();
+            if self.b.get(self.i) != Some(&b'"') {
+                return Err("expected string".into());
+            }
+            self.i += 1;
+            let mut s = String::new();
+            while self.i < self.b.len() {
+                let c = self.b[self.i];
+                self.i += 1;
+                if c == b'"' {
+                    return Ok(s);
+                }
+                if c == b'\\' {
+                    let e = self.b.get(self.i).copied().ok_or("EOF in escape")?;
+                    self.i += 1;
+                    match e {
+                        b'"' => s.push('"'),
+                        b'\\' => s.push('\\'),
+                        b'n' => s.push('\n'),
+                        b'r' => s.push('\r'),
+                        b't' => s.push('\t'),
+                        _ => s.push(e as char),
+                    }
+                } else {
+                    s.push(c as char);
+                }
+            }
+            Err("unterminated string".into())
+        }
+        fn val(&mut self) -> Result<JVal, String> {
+            match self.peek().ok_or("unexpected EOF")? {
+                b'{' => self.obj(),
+                b'[' => self.arr(),
+                b'"' => Ok(JVal::Str(self.str()?)),
+                _ => {
+                    while self.i < self.b.len()
+                        && !matches!(self.b[self.i], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n')
+                    {
+                        self.i += 1;
+                    }
+                    Ok(JVal::Other)
+                }
+            }
+        }
+        fn arr(&mut self) -> Result<JVal, String> {
+            self.i += 1;
+            let mut v = Vec::new();
+            if self.peek() == Some(b']') {
+                self.i += 1;
+                return Ok(JVal::Arr(v));
+            }
+            loop {
+                v.push(self.val()?);
+                match self.peek() {
+                    Some(b',') => self.i += 1,
+                    Some(b']') => {
+                        self.i += 1;
+                        return Ok(JVal::Arr(v));
+                    }
+                    _ => return Err("expected ',' or ']'".into()),
+                }
+            }
+        }
+        fn obj(&mut self) -> Result<JVal, String> {
+            self.i += 1;
+            let mut m = BTreeMap::new();
+            if self.peek() == Some(b'}') {
+                self.i += 1;
+                return Ok(JVal::Obj(m));
+            }
+            loop {
+                let k = self.str()?;
+                self.ws();
+                if self.b.get(self.i) != Some(&b':') {
+                    return Err("expected ':'".into());
+                }
+                self.i += 1;
+                let v = self.val()?;
+                m.insert(k, v);
+                match self.peek() {
+                    Some(b',') => self.i += 1,
+                    Some(b'}') => {
+                        self.i += 1;
+                        return Ok(JVal::Obj(m));
+                    }
+                    _ => return Err("expected ',' or '}'".into()),
+                }
+            }
+        }
+    }
+
+    let mut p = P {
+        b: raw.as_bytes(),
+        i: 0,
+    };
+    let JVal::Obj(root) = p.val()? else {
+        return Err("scenario root must be a JSON object".into());
+    };
+    let name = match root.get("name") {
+        Some(JVal::Str(s)) => s.clone(),
+        _ => default_name.to_string(),
+    };
+    let Some(JVal::Arr(covers_arr)) = root.get("covers") else {
+        return Err("missing \"covers\" array in scenario JSON".into());
+    };
+    let mut covers = Vec::with_capacity(covers_arr.len());
+    for item in covers_arr {
+        if let JVal::Str(s) = item {
+            covers.push(s.clone());
+        }
+    }
+    let has_seasons = matches!(root.get("seasons"), Some(JVal::Obj(_)));
+    let has_ages = matches!(root.get("ages"), Some(JVal::Obj(_)));
+    Ok(ScenarioCoverSpec {
+        name,
+        covers,
+        has_seasons,
+        has_ages,
+    })
 }
 
 type CoveredEntryMap = BTreeMap<(String, String), Vec<String>>;
@@ -1091,6 +1190,15 @@ mod tests {
 
         let reparsed = parse_coverage_toml(&ledger.to_toml()).expect("roundtrip");
         assert_eq!(reparsed.entries[2].status, CoverageStatus::Blocked);
+
+        let single_rom_prose = r#"{
+            "name": "only_seasons_with_\"ages\"_in_prose",
+            "covers": ["enemies.0x09"],
+            "seasons": { "inject": {} }
+        }"#;
+        let parsed_cov = parse_scenario_cover_json(single_rom_prose, "fallback").expect("parse");
+        assert!(parsed_cov.has_seasons);
+        assert!(!parsed_cov.has_ages, "prose mention of ages must not count as dual-ROM");
     }
 
     #[test]

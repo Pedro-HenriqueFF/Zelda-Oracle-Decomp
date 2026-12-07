@@ -125,7 +125,9 @@ impl EntityBehavior for OctorokRockBehavior {
         if entity.angle == 0xFF {
             entity.angle = (entity.facing.index() as u8) << 3;
         }
-        entity.contact_damage = 2;
+        if entity.contact_damage == 0 {
+            entity.contact_damage = 2;
+        }
     }
 
     fn step(&self, entity: &mut Entity, ctx: &SimContext<'_>, _events: &mut Vec<SimEvent>) {

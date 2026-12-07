@@ -721,13 +721,13 @@ impl LinkState {
         ((lx / 16) as u8, (ly / 16) as u8)
     }
 
-    /// Link's 10x10 body hitbox used for enemy/projectile contact damage and pickup collection.
+    /// Link's exact `$D026/$D027` (`6×6` radius) body hitbox for `00:1BCA` object collisions.
     pub const fn body_hitbox(&self) -> Hitbox {
         Hitbox {
             offset_x: 0,
-            offset_y: 1,
-            half_w: 5,
-            half_h: 5,
+            offset_y: 0,
+            half_w: 6,
+            half_h: 6,
         }
     }
 

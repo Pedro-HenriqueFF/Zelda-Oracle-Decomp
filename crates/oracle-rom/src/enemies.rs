@@ -102,6 +102,51 @@ pub fn lookup_enemy_stats(
     })
 }
 
+/// Decoded Bank `3F` `partDataTable` entry (`3F:6103` S / `3F:60CD` A, loader `3F:43C9..4400`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PartStatEntry {
+    pub gfx_id: u8,
+    pub collision_enabled: bool,
+    pub collision_mode: u8,
+    pub collision_radius_y: u8,
+    pub collision_radius_x: u8,
+    pub contact_damage_quarter_hearts: u8,
+    pub health: u8,
+    pub oam_tile_base: u8,
+    pub oam_flags: u8,
+}
+
+/// Looks up part stats, collision radii, and OAM defaults for `part_id` directly from Bank `3F`.
+pub fn lookup_part_stats(rom: &OracleRom, part_id: u8) -> Result<PartStatEntry, RomError> {
+    let spec = tables_for(rom.game_id());
+    if part_id >= spec.part_count {
+        return Err(RomError::InvalidFormat(format!(
+            "part_id 0x{part_id:02X} out of range for {} (count={})",
+            rom.game_id(),
+            spec.part_count
+        )));
+    }
+    let addr = spec.part_data_table.offset(u16::from(part_id) * 8);
+    let entry = rom.slice(addr, 8)?;
+    let neg_damage = entry[3] as i8;
+    let contact_damage_quarter_hearts = if neg_damage < 0 {
+        neg_damage.unsigned_abs()
+    } else {
+        0
+    };
+    Ok(PartStatEntry {
+        gfx_id: entry[0],
+        collision_enabled: (entry[1] & 0x80) != 0,
+        collision_mode: entry[1] & 0x7F,
+        collision_radius_y: (entry[2] >> 4) & 0x0F,
+        collision_radius_x: entry[2] & 0x0F,
+        contact_damage_quarter_hearts,
+        health: entry[4],
+        oam_tile_base: entry[5],
+        oam_flags: entry[6],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -121,5 +166,24 @@ mod tests {
         let rom = synthetic_seasons_rom();
         let err = lookup_enemy_stats(&rom, 0x80, 0).unwrap_err();
         assert!(matches!(err, RomError::InvalidFormat(_)));
+    }
+
+    #[test]
+    fn lookup_part_stats_octorok_rock_both_roms() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let Ok(roms) = crate::rom::RomSet::discover(&root) else {
+            return;
+        };
+        for rom in roms.iter() {
+            let p = lookup_part_stats(rom, 0x18).expect("Part 0x18 stats");
+            assert!(p.collision_enabled, "{}: Part 0x18 collision must be enabled", rom.game_id());
+            assert_eq!(p.collision_radius_x, 2, "{}: Part 0x18 rx == 2", rom.game_id());
+            assert_eq!(p.collision_radius_y, 2, "{}: Part 0x18 ry == 2", rom.game_id());
+        }
     }
 }

@@ -7,7 +7,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use oracle_rom::enemies::EnemyStatEntry;
+use oracle_rom::enemies::{EnemyStatEntry, PartStatEntry};
 use oracle_rom::objects::{EnemySpawnFlags, ObjectKind};
 use oracle_rom::sprites::Facing;
 use oracle_rom::GameId;
@@ -80,14 +80,17 @@ impl Hitbox {
         self.half_w <= 0 || self.half_h <= 0
     }
 
-    /// Returns true if two hitboxes at `pos_a` and `pos_b` overlap.
+    /// Returns true if two hitboxes at `pos_a` and `pos_b` overlap under exact SM83
+    /// `checkObjectsCollided` (`00:1BCA..00:1BED`) half-open bounds `[-sum, sum)`.
     pub const fn overlaps(self, pos_a: WorldPos, other: Self, pos_b: WorldPos) -> bool {
         if self.is_empty() || other.is_empty() {
             return false;
         }
-        let (ax0, ay0, ax1, ay1) = self.aabb_at(pos_a);
-        let (bx0, by0, bx1, by1) = other.aabb_at(pos_b);
-        ax0 < bx1 && ax1 > bx0 && ay0 < by1 && ay1 > by0
+        let sum_x = self.half_w + other.half_w;
+        let sum_y = self.half_h + other.half_h;
+        let dx = (pos_b.pixel_x() + other.offset_x) - (pos_a.pixel_x() + self.offset_x);
+        let dy = (pos_b.pixel_y() + other.offset_y) - (pos_a.pixel_y() + self.offset_y);
+        dx >= -sum_x && dx < sum_x && dy >= -sum_y && dy < sum_y
     }
 }
 
@@ -332,6 +335,26 @@ impl Entity {
             Hitbox::ZERO
         } else {
             Hitbox::centered(rx, ry)
+        };
+    }
+
+    /// Applies decoded Bank `3F` `PartStatEntry` collision radii, damage, and OAM defaults.
+    pub fn apply_part_stats(&mut self, stats: PartStatEntry) {
+        if stats.contact_damage_quarter_hearts > 0 {
+            self.contact_damage = stats.contact_damage_quarter_hearts;
+        }
+        self.oam_flags = stats.oam_flags;
+        self.oam_tile_base = stats.oam_tile_base;
+        self.hitbox = if !stats.collision_enabled
+            || stats.collision_radius_x == 0
+            || stats.collision_radius_y == 0
+        {
+            Hitbox::ZERO
+        } else {
+            Hitbox::centered(
+                i32::from(stats.collision_radius_x),
+                i32::from(stats.collision_radius_y),
+            )
         };
     }
 

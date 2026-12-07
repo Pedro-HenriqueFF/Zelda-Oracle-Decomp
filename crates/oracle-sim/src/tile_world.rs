@@ -12,7 +12,7 @@ use oracle_rom::drops::{
     lookup_enemy_drop_spec, lookup_tile_drop_spec, part01_pickup_info, DropKind, DropSpec,
     PickupInfo,
 };
-use oracle_rom::enemies::{lookup_enemy_stats, EnemyStatEntry};
+use oracle_rom::enemies::{lookup_enemy_stats, lookup_part_stats, EnemyStatEntry, PartStatEntry};
 use oracle_rom::scripts::{
     decode_script_instruction, load_shop_item, resolve_npc_script, NpcScriptBinding,
     ScriptInstruction, ShopItemEntry,
@@ -72,6 +72,9 @@ pub trait SimDataProvider {
         oracle_rom::GameId::Seasons
     }
     fn enemy_stats(&self, enemy_id: u8, subid: u8) -> Option<EnemyStatEntry>;
+    fn part_stats(&self, _part_id: u8) -> Option<PartStatEntry> {
+        None
+    }
     fn enemy_drop_spec(&self, enemy_id: u8) -> Option<DropSpec>;
     fn tile_drop_spec(&self, drop_category: u8) -> Option<DropSpec>;
     fn pickup_info(&self, subid: u8) -> Option<PickupInfo>;
@@ -161,6 +164,10 @@ impl SimDataProvider for RomSimProvider<'_> {
 
     fn enemy_stats(&self, enemy_id: u8, subid: u8) -> Option<EnemyStatEntry> {
         lookup_enemy_stats(self.rom, enemy_id, subid).ok()
+    }
+
+    fn part_stats(&self, part_id: u8) -> Option<PartStatEntry> {
+        lookup_part_stats(self.rom, part_id).ok()
     }
 
     fn enemy_drop_spec(&self, enemy_id: u8) -> Option<DropSpec> {

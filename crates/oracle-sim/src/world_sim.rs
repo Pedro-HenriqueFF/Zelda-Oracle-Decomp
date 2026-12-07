@@ -285,6 +285,12 @@ impl WorldSim {
                 if let Some(stats) = data.enemy_stats(entity.rom_id, entity.subid) {
                     entity.apply_enemy_stats(stats);
                 }
+            } else if matches!(entity.kind, EntityKind::Part | EntityKind::Projectile)
+                && !(0xE0..=0xE7).contains(&entity.rom_id)
+            {
+                if let Some(stats) = data.part_stats(entity.rom_id) {
+                    entity.apply_part_stats(stats);
+                }
             }
             entity.wram_addr = obj.wram_addr;
             entity.state = obj.state;
@@ -787,6 +793,12 @@ impl WorldSim {
         if matches!(entity.kind, EntityKind::Enemy) && entity.rom_id != 0x59 {
             if let Some(stats) = data.enemy_stats(entity.rom_id, entity.subid) {
                 entity.apply_enemy_stats(stats);
+            }
+        } else if matches!(entity.kind, EntityKind::Part | EntityKind::Projectile)
+            && !(0xE0..=0xE7).contains(&entity.rom_id)
+        {
+            if let Some(stats) = data.part_stats(entity.rom_id) {
+                entity.apply_part_stats(stats);
             }
         }
         let ctx = SimContext {
