@@ -93,6 +93,10 @@ pub struct WramLinkSnapshot {
     pub angle: u8,
     pub adjacent_walls: u8,
     pub in_air: u8,
+    pub health: u8,
+    pub max_health: u8,
+    pub invincibility: u8,
+    pub knockback: u8,
     pub inv_a: u8,
     pub inv_b: u8,
     pub num_bombs: u8,
@@ -249,6 +253,12 @@ impl WorldSim {
         link.z_subpx = -signed_z_sub;
         link.z_vel_subpx = -i32::from(l.speed_z);
         link.rocs_feather_jump = l.in_air != 0 && link.z_subpx > 0;
+        if l.max_health > 0 || l.health > 0 {
+            link.hearts_quarter = l.health;
+            link.max_hearts_quarter = l.max_health.max(l.health);
+        }
+        link.invuln_timer = l.invincibility;
+        link.knockback_timer = l.knockback;
 
         link.inventory.slot_a = None;
         link.inventory.slot_b = None;

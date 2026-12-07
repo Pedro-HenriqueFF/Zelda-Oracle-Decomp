@@ -388,6 +388,10 @@ fn build_wram_snapshot(game: GameId, trace: &JsonVal, world: &SingleRoomRomWorld
         angle: l.field_i64("angle") as u8,
         adjacent_walls: l.field_i64("adjacent_walls") as u8,
         in_air: l.field_i64("in_air") as u8,
+        health: l.field("health").and_then(JsonVal::as_i64).unwrap_or(12) as u8,
+        max_health: l.field("max_health").and_then(JsonVal::as_i64).unwrap_or(12) as u8,
+        invincibility: l.field_i64("invincibility") as u8,
+        knockback: l.field_i64("knockback") as u8,
         inv_a: snap.field_i64("inv_a") as u8,
         inv_b: snap.field_i64("inv_b") as u8,
         num_bombs: snap.field_i64("num_bombs") as u8,
@@ -450,6 +454,77 @@ fn build_wram_snapshot(game: GameId, trace: &JsonVal, world: &SingleRoomRomWorld
     }
 }
 
+struct ScenarioDiffChecks<'a> {
+    check_link_pos: bool,
+    check_adjacent_walls: bool,
+    check_link_z: bool,
+    check_bomb_lifecycle: bool,
+    require_walk_coverage: bool,
+    expect_airborne_frames: Option<i64>,
+    min_rng_transitions: usize,
+    check_enemies: &'a [u8],
+    check_parts: &'a [u8],
+    require_part_seen: &'a [u8],
+}
+
+fn validate_scenario_covers(
+    scen_name: &str,
+    covers: &[&str],
+    checks: &ScenarioDiffChecks<'_>,
+) -> Result<(), String> {
+    for &cov in covers {
+        if let Some(hex) = cov.strip_prefix("enemies.0x") {
+            let eid = u8::from_str_radix(hex, 16)
+                .map_err(|_| format!("{scen_name}: invalid enemy cover {cov:?}"))?;
+            if !checks.check_enemies.contains(&eid) {
+                return Err(format!(
+                    "{scen_name}: covers {cov} requires {eid} in diff.check_enemies"
+                ));
+            }
+        } else if let Some(hex) = cov.strip_prefix("parts.0x") {
+            let pid = u8::from_str_radix(hex, 16)
+                .map_err(|_| format!("{scen_name}: invalid part cover {cov:?}"))?;
+            if !checks.check_parts.contains(&pid) || !checks.require_part_seen.contains(&pid) {
+                return Err(format!(
+                    "{scen_name}: covers {cov} requires {pid} in diff.check_parts and diff.require_part_seen"
+                ));
+            }
+        } else if cov == "items.0x03" || cov == "mechanics.bomb_throw_bounce_explosion" {
+            if !checks.check_bomb_lifecycle {
+                return Err(format!(
+                    "{scen_name}: covers {cov} requires diff.check_bomb_lifecycle=true"
+                ));
+            }
+        } else if cov == "items.0x17" || cov == "mechanics.rocs_feather_jump" {
+            if !checks.check_link_z || checks.expect_airborne_frames.is_none() {
+                return Err(format!(
+                    "{scen_name}: covers {cov} requires diff.check_link_z=true and diff.expect_airborne_frames"
+                ));
+            }
+        } else if cov == "mechanics.bank00_rng" {
+            if checks.min_rng_transitions < 3 {
+                return Err(format!(
+                    "{scen_name}: covers {cov} requires diff.min_rng_transitions >= 3"
+                ));
+            }
+        } else if cov == "mechanics.link_walk_collision_corner_nudge" {
+            if !checks.check_link_pos
+                || !checks.check_adjacent_walls
+                || !checks.require_walk_coverage
+            {
+                return Err(format!(
+                    "{scen_name}: covers {cov} requires check_link_pos, check_adjacent_walls, and require_walk_coverage"
+                ));
+            }
+        } else {
+            return Err(format!(
+                "{scen_name}: cover {cov:?} has no category-specific verifier rule in diff_oracle.rs (fail-closed)"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn run_declarative_scenario(spec_path: &Path) {
     let raw = std::fs::read_to_string(spec_path).expect("read scenario JSON");
     let spec = JsonParser::parse(&raw).expect("parse scenario JSON");
@@ -472,6 +547,7 @@ fn run_declarative_scenario(spec_path: &Path) {
         .field("unmapped_allowlist")
         .and_then(JsonVal::as_arr)
         .unwrap_or_else(|| panic!("{scen_name}: diff.unmapped_allowlist must be present"));
+    let mut allow: HashSet<&str> = HashSet::new();
     for entry in allowlist {
         let name = entry.as_str().unwrap_or("");
         assert!(
@@ -487,9 +563,14 @@ fn run_declarative_scenario(spec_path: &Path) {
                     | "state2"
                     | "counter2"
                     | "vars_30_3f_other"
+                    | "link_health"
+                    | "link_state"
+                    | "link_invincibility"
+                    | "link_knockback"
             ),
             "{scen_name}: unknown unmapped_allowlist field {name:?}"
         );
+        allow.insert(name);
     }
 
     let check_link_pos = diff.field_bool("check_link_pos");
@@ -517,57 +598,27 @@ fn run_declarative_scenario(spec_path: &Path) {
         .map(|a| a.iter().filter_map(JsonVal::as_i64).map(|v| v as u8).collect())
         .unwrap_or_default();
 
-    // Enforce strict coupling between `covers` declarations and active `diff` checks so a
-    // scenario cannot promote a ledger entry without verifying its behavior frame-by-frame.
-    for c in covers {
-        let cov = c.as_str().unwrap_or("");
-        if let Some(hex) = cov.strip_prefix("enemies.0x") {
-            let eid = u8::from_str_radix(hex, 16)
-                .unwrap_or_else(|_| panic!("{scen_name}: invalid enemy cover {cov:?}"));
-            assert!(
-                check_enemies.contains(&eid),
-                "{scen_name}: covers {cov} requires {eid} in diff.check_enemies"
-            );
-        } else if let Some(hex) = cov.strip_prefix("parts.0x") {
-            let pid = u8::from_str_radix(hex, 16)
-                .unwrap_or_else(|_| panic!("{scen_name}: invalid part cover {cov:?}"));
-            assert!(
-                check_parts.contains(&pid) && require_part_seen.contains(&pid),
-                "{scen_name}: covers {cov} requires {pid} in diff.check_parts and diff.require_part_seen"
-            );
-        } else if cov == "items.0x03" {
-            assert!(
-                check_bomb_lifecycle,
-                "{scen_name}: covers items.0x03 requires diff.check_bomb_lifecycle=true"
-            );
-        } else if cov == "items.0x17" {
-            assert!(
-                check_link_z && expect_airborne_frames.is_some(),
-                "{scen_name}: covers items.0x17 requires diff.check_link_z=true and diff.expect_airborne_frames"
-            );
-        } else if cov == "mechanics.bank00_rng" {
-            assert!(
-                min_rng_transitions >= 3,
-                "{scen_name}: covers mechanics.bank00_rng requires diff.min_rng_transitions >= 3"
-            );
-        } else if cov == "mechanics.link_walk_collision_corner_nudge" {
-            assert!(
-                check_link_pos && check_adjacent_walls && require_walk_coverage,
-                "{scen_name}: covers {cov} requires check_link_pos, check_adjacent_walls, and require_walk_coverage"
-            );
-        } else {
-            let has_any = check_link_pos
-                || check_link_z
-                || check_bomb_lifecycle
-                || !check_enemies.is_empty()
-                || !check_parts.is_empty()
-                || min_rng_transitions > 0;
-            assert!(
-                has_any,
-                "{scen_name}: covers {cov} requires at least one active per-frame diff check"
-            );
-        }
-    }
+    // Enforce strict fail-closed coupling between `covers` declarations and active `diff` checks.
+    let cover_strs: Vec<&str> = covers.iter().filter_map(JsonVal::as_str).collect();
+    assert_eq!(
+        cover_strs.len(),
+        covers.len(),
+        "{scen_name}: every entry in covers must be a string"
+    );
+    let checks = ScenarioDiffChecks {
+        check_link_pos,
+        check_adjacent_walls,
+        check_link_z,
+        check_bomb_lifecycle,
+        require_walk_coverage,
+        expect_airborne_frames,
+        min_rng_transitions,
+        check_enemies: &check_enemies,
+        check_parts: &check_parts,
+        require_part_seen: &require_part_seen,
+    };
+    validate_scenario_covers(scen_name, &cover_strs, &checks)
+        .unwrap_or_else(|e| panic!("{e}"));
 
     for (game, prefix) in [(GameId::Seasons, "seasons"), (GameId::Ages, "ages")] {
         let trace_file = format!("{prefix}_{scen_name}.json");
@@ -626,6 +677,41 @@ fn run_declarative_scenario(spec_path: &Path) {
             let sx = link.pos.pixel_x() - world.origin_x;
             let sy = link.pos.pixel_y() - world.origin_y;
 
+            if check_link_pos || check_link_z || !check_enemies.is_empty() {
+                if !allow.contains("link_health") {
+                    if let Some(g_hp) = gl.field("health").and_then(JsonVal::as_i64) {
+                        assert_eq!(
+                            link.hearts_quarter, g_hp as u8,
+                            "{game} {scen_name} frame {frame_idx}: link health mismatch (sim={}, gbc={g_hp})",
+                            link.hearts_quarter
+                        );
+                    }
+                }
+                if !allow.contains("link_state") {
+                    let sim_state = if link.death_timer > 0 { 4u8 } else { 1u8 };
+                    let g_state = gl.field_i64("state") as u8;
+                    assert_eq!(
+                        sim_state, g_state,
+                        "{game} {scen_name} frame {frame_idx}: link state mismatch (sim={sim_state}, gbc={g_state})"
+                    );
+                }
+                if !allow.contains("link_invincibility") {
+                    let g_inv = gl.field_i64("invincibility") as u8;
+                    assert_eq!(
+                        link.invuln_timer, g_inv,
+                        "{game} {scen_name} frame {frame_idx}: link invincibility mismatch (sim={}, gbc={g_inv})",
+                        link.invuln_timer
+                    );
+                }
+                if !allow.contains("link_knockback") {
+                    let g_kb = gl.field_i64("knockback") as u8;
+                    assert_eq!(
+                        link.knockback_timer, g_kb,
+                        "{game} {scen_name} frame {frame_idx}: link knockback mismatch (sim={}, gbc={g_kb})",
+                        link.knockback_timer
+                    );
+                }
+            }
             if check_link_pos {
                 assert_eq!(
                     (sx, sy),
@@ -818,6 +904,33 @@ fn run_declarative_scenario(spec_path: &Path) {
                         s_tuple, g_tuple,
                         "{game} {scen_name} frame {frame_idx}: enemy 0x{eid:02X} (sub,st,c1,ang,dir,x,xs,y,ys,v30,v32) sim != gbc"
                     );
+                    if !allow.contains("var03") {
+                        assert_eq!(se.var03, ge.field_i64("var03") as u8, "{game} {scen_name} frame {frame_idx}: enemy 0x{eid:02X} var03 mismatch");
+                    }
+                    if !allow.contains("state2") {
+                        assert_eq!(se.state2, ge.field_i64("state2") as u8, "{game} {scen_name} frame {frame_idx}: enemy 0x{eid:02X} state2 mismatch");
+                    }
+                    if !allow.contains("counter2") {
+                        assert_eq!(se.counter2, ge.field_i64("counter2") as u8, "{game} {scen_name} frame {frame_idx}: enemy 0x{eid:02X} counter2 mismatch");
+                    }
+                    if !allow.contains("invincibility") {
+                        assert_eq!(se.invuln_timer, ge.field_i64("invincibility") as u8, "{game} {scen_name} frame {frame_idx}: enemy 0x{eid:02X} invincibility mismatch");
+                    }
+                    if !allow.contains("knockback") {
+                        assert_eq!(se.knockback_timer, ge.field_i64("knockback") as u8, "{game} {scen_name} frame {frame_idx}: enemy 0x{eid:02X} knockback mismatch");
+                    }
+                    if !allow.contains("oam_flags") {
+                        assert_eq!(se.oam_flags, ge.field_i64("oam_flags") as u8, "{game} {scen_name} frame {frame_idx}: enemy 0x{eid:02X} oam_flags mismatch");
+                    }
+                    if !allow.contains("oam_tile_base") {
+                        assert_eq!(se.oam_tile_base, ge.field_i64("oam_tile_base") as u8, "{game} {scen_name} frame {frame_idx}: enemy 0x{eid:02X} oam_tile_base mismatch");
+                    }
+                    if !allow.contains("vars_30_3f_other") {
+                        for idx_v in (0..16).filter(|&i| i != 0 && i != 2) {
+                            let gv = g_vars[idx_v].as_i64().unwrap() as u8;
+                            assert_eq!(se.vars_30_3f[idx_v], gv, "{game} {scen_name} frame {frame_idx}: enemy 0x{eid:02X} var3{:x} mismatch", idx_v);
+                        }
+                    }
                 }
             }
 
@@ -873,6 +986,34 @@ fn run_declarative_scenario(spec_path: &Path) {
                         s_tuple, g_tuple,
                         "{game} {scen_name} frame {frame_idx}: part 0x{pid:02X} (st,ang,x,xs,y,ys,spd) sim != gbc"
                     );
+                    if !allow.contains("var03") {
+                        assert_eq!(sp.var03, gp.field_i64("var03") as u8, "{game} {scen_name} frame {frame_idx}: part 0x{pid:02X} var03 mismatch");
+                    }
+                    if !allow.contains("state2") {
+                        assert_eq!(sp.state2, gp.field_i64("state2") as u8, "{game} {scen_name} frame {frame_idx}: part 0x{pid:02X} state2 mismatch");
+                    }
+                    if !allow.contains("counter2") {
+                        assert_eq!(sp.counter2, gp.field_i64("counter2") as u8, "{game} {scen_name} frame {frame_idx}: part 0x{pid:02X} counter2 mismatch");
+                    }
+                    if !allow.contains("invincibility") {
+                        assert_eq!(sp.invuln_timer, gp.field_i64("invincibility") as u8, "{game} {scen_name} frame {frame_idx}: part 0x{pid:02X} invincibility mismatch");
+                    }
+                    if !allow.contains("knockback") {
+                        assert_eq!(sp.knockback_timer, gp.field_i64("knockback") as u8, "{game} {scen_name} frame {frame_idx}: part 0x{pid:02X} knockback mismatch");
+                    }
+                    if !allow.contains("oam_flags") {
+                        assert_eq!(sp.oam_flags, gp.field_i64("oam_flags") as u8, "{game} {scen_name} frame {frame_idx}: part 0x{pid:02X} oam_flags mismatch");
+                    }
+                    if !allow.contains("oam_tile_base") {
+                        assert_eq!(sp.oam_tile_base, gp.field_i64("oam_tile_base") as u8, "{game} {scen_name} frame {frame_idx}: part 0x{pid:02X} oam_tile_base mismatch");
+                    }
+                    if !allow.contains("vars_30_3f_other") {
+                        let g_vars = gp.field("vars_30_3f").unwrap().as_arr().unwrap();
+                        for (idx_v, gv_val) in g_vars.iter().take(16).enumerate() {
+                            let gv = gv_val.as_i64().unwrap() as u8;
+                            assert_eq!(sp.vars_30_3f[idx_v], gv, "{game} {scen_name} frame {frame_idx}: part 0x{pid:02X} var3{:x} mismatch", idx_v);
+                        }
+                    }
                 }
             }
         }
@@ -980,6 +1121,36 @@ fn bank00_rng_and_parity_invariants_always_run() {
     assert_eq!((rock.hitbox.half_w, rock.hitbox.half_h), (2, 2));
     assert!(!link_at_24_88.body_hitbox().overlaps(link_at_24_88.pos, rock.hitbox, WorldPos::from_pixels(32, 87)));
     assert!(link_at_24_88.body_hitbox().overlaps(link_at_24_88.pos, rock.hitbox, WorldPos::from_pixels(30, 87)));
+}
+
+#[test]
+fn covers_validator_fails_closed_on_unverified_categories() {
+    let checks = ScenarioDiffChecks {
+        check_link_pos: true,
+        check_adjacent_walls: true,
+        check_link_z: true,
+        check_bomb_lifecycle: false,
+        require_walk_coverage: false,
+        expect_airborne_frames: Some(30),
+        min_rng_transitions: 5,
+        check_enemies: &[],
+        check_parts: &[],
+        require_part_seen: &[],
+    };
+    for bad in [
+        "interactions.0x46",
+        "items.0x05",
+        "script_opcodes.0x98",
+        "audio.0x01",
+        "dungeons.0x01",
+        "mechanics.unverified_fake",
+    ] {
+        let err = validate_scenario_covers("test_scen", &[bad], &checks).unwrap_err();
+        assert!(
+            err.contains("fail-closed"),
+            "expected fail-closed error for {bad}, got: {err}"
+        );
+    }
 }
 
 #[test]

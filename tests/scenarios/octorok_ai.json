@@ -48,13 +48,7 @@
     "unmapped_allowlist": [
       "anim_counter",
       "anim_param",
-      "invincibility",
-      "knockback",
-      "oam_flags",
       "oam_tile_base",
-      "var03",
-      "state2",
-      "counter2",
       "vars_30_3f_other"
     ]
   }

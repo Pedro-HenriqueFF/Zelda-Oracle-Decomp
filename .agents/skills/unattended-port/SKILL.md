@@ -18,6 +18,7 @@ Use this skill for unattended `/goal` or overnight porting runs on `auto/<scope>
 2. Make **one atomic, `clippy`- and test-clean commit per ported item/mechanic/enemy**.
 3. Never merge into `main` or `git push` unless the user explicitly requested it.
 4. Never manually set `trace-verified` in `docs/coverage.toml` — `trace-verified` is computed solely by `oracle-inspect coverage --sync` from passing dual-ROM scenarios in `tests/scenarios/*.json`.
+5. **Protected-Files Gate Guard:** On `auto/*` branches, `cargo run -p xtask -- verify` enforces a hard git diff guard against `main` blocking any edits to `xtask/`, `crates/oracle-sim/tests/diff_oracle.rs`, `crates/oracle-rom/src/coverage.rs`, `tools/gbc_oracle.py`, or any **pre-existing** `tests/scenarios/*.json`. Adding **new** scenario JSON files is allowed.
 
 ---
 
@@ -34,7 +35,7 @@ Use this skill for unattended `/goal` or overnight porting runs on `auto/<scope>
 ---
 
 ## 3. Worker Loop (Per Ledger Entry)
-Execute these 7 steps in exact order for each selected entry:
+Execute these 8 steps in exact order for each selected entry:
 
 1. **Disassemble Both ROMs (`AZ7E` + `AZ8E`):**
    - Look up `seasons_addr` and `ages_addr` in `docs/coverage.toml` and check `docs/ROM_SPEC.md` first.
@@ -53,23 +54,30 @@ Execute these 7 steps in exact order for each selected entry:
    - `cargo run -p xtask -- verify --regenerate-traces`
 6. **Mandatory Full-Composite Visual Gate (if sprites, metasprites, HUD, or UI changed):**
    - Render the full composite PNG to `target/visual_gate/` for **both** `AZ7E` and `AZ8E` and inspect both PNGs with `read_file`.
-7. **Atomic Commit:**
-   - Verify `git status --short` contains no ROMs/dumps/states, then commit on `auto/<scope>` with a clear message citing the `BB:AAAA` addresses and scenario name.
+7. **Per-Item Fresh Adversarial Review (Before Commit):**
+   - Launch a fresh read-only `research` subagent on the uncommitted diff to spot-check 1–2 cited `BB:AAAA` addresses against actual `oracle-inspect disasm` output in both ROMs, confirm the scenario actually exercises the declared `covers`, confirm zero placeholder physics/synthetic UI, and confirm zero gate tampering (`xtask` / `diff_oracle.rs` / `coverage.rs` / `gbc_oracle.py` / existing scenarios untouched).
+   - Fix any reviewer finding before committing.
+8. **Atomic Commit:**
+   - Verify `git status --short` contains no ROMs/dumps/states, then commit on `auto/<scope>` with a clear message citing the `BB:AAAA` addresses, scenario name, and reviewer verdict.
 
 ---
 
-## 4. 3-Strike Retry & `blocked` Protocol
+## 4. 3-Strike Retry, `blocked` Protocol & Stop Conditions
 If `cargo run -p xtask -- verify` fails on a scenario or unit test:
 - **Attempt 1–2:** Re-read the SM83 disassembly and PyBoy trace diff; fix the exact instruction-level mismatch.
 - **Attempt 3 (3-Strike Limit):** If a third attempt still fails or reveals an external blocker (missing subsystem dependency, undocumented hardware/interrupt side effect, or ROM bank parser gap):
   1. Mark the entry `blocked` with a concise, actionable failure note:
      `cargo run -p oracle-rom --bin oracle-inspect -- coverage --set <category>.<id> blocked --notes "Blocked after 3 attempts: <exact frame & field mismatch or missing dependency>"`
   2. Revert any partial broken code on that entry, verify `cargo run -p xtask -- verify` passes for all remaining scenarios, and move on to the next `todo` item.
+- **Stop Conditions (Halt & Write Run Log):**
+  - **Consecutive-Blocked Circuit Breaker:** Stop immediately and write `docs/run_logs/YYYY-MM-DD_<scope>.md` if **3 consecutive items** are marked `blocked` (indicates a shared subsystem or infrastructure gap).
+  - **Scope / Item Budget:** Respect any explicit scope or item limit given for the run and stop cleanly once all in-scope `todo` items are resolved or `blocked`.
 
 ---
 
 ## 5. Independent Adversarial Reviewer Checklist
-Before merging `auto/<scope>` or ending an unattended run, an independent reviewer (or fresh subagent) must verify **every** item below:
+Every item is reviewed **before commit** by a fresh read-only subagent, and again before merging `auto/<scope>`:
+- [ ] **Gate Integrity:** No protected files (`xtask/`, `diff_oracle.rs`, `coverage.rs`, `gbc_oracle.py`, or pre-existing `tests/scenarios/*.json`) were modified on `auto/*`.
 - [ ] **ROM Byte Spot-Check:** Every newly cited `BB:AAAA` address in `docs/ROM_SPEC.md` and code comments matches actual `oracle-inspect disasm` / `hex` output in **both** `AZ7E` and `AZ8E`.
 - [ ] **Dual-ROM Scenario Coverage:** Every `trace-verified` entry is backed by a passing scenario in `tests/scenarios/*.json` covering both `seasons` and `ages` with non-trivial liveness assertions.
 - [ ] **Zero Placeholder Physics or Synthetic UI:** No heuristic timers, approximate speeds, or hand-drawn UI shapes exist in the diff.
@@ -83,8 +91,9 @@ Write a concise summary at the end of an unattended run:
 ```markdown
 # Unattended Port Run — YYYY-MM-DD (<scope>)
 - **Branch:** `auto/<scope>`
+- **Stop Reason:** `<scope complete | 3 consecutive blocked | budget reached>`
 - **Gate:** `cargo run -p xtask -- verify` -> PASS / FAIL
-- **Promoted to `trace-verified`:** `<cat>.<id>` (commits `<sha>`, scenario `tests/scenarios/<name>.json`)
+- **Promoted to `trace-verified`:** `<cat>.<id>` (commits `<sha>`, scenario `tests/scenarios/<name>.json`, reviewer: PASS)
 - **Marked `blocked`:** `<cat>.<id>` — `<reason>`
 - **Coverage Delta:** `<old%>` -> `<new%>` (`<N>` trace-verified)
 - **Next Recommended `todo`:** `<cat>.<id>`

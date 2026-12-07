@@ -15,6 +15,8 @@ GAME_WRAM = {
         "active_room": 0xCC4C,
         "inv_b": 0xC680,
         "inv_a": 0xC681,
+        "link_health": 0xC6A2,
+        "link_max_health": 0xC6A3,
         "num_bombs": 0xC6AA,
         "link_in_air": 0xCC77,
         "warp_dest_group": 0xCC63,
@@ -33,6 +35,8 @@ GAME_WRAM = {
         "active_room": 0xCC30,
         "inv_b": 0xC688,
         "inv_a": 0xC689,
+        "link_health": 0xC6AA,
+        "link_max_health": 0xC6AB,
         "num_bombs": 0xC6B0,
         "link_in_air": 0xCC5C,
         "warp_dest_group": 0xCC47,
@@ -281,6 +285,8 @@ def capture_world_snapshot(pb: PyBoy, game: str) -> dict:
     link_snap = snapshot_object_slot(pb, 0xD0, 0x00, "link") or {}
     link_snap["adjacent_walls"] = pb.memory[1, 0xD033]
     link_snap["in_air"] = pb.memory[cfg["link_in_air"]]
+    link_snap["health"] = pb.memory[cfg["link_health"]]
+    link_snap["max_health"] = pb.memory[cfg["link_max_health"]]
 
     objects = []
     for page in range(0xD2, 0xE0):
@@ -346,6 +352,10 @@ def apply_injection(pb: PyBoy, game: str, inject: dict, apply_rng: bool = True) 
         pb.memory[cfg["inv_a"]] = parse_int(inject["inv_a"]) & 0xFF
     if "bombs_bcd" in inject:
         pb.memory[cfg["num_bombs"]] = parse_int(inject["bombs_bcd"]) & 0xFF
+    if "link_health" in inject:
+        pb.memory[cfg["link_health"]] = parse_int(inject["link_health"]) & 0xFF
+    if "link_max_health" in inject:
+        pb.memory[cfg["link_max_health"]] = parse_int(inject["link_max_health"]) & 0xFF
     if apply_rng and "rng" in inject:
         pb.memory[0xFF94] = parse_int(inject["rng"][0]) & 0xFF
         pb.memory[0xFF95] = parse_int(inject["rng"][1]) & 0xFF
