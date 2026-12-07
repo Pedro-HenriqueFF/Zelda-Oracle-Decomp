@@ -8,8 +8,8 @@ use oracle_rom::graphics::apply_animation_gfx;
 use oracle_rom::sprites::{Facing, LinkSprites};
 use oracle_rom::warps::{load_room_warps, ResolvedWarp};
 use oracle_rom::world_data::{
-    load_room_layout, load_room_tileset_id, load_tileset, render_room_rgba, LoadedTileset,
-    RoomLayout,
+    load_room_layout, load_room_tileset_id, load_tileset, render_metatile_obj_rgba,
+    render_room_rgba, LoadedTileset, RoomLayout,
 };
 use oracle_rom::{GameId, OracleRom, RomError};
 use oracle_sim::{CollisionWorld, TileWorld};
@@ -131,7 +131,7 @@ pub struct LinkDrawInfo {
     pub z: f32,
     pub facing: Facing,
     pub walk_step: usize,
-    pub jump_frame: usize,
+    pub jump_frame: Option<usize>,
     pub sword_timer: u8,
     pub invuln_timer: u8,
     pub has_shield: bool,
@@ -145,6 +145,22 @@ pub struct LinkDrawInfo {
     pub death_timer: u8,
     /// `Some(false)` = 1-hand item hold-up (`1A:4DA0`), `Some(true)` = 2-hand (`1A:4DE0`).
     pub item_hold_pose: Option<bool>,
+    /// Power Bracelet grab hold ticks (`0..=12`).
+    pub grab_timer: u8,
+    /// Power Bracelet lift-up transition ticks (`0..=11`).
+    pub lift_timer: u8,
+    /// Power Bracelet throw follow-through ticks (`0..=10`).
+    pub throw_timer: u8,
+    /// Seed Satchel / Bomb drop arm-swing ticks (`0..=8`).
+    pub item_use_timer: u8,
+    /// Metatile ID currently carried overhead via Power Bracelet.
+    pub carrying_tile: Option<u8>,
+    /// True if currently carrying a lit Bomb overhead.
+    pub carrying_bomb: bool,
+    /// True during the 4-tick red flash half-cycle of a carried Bomb.
+    pub carrying_bomb_flash: bool,
+    /// True while Pegasus Seed speed boost is active.
+    pub pegasus_active: bool,
 }
 
 /// Link directional sprite textures for a single GBC OBJ palette slot (`OBJ[0]` normal green tunic
@@ -157,6 +173,10 @@ struct LinkPaletteSetBgs {
     jump_bgs: [[wgpu::BindGroup; 3]; 4],
     swing_windup_bgs: [wgpu::BindGroup; 4],
     swing_bgs: [wgpu::BindGroup; 4],
+    grab_bgs: [wgpu::BindGroup; 4],
+    pull_a_bgs: [wgpu::BindGroup; 4],
+    pull_b_bgs: [wgpu::BindGroup; 4],
+    carry_bgs: [[wgpu::BindGroup; 2]; 4],
 }
 
 /// Preset for the F1 Dev Inspector Interactive Mechanics Debug Sandbox room.
@@ -252,12 +272,15 @@ pub fn build_debug_sandbox_layout(game: GameId, kind: DebugSandboxKind) -> RoomL
                     set(2, 1, 0xC4);
                     set(3, 1, 0xC3); // Pink cuttable flower bush (`wmask=0xB1B6`, `repl=0x04`)
                     set(4, 1, 0xC8); // Berry/flower bush (`wmask=0x30F6`, `repl=0x04`)
+                    set(1, 2, 0xCA); // Burnable sapling (`EMBER_SEED_WEAPON_MASK`)
+                    set(2, 2, 0xC0); // Liftable rock (`POWER_BRACELET_WEAPON_MASK`)
                 }
                 GameId::Ages => {
                     set(1, 1, 0xC5);
                     set(2, 1, 0xC5);
                     set(3, 1, 0xC5);
                     set(4, 1, 0xC5);
+                    set(1, 2, 0xC4); // Liftable/cuttable bush
                 }
             }
             set(5, 1, 0xF8);
@@ -344,7 +367,11 @@ pub fn build_debug_sandbox_layout(game: GameId, kind: DebugSandboxKind) -> RoomL
             set(6, 7, 0x1D); // Second pushable block
             set(8, 7, 0x0C); // Second Floor Switch
 
-            // Right zone: Unlit Torches (`0x08`, strike to ignite) & Lit Torch (`0x09`).
+            // Right zone: Unlit Torches (`0x08`, ignite with Ember Seed), Lit Torch (`0x09`),
+            // Cracked Wall (`0x30`), Cracked Block (`0x1F`), and Liftable Pot (`0x10`).
+            set(9, 0, 0x30); // Cracked bombable north wall
+            set(9, 5, 0x1F); // Cracked bombable block
+            set(10, 5, 0x10); // Liftable pot (Power Bracelet)
             set(11, 2, 0x08);
             set(12, 2, 0x08);
             set(11, 4, 0x09);
@@ -367,6 +394,26 @@ pub struct FrameStats {
     pub cached_entity_sprites: usize,
 }
 
+struct ItemEffectGpuFrame {
+    bg: wgpu::BindGroup,
+    width: f32,
+    height: f32,
+    origin_x: f32,
+    origin_y: f32,
+}
+
+struct ItemEffectGpuSprites {
+    bomb: Vec<ItemEffectGpuFrame>,
+    explosion: Vec<ItemEffectGpuFrame>,
+    seed_pods: [ItemEffectGpuFrame; 5],
+    ember_flame: Vec<ItemEffectGpuFrame>,
+    scent_seed: Vec<ItemEffectGpuFrame>,
+    gale_wind_palettes: [Vec<ItemEffectGpuFrame>; 4],
+    mystery_seed: Vec<ItemEffectGpuFrame>,
+    pegasus_burst: Vec<ItemEffectGpuFrame>,
+    pegasus_dust: Vec<ItemEffectGpuFrame>,
+}
+
 /// Link's GPU sprite textures (normal `OBJ[0]` & hit-flash `OBJ[5]` directional sets, pit-fall,
 /// drown splash, ground shadow, wading ripples, grass rustle, and 8 Wooden Sword orientations).
 struct LinkGpuSprites {
@@ -379,12 +426,15 @@ struct LinkGpuSprites {
     ripple_bgs: [wgpu::BindGroup; 2],
     grass_bgs: [wgpu::BindGroup; 2],
     sword_bgs: [wgpu::BindGroup; 8],
+    item_fx: ItemEffectGpuSprites,
     body_ubuf: wgpu::Buffer,
     body_ubg: wgpu::BindGroup,
     sword_ubuf: wgpu::Buffer,
     sword_ubg: wgpu::BindGroup,
     fx_ubuf: wgpu::Buffer,
     fx_ubg: wgpu::BindGroup,
+    carry_ubuf: wgpu::Buffer,
+    carry_ubg: wgpu::BindGroup,
     cave_body_ubuf: wgpu::Buffer,
     cave_body_ubg: wgpu::BindGroup,
     cave_sword_ubuf: wgpu::Buffer,
@@ -409,6 +459,7 @@ pub struct WorldRenderer {
     entity_quad_pool: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     cave_entity_quad_pool: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     sliding_tile_cache: HashMap<(GameId, u8, u8), (wgpu::Texture, wgpu::BindGroup)>,
+    carried_tile_cache: HashMap<(GameId, u8, u8), (wgpu::Texture, wgpu::BindGroup)>,
     sliding_quad_pool: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
 }
 
@@ -536,6 +587,7 @@ impl WorldRenderer {
             entity_quad_pool: Vec::new(),
             cave_entity_quad_pool: Vec::new(),
             sliding_tile_cache: HashMap::new(),
+            carried_tile_cache: HashMap::new(),
             sliding_quad_pool: Vec::new(),
         }
     }
@@ -738,6 +790,7 @@ impl WorldRenderer {
             let push_bgs = upload_dir2(&decoded.push);
             let shield_passive_bgs = upload_dir2(&decoded.shield_passive);
             let shield_walk_bgs = upload_dir2(&decoded.shield_walk);
+            let carry_bgs = upload_dir2(&decoded.carry);
 
             let mut jump_vec = Vec::with_capacity(4);
             for dir_frames in &decoded.jump {
@@ -767,6 +820,30 @@ impl WorldRenderer {
             }
             let swing_bgs: [wgpu::BindGroup; 4] = swing_vec.try_into().ok().unwrap();
 
+            let mut grab_vec = Vec::with_capacity(4);
+            for rgba in &decoded.grab {
+                let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+                textures.push(tex);
+                grab_vec.push(bg);
+            }
+            let grab_bgs: [wgpu::BindGroup; 4] = grab_vec.try_into().ok().unwrap();
+
+            let mut pull_a_vec = Vec::with_capacity(4);
+            for rgba in &decoded.pull_a {
+                let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+                textures.push(tex);
+                pull_a_vec.push(bg);
+            }
+            let pull_a_bgs: [wgpu::BindGroup; 4] = pull_a_vec.try_into().ok().unwrap();
+
+            let mut pull_b_vec = Vec::with_capacity(4);
+            for rgba in &decoded.pull_b {
+                let (tex, bg) = self.upload_sprite_tex(device, queue, rgba);
+                textures.push(tex);
+                pull_b_vec.push(bg);
+            }
+            let pull_b_bgs: [wgpu::BindGroup; 4] = pull_b_vec.try_into().ok().unwrap();
+
             LinkPaletteSetBgs {
                 walk_bgs,
                 push_bgs,
@@ -775,6 +852,10 @@ impl WorldRenderer {
                 jump_bgs,
                 swing_windup_bgs,
                 swing_bgs,
+                grab_bgs,
+                pull_a_bgs,
+                pull_b_bgs,
+                carry_bgs,
             }
         };
 
@@ -834,9 +915,92 @@ impl WorldRenderer {
         }
         let sword_bgs: [wgpu::BindGroup; 8] = sword_vec.try_into().ok().unwrap();
 
+        let fx_decoded = oracle_rom::sprites::ItemEffectSprites::load_from_rom(rom)?;
+        let mut upload_fx_seq = |seq: &[oracle_rom::metasprites::DecodedSpriteFrame]| -> Vec<ItemEffectGpuFrame> {
+            seq.iter()
+                .map(|frame| {
+                    let tex = device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("oracle-item-fx-sprite"),
+                        size: wgpu::Extent3d {
+                            width: frame.width,
+                            height: frame.height,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    });
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &tex,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        &frame.rgba,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(4 * frame.width),
+                            rows_per_image: Some(frame.height),
+                        },
+                        wgpu::Extent3d {
+                            width: frame.width,
+                            height: frame.height,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+                    let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("oracle-item-fx-bg"),
+                        layout: &self.texture_bgl,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(&view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&self.sampler),
+                            },
+                        ],
+                    });
+                    textures.push(tex);
+                    ItemEffectGpuFrame {
+                        bg,
+                        width: frame.width as f32,
+                        height: frame.height as f32,
+                        origin_x: frame.origin_x as f32,
+                        origin_y: frame.origin_y as f32,
+                    }
+                })
+                .collect()
+        };
+        let item_fx = ItemEffectGpuSprites {
+            bomb: upload_fx_seq(&fx_decoded.bomb),
+            explosion: upload_fx_seq(&fx_decoded.explosion),
+            seed_pods: std::array::from_fn(|i| {
+                upload_fx_seq(std::slice::from_ref(&fx_decoded.seed_pods[i]))
+                    .into_iter()
+                    .next()
+                    .unwrap()
+            }),
+            ember_flame: upload_fx_seq(&fx_decoded.ember_flame),
+            scent_seed: upload_fx_seq(&fx_decoded.scent_seed),
+            gale_wind_palettes: std::array::from_fn(|i| {
+                upload_fx_seq(&fx_decoded.gale_wind_palettes[i])
+            }),
+            mystery_seed: upload_fx_seq(&fx_decoded.mystery_seed),
+            pegasus_burst: upload_fx_seq(&fx_decoded.pegasus_burst),
+            pegasus_dust: upload_fx_seq(&fx_decoded.pegasus_dust),
+        };
+
         let (body_ubuf, body_ubg) = self.make_quad_ubuf(device);
         let (sword_ubuf, sword_ubg) = self.make_quad_ubuf(device);
         let (fx_ubuf, fx_ubg) = self.make_quad_ubuf(device);
+        let (carry_ubuf, carry_ubg) = self.make_quad_ubuf(device);
         let (cave_body_ubuf, cave_body_ubg) = self.make_quad_ubuf(device);
         let (cave_sword_ubuf, cave_sword_ubg) = self.make_quad_ubuf(device);
         let (cave_fx_ubuf, cave_fx_ubg) = self.make_quad_ubuf(device);
@@ -853,12 +1017,15 @@ impl WorldRenderer {
                 ripple_bgs,
                 grass_bgs,
                 sword_bgs,
+                item_fx,
                 body_ubuf,
                 body_ubg,
                 sword_ubuf,
                 sword_ubg,
                 fx_ubuf,
                 fx_ubg,
+                carry_ubuf,
+                carry_ubg,
                 cave_body_ubuf,
                 cave_body_ubg,
                 cave_sword_ubuf,
@@ -1402,7 +1569,109 @@ impl WorldRenderer {
 
         let mut ready_entities: Vec<(oracle_rom::metasprites::SpriteLookupKey, bool, usize)> =
             Vec::new();
+        struct ReadyItemFx {
+            quad_idx: usize,
+            rom_id: u8,
+            subid: u8,
+            state: u8,
+            timer: u16,
+            tile_key: Option<(GameId, u8, u8)>,
+        }
+        let mut ready_item_fx: Vec<ReadyItemFx> = Vec::new();
+        let mut item_shadow_quads: Vec<usize> = Vec::new();
+        let active_ts_raw = self
+            .chunks
+            .values()
+            .find(|c| c.tileset.header.raw_id != 0 || !self.chunks.is_empty())
+            .map(|c| (c.tileset.header.raw_id, &c.tileset));
         for ent in &draw_list {
+            if matches!(
+                ent.kind,
+                oracle_sim::EntityKind::Projectile | oracle_sim::EntityKind::Particle
+            ) && (0xE0..=0xE7).contains(&ent.rom_id)
+            {
+                if matches!(ent.rom_id, 0xE0 | 0xE2) && ent.z > 0.5 {
+                    let s_quad_idx =
+                        ready_entities.len() + ready_item_fx.len() + item_shadow_quads.len();
+                    if s_quad_idx >= self.entity_quad_pool.len() {
+                        let pair = self.make_quad_ubuf(device);
+                        self.entity_quad_pool.push(pair);
+                    }
+                    let shadow_u = QuadUniforms {
+                        cam_min: [view_rect.min_x, view_rect.min_y],
+                        cam_size,
+                        room_origin: [ent.x - 8.0, ent.y - 8.0],
+                        room_size: [16.0, 16.0],
+                        tint: [1.0, 1.0, 1.0, 1.0],
+                    };
+                    queue.write_buffer(
+                        &self.entity_quad_pool[s_quad_idx].0,
+                        0,
+                        bytemuck::bytes_of(&shadow_u),
+                    );
+                    item_shadow_quads.push(s_quad_idx);
+                }
+
+                let (sw, sh, ox, oy) = if ent.rom_id == 0xE2 {
+                    (16.0f32, 16.0f32, 8.0f32, 8.0f32)
+                } else if let Some(link_gpu) = self.link_sprites.get(&rom.game_id()) {
+                    if let Some(f) = select_item_fx_frame(
+                        &link_gpu.item_fx,
+                        ent.rom_id,
+                        ent.subid,
+                        ent.state,
+                        ent.timer,
+                    ) {
+                        (f.width, f.height, f.origin_x, f.origin_y)
+                    } else {
+                        (16.0, 16.0, 8.0, 8.0)
+                    }
+                } else {
+                    (16.0, 16.0, 8.0, 8.0)
+                };
+                let tile_key = if ent.rom_id == 0xE2 {
+                    if let Some((ts_raw, ts)) = active_ts_raw {
+                        let skey = (rom.game_id(), ts_raw, ent.var03);
+                        if !self.carried_tile_cache.contains_key(&skey) {
+                            let rgba = render_metatile_obj_rgba(ts, ent.var03);
+                            let pair = self.upload_sprite_tex(device, queue, &rgba);
+                            self.carried_tile_cache.insert(skey, pair);
+                        }
+                        Some(skey)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let quad_idx =
+                    ready_entities.len() + ready_item_fx.len() + item_shadow_quads.len();
+                if quad_idx >= self.entity_quad_pool.len() {
+                    let pair = self.make_quad_ubuf(device);
+                    self.entity_quad_pool.push(pair);
+                }
+                let uniforms = QuadUniforms {
+                    cam_min: [view_rect.min_x, view_rect.min_y],
+                    cam_size,
+                    room_origin: [ent.x - ox, ent.y - ent.z - oy],
+                    room_size: [sw, sh],
+                    tint: [1.0, 1.0, 1.0, 1.0],
+                };
+                queue.write_buffer(
+                    &self.entity_quad_pool[quad_idx].0,
+                    0,
+                    bytemuck::bytes_of(&uniforms),
+                );
+                ready_item_fx.push(ReadyItemFx {
+                    quad_idx,
+                    rom_id: ent.rom_id,
+                    subid: ent.subid,
+                    state: ent.state,
+                    timer: ent.timer,
+                    tile_key,
+                });
+                continue;
+            }
             let Some(key) = ent.sprite_key(rom.game_id()) else {
                 continue;
             };
@@ -1421,7 +1690,7 @@ impl WorldRenderer {
             else {
                 continue;
             };
-            let quad_idx = ready_entities.len();
+            let quad_idx = ready_entities.len() + ready_item_fx.len() + item_shadow_quads.len();
             if quad_idx >= self.entity_quad_pool.len() {
                 let pair = self.make_quad_ubuf(device);
                 self.entity_quad_pool.push(pair);
@@ -1487,6 +1756,22 @@ impl WorldRenderer {
             ready_sliding.push((skey, qidx));
         }
 
+        let mut carried_tile_skey: Option<(GameId, u8, u8)> = None;
+        if let Some(ld) = link_draw {
+            if let Some(tid) = ld.carrying_tile {
+                if let Some(chunk) = self.chunks.values().next() {
+                    let ts_raw = chunk.tileset.header.raw_id;
+                    let skey = (rom.game_id(), ts_raw, tid);
+                    if !self.carried_tile_cache.contains_key(&skey) {
+                        let rgba = render_metatile_obj_rgba(&chunk.tileset, tid);
+                        let pair = self.upload_sprite_tex(device, queue, &rgba);
+                        self.carried_tile_cache.insert(skey, pair);
+                    }
+                    carried_tile_skey = Some(skey);
+                }
+            }
+        }
+
         if let (Some(ld), Some(link_gpu)) = (link_draw, self.link_sprites.get(&rom.game_id())) {
             let (body_u, _) = compute_link_body_quad(
                 ld,
@@ -1495,6 +1780,41 @@ impl WorldRenderer {
                 cam_size,
             );
             queue.write_buffer(&link_gpu.body_ubuf, 0, bytemuck::bytes_of(&body_u));
+
+            if ld.carrying_bomb || ld.carrying_tile.is_some() {
+                let (fdx, fdy) = match ld.facing {
+                    Facing::Up => (0.0f32, -10.0f32),
+                    Facing::Right => (10.0, 0.0),
+                    Facing::Down => (0.0, 10.0),
+                    Facing::Left => (-10.0, 0.0),
+                };
+                let t = if ld.lift_timer > 0 {
+                    (11.0 - f32::from(ld.lift_timer.min(11))) / 11.0
+                } else {
+                    1.0
+                };
+                let ox = fdx * (1.0 - t);
+                let oy = fdy * (1.0 - t) - 14.0 * t;
+                let (cw, ch) = if ld.carrying_bomb {
+                    let bidx = usize::from(ld.carrying_bomb_flash)
+                        .min(link_gpu.item_fx.bomb.len().saturating_sub(1));
+                    link_gpu
+                        .item_fx
+                        .bomb
+                        .get(bidx)
+                        .map_or((8.0, 16.0), |f| (f.width, f.height))
+                } else {
+                    (16.0, 16.0)
+                };
+                let carry_u = QuadUniforms {
+                    cam_min: [view_rect.min_x, view_rect.min_y],
+                    cam_size,
+                    room_origin: [ld.x + ox - cw * 0.5, ld.y - ld.z + oy - ch * 0.5],
+                    room_size: [cw, ch],
+                    tint: [1.0, 1.0, 1.0, 1.0],
+                };
+                queue.write_buffer(&link_gpu.carry_ubuf, 0, bytemuck::bytes_of(&carry_u));
+            }
 
             if let Some(sv) = sword_vis {
                 let sword_u = QuadUniforms {
@@ -1592,6 +1912,39 @@ impl WorldRenderer {
                 }
             }
 
+            // 3b. Draw Track C1 item entities (Bombs, Explosions, Thrown tiles, Seed effects) & shadows
+            if !ready_item_fx.is_empty() || !item_shadow_quads.is_empty() {
+                if let Some(link_gpu) = self.link_sprites.get(&rom.game_id()) {
+                    pass.set_pipeline(&self.alpha_pipeline);
+                    for &s_quad_idx in &item_shadow_quads {
+                        pass.set_bind_group(0, &self.entity_quad_pool[s_quad_idx].1, &[]);
+                        pass.set_bind_group(1, &link_gpu.shadow_bg, &[]);
+                        pass.draw(0..6, 0..1);
+                    }
+                    for fx in &ready_item_fx {
+                        let quad_idx = fx.quad_idx;
+                        let rom_id = fx.rom_id;
+                        let subid = fx.subid;
+                        let state = fx.state;
+                        let timer = fx.timer;
+                        let tile_key = fx.tile_key;
+                        let bg_opt = if rom_id == 0xE2 {
+                            tile_key.and_then(|sk| self.carried_tile_cache.get(&sk).map(|(_, b)| b))
+                        } else if rom_id == 0xE4 && state == 1 && timer <= 60 && (timer & 2) != 0 {
+                            None
+                        } else {
+                            select_item_fx_frame(&link_gpu.item_fx, rom_id, subid, state, timer)
+                                .map(|f| &f.bg)
+                        };
+                        if let Some(bg) = bg_opt {
+                            pass.set_bind_group(0, &self.entity_quad_pool[quad_idx].1, &[]);
+                            pass.set_bind_group(1, bg, &[]);
+                            pass.draw(0..6, 0..1);
+                        }
+                    }
+                }
+            }
+
             // 4. Draw Link + Ground Shadow / Wading Ripples + Wooden Sword sprite
             if let (Some(ld), Some(link_gpu)) = (link_draw, self.link_sprites.get(&rom.game_id())) {
                 pass.set_pipeline(&self.alpha_pipeline);
@@ -1615,6 +1968,22 @@ impl WorldRenderer {
                 pass.set_bind_group(0, &link_gpu.body_ubg, &[]);
                 pass.set_bind_group(1, body_tex_bg, &[]);
                 pass.draw(0..6, 0..1);
+
+                if ld.carrying_bomb {
+                    let bidx = usize::from(ld.carrying_bomb_flash)
+                        .min(link_gpu.item_fx.bomb.len().saturating_sub(1));
+                    if let Some(frame) = link_gpu.item_fx.bomb.get(bidx) {
+                        pass.set_bind_group(0, &link_gpu.carry_ubg, &[]);
+                        pass.set_bind_group(1, &frame.bg, &[]);
+                        pass.draw(0..6, 0..1);
+                    }
+                } else if let Some(skey) = carried_tile_skey {
+                    if let Some((_, bg)) = self.carried_tile_cache.get(&skey) {
+                        pass.set_bind_group(0, &link_gpu.carry_ubg, &[]);
+                        pass.set_bind_group(1, bg, &[]);
+                        pass.draw(0..6, 0..1);
+                    }
+                }
 
                 if (ld.wading || ld.in_tall_grass)
                     && ld.z <= 0.5
@@ -1898,11 +2267,109 @@ fn select_link_body_bg(
     match sword_vis {
         Some(sv) if sv.use_windup_pose => &pal.swing_windup_bgs[dir_idx],
         Some(_) => &pal.swing_bgs[dir_idx],
-        None if ld.z > 0.5 => &pal.jump_bgs[dir_idx][ld.jump_frame.min(2)],
+        None if ld.lift_timer > 4 => &pal.pull_b_bgs[dir_idx],
+        None if ld.lift_timer > 0 => &pal.pull_a_bgs[dir_idx],
+        None if ld.throw_timer > 0 => &pal.swing_bgs[dir_idx], // `06:5CC8` Anim 0x16 (`0xB0..0xB3`)
+        None if ld.item_use_timer > 0 => &pal.swing_bgs[dir_idx],
+        None if ld.carrying_tile.is_some() || ld.carrying_bomb => {
+            &pal.carry_bgs[dir_idx][ld.walk_step & 1]
+        }
+        None if ld.grab_timer > 2 => &pal.pull_b_bgs[dir_idx],
+        None if ld.grab_timer > 0 => &pal.grab_bgs[dir_idx],
+        None if ld.jump_frame.is_some() && ld.z > 0.5 => {
+            &pal.jump_bgs[dir_idx][ld.jump_frame.unwrap_or(0).min(2)]
+        }
         None if ld.pushing => &pal.push_bgs[dir_idx][ld.walk_step & 1],
         None if ld.shield_active => &pal.shield_walk_bgs[dir_idx][ld.walk_step & 1],
         None if ld.has_shield => &pal.shield_passive_bgs[dir_idx][ld.walk_step & 1],
         None => &pal.walk_bgs[dir_idx][ld.walk_step & 1],
+    }
+}
+
+fn select_item_fx_frame(
+    fx: &ItemEffectGpuSprites,
+    rom_id: u8,
+    subid: u8,
+    state: u8,
+    timer: u16,
+) -> Option<&ItemEffectGpuFrame> {
+    match rom_id {
+        0xE0 => {
+            // Bomb fuse (`07:6515`): 80 ticks steady frame 0, then 40 ticks alternating 4-tick flash.
+            let idx = if timer > 40 {
+                0
+            } else {
+                ((timer / 4) as usize) % fx.bomb.len().max(1)
+            };
+            fx.bomb.get(idx)
+        }
+        0xE1 => {
+            // Bomb explosion (`07:6536`): 34 ticks across 6 stages (4+4+3+7+8+8).
+            let elapsed = 34u16.saturating_sub(timer);
+            let idx = match elapsed {
+                0..=3 => 0,
+                4..=7 => 1,
+                8..=10 => 2,
+                11..=17 => 3,
+                18..=25 => 4,
+                _ => 5,
+            };
+            fx.explosion.get(idx.min(fx.explosion.len().saturating_sub(1)))
+        }
+        0xE3 => {
+            if state == 0 {
+                return fx.seed_pods.first();
+            }
+            // Ember Seed burst (`07:65B6`): spark (2t) -> medium (2t) -> 2-tick flickering flame loop.
+            let elapsed = 58u16.saturating_sub(timer);
+            let idx = match elapsed {
+                0..=1 => 0,
+                2..=3 => 2.min(fx.ember_flame.len().saturating_sub(1)),
+                _ => {
+                    let base = 3.min(fx.ember_flame.len().saturating_sub(1));
+                    let loop_len = fx.ember_flame.len().saturating_sub(base).max(1);
+                    base + (((elapsed / 2) as usize) % loop_len)
+                }
+            };
+            fx.ember_flame.get(idx)
+        }
+        0xE4 => {
+            if state == 0 {
+                return fx.seed_pods.get(1);
+            }
+            fx.scent_seed
+                .get(((timer / 8) as usize) % fx.scent_seed.len().max(1))
+        }
+        0xE5 => {
+            if state == 0 {
+                return fx.seed_pods.get(3);
+            }
+            // Gale Seed tornado (`07:65DE` + `07:4F23` palette cycle every 4 ticks).
+            let elapsed = 50u16.saturating_sub(timer);
+            let pal_idx = ((elapsed / 4) as usize) & 3;
+            let seq = &fx.gale_wind_palettes[pal_idx];
+            let idx = 1 + (((elapsed / 3) as usize) % seq.len().saturating_sub(1).max(1));
+            seq.get(idx.min(seq.len().saturating_sub(1)))
+        }
+        0xE6 => {
+            let elapsed = 14u16.saturating_sub(timer) as usize;
+            fx.pegasus_dust
+                .get((elapsed / 2).min(fx.pegasus_dust.len().saturating_sub(1)))
+        }
+        0xE7 => {
+            if state == 0 {
+                return fx.seed_pods.get(4);
+            }
+            let seq = if subid == 1 {
+                &fx.pegasus_burst
+            } else {
+                &fx.mystery_seed
+            };
+            let elapsed = 10u16.saturating_sub(timer) as usize;
+            let idx = (1 + (elapsed / 3)).min(seq.len().saturating_sub(1));
+            seq.get(idx)
+        }
+        _ => None,
     }
 }
 

@@ -76,7 +76,8 @@ struct HudGpuKit {
     digits: [TextureHandle; 10],
     rupee: TextureHandle,
     key: TextureHandle,
-    items: [TextureHandle; 4],
+    equip_icons: HashMap<oracle_sim::EquipmentItem, TextureHandle>,
+    seed_icons: [TextureHandle; 5],
     minimap_main: TextureHandle,
     minimap_alt: TextureHandle,
     minimap_cols: u8,
@@ -99,8 +100,21 @@ impl HudGpuKit {
         let digits = std::array::from_fn(|i| upload(format!("{tag}_digit_{i}"), 8, 8, &hud.digits[i]));
         let rupee = upload(format!("{tag}_rupee"), 8, 8, &hud.rupee_icon);
         let key = upload(format!("{tag}_key"), 8, 8, &hud.key_icon);
-        let items =
-            std::array::from_fn(|i| upload(format!("{tag}_item_{i}"), 16, 16, &hud.item_icons[i]));
+
+        let mut equip_icons = HashMap::new();
+        for item in oracle_sim::EquipmentItem::ALL {
+            let tid = item.treasure_id(rom.game_id());
+            let rgba = oracle_rom::ui_assets::decode_inventory_item_icon_16x16(rom, tid)
+                .or_else(|| oracle_rom::ui_assets::decode_treasure_icon_16x16(rom, tid, 0x00))
+                .unwrap_or(hud.item_icons[0]);
+            equip_icons.insert(item, upload(format!("{tag}_equip_{tid:02x}"), 16, 16, &rgba));
+        }
+        let seed_icons = std::array::from_fn(|i| {
+            let rgba = oracle_rom::ui_assets::decode_seed_hud_icon_16x16(rom, 0x20 + i as u8)
+                .unwrap_or(hud.item_icons[3]);
+            upload(format!("{tag}_seed_{i}"), 16, 16, &rgba)
+        });
+
         let minimap_main = upload(
             format!("{tag}_minimap_0"),
             map0.width as usize,
@@ -119,7 +133,8 @@ impl HudGpuKit {
             digits,
             rupee,
             key,
-            items,
+            equip_icons,
+            seed_icons,
             minimap_main,
             minimap_alt,
             minimap_cols: map0.cols,
@@ -1207,6 +1222,16 @@ impl OracleApp {
                 } else {
                     None
                 },
+                grab_timer: self.link.grab_timer,
+                lift_timer: self.link.lift_timer,
+                throw_timer: self.link.throw_timer,
+                item_use_timer: self.link.item_use_timer,
+                carrying_tile: self.link.carrying.filter(|c| !c.is_bomb).map(|c| c.tile_id),
+                carrying_bomb: self.link.carrying.is_some_and(|c| c.is_bomb),
+                carrying_bomb_flash: self.link.carrying.is_some_and(|c| {
+                    c.is_bomb && c.bomb_fuse_remaining <= 40 && (c.bomb_fuse_remaining & 4) != 0
+                }),
+                pegasus_active: self.link.pegasus_timer > 0,
             })
         } else {
             None
@@ -1228,8 +1253,10 @@ impl OracleApp {
                     kind: EntityKind::Interaction,
                     rom_id: 0x60,
                     subid: gfx_id,
+                    var03: 0,
                     state: 0,
                     anim_frame: 0,
+                    timer: 0,
                     facing: Facing::Down,
                     x: ix,
                     y: iy,
@@ -1371,8 +1398,10 @@ impl OracleApp {
                         kind: EntityKind::Interaction,
                         rom_id: 0x60,
                         subid: gfx_id,
+                        var03: 0,
                         state: 0,
                         anim_frame: 0,
+                        timer: 0,
                         facing: Facing::Down,
                         x: ix,
                         y: iy,
@@ -1414,6 +1443,16 @@ impl OracleApp {
                     } else {
                         None
                     },
+                    grab_timer: cave.link.grab_timer,
+                    lift_timer: cave.link.lift_timer,
+                    throw_timer: cave.link.throw_timer,
+                    item_use_timer: cave.link.item_use_timer,
+                    carrying_tile: cave.link.carrying.filter(|c| !c.is_bomb).map(|c| c.tile_id),
+                    carrying_bomb: cave.link.carrying.is_some_and(|c| c.is_bomb),
+                    carrying_bomb_flash: cave.link.carrying.is_some_and(|c| {
+                        c.is_bomb && c.bomb_fuse_remaining <= 40 && (c.bomb_fuse_remaining & 4) != 0
+                    }),
+                    pegasus_active: cave.link.pegasus_timer > 0,
                 },
                 &cave_entity_draws,
                 animate_ticks,
@@ -1708,8 +1747,45 @@ impl OracleApp {
                             slot_stroke,
                             StrokeKind::Inside,
                         );
+                        let equipped_item = if i == 0 {
+                            active_link.inventory.slot_a
+                        } else {
+                            active_link.inventory.slot_b
+                        };
                         let icon_r = Rect::from_center_size(sr.center(), egui::vec2(36.0, 36.0));
-                        painter.image(kit.items[i].id(), icon_r, uv_full, Color32::WHITE);
+                        if let Some(eq_item) = equipped_item {
+                            let tex_opt = if eq_item == oracle_sim::EquipmentItem::SeedSatchel {
+                                Some(&kit.seed_icons[active_link.inventory.selected_seed.index()])
+                            } else {
+                                kit.equip_icons.get(&eq_item)
+                            };
+                            if let Some(tex) = tex_opt {
+                                painter.image(tex.id(), icon_r, uv_full, Color32::WHITE);
+                            }
+                            let ammo_opt = match eq_item {
+                                oracle_sim::EquipmentItem::Bombs => Some(active_link.inventory.bombs),
+                                oracle_sim::EquipmentItem::SeedSatchel => {
+                                    Some(active_link.inventory.selected_seed_count())
+                                }
+                                _ => None,
+                            };
+                            if let Some(ammo) = ammo_opt {
+                                let c = ammo.min(99) as usize;
+                                let d0 = c / 10;
+                                let d1 = c % 10;
+                                let d_sz = egui::vec2(12.0, 12.0);
+                                let d0_r = Rect::from_min_size(
+                                    Pos2::new(sr.right() - 25.0, sr.bottom() - 14.0),
+                                    d_sz,
+                                );
+                                let d1_r = Rect::from_min_size(
+                                    Pos2::new(sr.right() - 13.0, sr.bottom() - 14.0),
+                                    d_sz,
+                                );
+                                painter.image(kit.digits[d0].id(), d0_r, uv_full, Color32::WHITE);
+                                painter.image(kit.digits[d1].id(), d1_r, uv_full, Color32::WHITE);
+                            }
+                        }
                         painter.text(
                             Pos2::new(sr.left() + 3.0, sr.top() + 2.0),
                             Align2::LEFT_TOP,
@@ -2025,6 +2101,19 @@ impl OracleApp {
                                 pending_sandbox = Some(None);
                             }
                         });
+                        if ui.button("Grant Track C1 Items & Ammo").clicked() {
+                            use oracle_sim::EquipmentItem;
+                            for item in [
+                                EquipmentItem::Bombs,
+                                EquipmentItem::PowerBracelet,
+                                EquipmentItem::SeedSatchel,
+                                EquipmentItem::RocsFeather,
+                            ] {
+                                self.link.inventory.grant_item(item, self.active_game);
+                            }
+                            self.link.inventory.bombs = 20;
+                            self.link.inventory.seeds = [20; 5];
+                        }
 
                         ui.separator();
                         let cur_room_idx = self.link.current_room(region).to_room_index();
@@ -2359,6 +2448,9 @@ impl ApplicationHandler for OracleApp {
                                             KeyCode::KeyX | KeyCode::KeyK => {
                                                 self.inventory_ui
                                                     .equip_selected_b(&mut active_link.inventory);
+                                            }
+                                            KeyCode::KeyC => {
+                                                active_link.inventory.cycle_selected_seed();
                                             }
                                             KeyCode::Tab
                                             | KeyCode::KeyQ

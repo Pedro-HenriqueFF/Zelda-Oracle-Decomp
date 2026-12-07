@@ -326,6 +326,39 @@ pub fn render_room_rgba(tileset: &LoadedTileset, layout: &RoomLayout) -> (u32, u
     (px_w as u32, px_h as u32, rgba)
 }
 
+/// Rasterizes a single `16×16` metatile as an OBJ-style sprite with GBC color index `0` keyed
+/// transparent (`[0, 0, 0, 0]`) for Power Bracelet carried & thrown rocks/pots/bushes.
+pub fn render_metatile_obj_rgba(tileset: &LoadedTileset, tile_id: u8) -> [u8; 16 * 16 * 4] {
+    let mut rgba = [0u8; 16 * 16 * 4];
+    let meta = &tileset.metatiles[usize::from(tile_id)];
+    for quad in 0..4 {
+        let qx = quad & 1;
+        let qy = quad >> 1;
+        let tile_idx = meta.tiles[quad];
+        let attr = meta.attrs[quad];
+        let pal_idx = usize::from(attr & 0x07);
+        let vram_bank = (attr >> 3) & 1;
+        let flip_x = (attr & 0x20) != 0;
+        let flip_y = (attr & 0x40) != 0;
+
+        let tile = tileset.vram.get_bg_tile(tile_idx, vram_bank);
+        let pal = &tileset.palettes.bg[pal_idx];
+        let base_x = qx * 8;
+        let base_y = qy * 8;
+        for y in 0..8 {
+            for x in 0..8 {
+                let ci = tile.pixel(x, y, flip_x, flip_y);
+                if ci == 0 {
+                    continue;
+                }
+                let dst = ((base_y + y) * 16 + base_x + x) * 4;
+                rgba[dst..dst + 4].copy_from_slice(&pal[ci]);
+            }
+        }
+    }
+    rgba
+}
+
 /// Renders an entire `16 x 16` room group (256 rooms) into one seamless RGBA image, isolating
 /// each room's tileset & palettes so adjacent rooms render side-by-side without GBC VRAM clashes.
 pub fn render_group_atlas_rgba(

@@ -63,6 +63,33 @@ pub struct LinkSprites {
     pub get_item_1hand: [u8; 16 * 16 * 4],
     /// Link 2-hand item hold-up pose (`Anim 0x0F`, `06:574B` S / `06:59C3` A -> `1A:4DE0`, `oam=04` mirrored).
     pub get_item_2hand: [u8; 16 * 16 * 4],
+    /// Power Bracelet grab poses (`06:5841` S: Up `1A:4800`, Right `1A:4840` H, Down `1A:4820`, Left `1A:4840`): `[dir_idx]`.
+    pub grab: [[u8; 16 * 16 * 4]; 4],
+    /// Power Bracelet pull/lift/throw frame A (`06:59A9` `0xD0..0xD3`: Up `1A:4A40`, Right `1A:4B80` H, Down `1A:4AC0`, Left `1A:4B80`).
+    pub pull_a: [[u8; 16 * 16 * 4]; 4],
+    /// Power Bracelet pull/lift/throw frame B (`06:59B5` `0xD4..0xD7`: Up `1A:4A80`, Right `1A:4BC0` H, Down `1A:4AE0`, Left `1A:4BC0`).
+    pub pull_b: [[u8; 16 * 16 * 4]; 4],
+    /// Power Bracelet carrying walk poses (`06:584D`/`06:58D1` S): `[dir_idx][walk_step]`.
+    pub carry: [[[u8; 16 * 16 * 4]; 2]; 4],
+}
+
+/// Authentic ROM-decoded animation sequences for Track C1 item entities (Bombs, Explosions,
+/// 5 Mystical Seeds, and Pegasus Dust) straight from `itemGfxTable` / `itemAnimationTable` /
+/// `itemOamDataTable` and `gfxHeaderComp[0x83]` VRAM Bank 1 (`07:4E4A` S / `07:4EA0` A).
+#[derive(Debug, Clone)]
+pub struct ItemEffectSprites {
+    pub bomb: Vec<crate::metasprites::DecodedSpriteFrame>,
+    pub explosion: Vec<crate::metasprites::DecodedSpriteFrame>,
+    /// Airborne 8x16 seed pods (`item 0x20..=0x24`, `gfx_id = 0x5C`, `anim 0` frame 0).
+    pub seed_pods: [crate::metasprites::DecodedSpriteFrame; 5],
+    pub ember_flame: Vec<crate::metasprites::DecodedSpriteFrame>,
+    pub scent_seed: Vec<crate::metasprites::DecodedSpriteFrame>,
+    pub gale_wind: Vec<crate::metasprites::DecodedSpriteFrame>,
+    /// Gale Seed tornado across OBJ palettes 0..=3 (`oamFlags = 0x08..=0x0B`) for `07:4F23` shimmer.
+    pub gale_wind_palettes: [Vec<crate::metasprites::DecodedSpriteFrame>; 4],
+    pub mystery_seed: Vec<crate::metasprites::DecodedSpriteFrame>,
+    pub pegasus_burst: Vec<crate::metasprites::DecodedSpriteFrame>,
+    pub pegasus_dust: Vec<crate::metasprites::DecodedSpriteFrame>,
 }
 
 /// Complete per-frame visual state for Link's authentic 17-tick Wooden Sword swing
@@ -240,6 +267,44 @@ impl LinkSprites {
         let get_item_1hand = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4DA0), &link_pal, false)?;
         let get_item_2hand = decode_8x16_mirrored(rom, BankAddr::new(0x1A, 0x4DE0), &link_pal)?;
 
+        // Verified exact Bank 06 (`06:5841` S) Power Bracelet grab poses (identical in both ROMs):
+        //   Up: 1A:4800 (`oam=04` 8x16 H-mirrored), Right: 1A:4840 (`oam=01` H-flip),
+        //   Down: 1A:4820 (`oam=04` 8x16 H-mirrored), Left: 1A:4840 (`oam=00`).
+        let grab_up = decode_8x16_mirrored(rom, BankAddr::new(0x1A, 0x4800), &link_pal)?;
+        let grab_right = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4840), &link_pal, true)?;
+        let grab_down = decode_8x16_mirrored(rom, BankAddr::new(0x1A, 0x4820), &link_pal)?;
+        let grab_left = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4840), &link_pal, false)?;
+
+        // Verified exact Bank 06 (`06:59A9..06:59C0` S) Power Bracelet pull/lift/throw poses:
+        //   pull_a (`0xD0..0xD3`): Up 1A:4A40, Right 1A:4B80 H, Down 1A:4AC0 mirr, Left 1A:4B80
+        //   pull_b (`0xD4..0xD7`): Up 1A:4A80 mirr, Right 1A:4BC0 H, Down 1A:4AE0 mirr, Left 1A:4BC0
+        let pull_a = [
+            decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4A40), &link_pal, false)?,
+            decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4B80), &link_pal, true)?,
+            decode_8x16_mirrored(rom, BankAddr::new(0x1A, 0x4AC0), &link_pal)?,
+            decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4B80), &link_pal, false)?,
+        ];
+        let pull_b = [
+            decode_8x16_mirrored(rom, BankAddr::new(0x1A, 0x4A80), &link_pal)?,
+            decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4BC0), &link_pal, true)?,
+            decode_8x16_mirrored(rom, BankAddr::new(0x1A, 0x4AE0), &link_pal)?,
+            decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4BC0), &link_pal, false)?,
+        ];
+
+        // Verified exact Bank 06 (`06:584D` step 0 / `06:58D1` step 1) Power Bracelet carrying walk:
+        //   Up:    1A:4040 (`oam=00`), H-flip (`oam=01`)
+        //   Right: 1A:41C0 H (`oam=01`), 1A:5140 H (`oam=01`)
+        //   Down:  1A:4180 (`oam=00`), H-flip (`oam=01`)
+        //   Left:  1A:41C0 (`oam=00`), 1A:5140 (`oam=00`)
+        let carry_up_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4040), &link_pal, false)?;
+        let carry_up_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4040), &link_pal, true)?;
+        let carry_right_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x41C0), &link_pal, true)?;
+        let carry_right_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x5140), &link_pal, true)?;
+        let carry_down_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4180), &link_pal, false)?;
+        let carry_down_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x4180), &link_pal, true)?;
+        let carry_left_a = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x41C0), &link_pal, false)?;
+        let carry_left_b = decode_16x16_obj(rom, BankAddr::new(0x1A, 0x5140), &link_pal, false)?;
+
         Ok(Self {
             walk: [
                 [up_a, up_b],
@@ -282,6 +347,15 @@ impl LinkSprites {
             ],
             get_item_1hand,
             get_item_2hand,
+            grab: [grab_up, grab_right, grab_down, grab_left],
+            pull_a,
+            pull_b,
+            carry: [
+                [carry_up_a, carry_up_b],
+                [carry_right_a, carry_right_b],
+                [carry_down_a, carry_down_b],
+                [carry_left_a, carry_left_b],
+            ],
         })
     }
 
@@ -369,6 +443,72 @@ impl LinkSprites {
     /// need the sword blade index and position offset.
     pub fn sword_swing_frame(facing: Facing, sword_timer: u8) -> Option<(usize, f32, f32)> {
         Self::sword_swing_visual(facing, sword_timer).map(|v| (v.blade_idx, v.sword_dx, v.sword_dy))
+    }
+}
+
+impl ItemEffectSprites {
+    /// Decodes all Track C1 item effect animation sequences directly from Bank `3F` `itemGfxTable`,
+    /// Bank `07` `itemAnimationTable`, Bank `07` `itemOamDataTable`, `07:543C` (explosion `tile_base = 0x0C`),
+    /// and `07:4E4A` S / `07:4EA0` A (seed burst `gfxHeaderComp[0x83]` VRAM Bank 1 table) in both ROMs.
+    pub fn load_from_rom(rom: &OracleRom) -> Result<Self, RomError> {
+        use crate::metasprites::{decode_item_sprite_sequence, decode_item_sprite_sequence_raw};
+        let bomb = decode_item_sprite_sequence(rom, 0x03, 0, None)?.frames;
+        // Bomb explosion (`07:543C` S / `07:559F` A): `gfxHeaderComp[0x83]` VRAM Bank 1, `tile_base = 0x0C`, `oamFlags = 0x0A` (`OBJ[2]`).
+        let explosion = decode_item_sprite_sequence_raw(rom, 0x03, 1, 0x00, 0x0C, 0x0A)?.frames;
+
+        // Airborne seed pods (`itemGfxTable[0x20..=0x24]`, `gfx_id = 0x5C`, `anim 0` frame 0).
+        let pod_0 = decode_item_sprite_sequence(rom, 0x20, 0, None)?
+            .frames
+            .into_iter()
+            .next()
+            .ok_or_else(|| RomError::InvalidFormat("empty ember seed pod".into()))?;
+        let pod_1 = decode_item_sprite_sequence(rom, 0x21, 0, None)?
+            .frames
+            .into_iter()
+            .next()
+            .ok_or_else(|| RomError::InvalidFormat("empty scent seed pod".into()))?;
+        let pod_2 = decode_item_sprite_sequence(rom, 0x22, 0, None)?
+            .frames
+            .into_iter()
+            .next()
+            .ok_or_else(|| RomError::InvalidFormat("empty pegasus seed pod".into()))?;
+        let pod_3 = decode_item_sprite_sequence(rom, 0x23, 0, None)?
+            .frames
+            .into_iter()
+            .next()
+            .ok_or_else(|| RomError::InvalidFormat("empty gale seed pod".into()))?;
+        let pod_4 = decode_item_sprite_sequence(rom, 0x24, 0, None)?
+            .frames
+            .into_iter()
+            .next()
+            .ok_or_else(|| RomError::InvalidFormat("empty mystery seed pod".into()))?;
+
+        // Ground bursts (`07:4E4A` S / `07:4EA0` A in `gfxHeaderComp[0x83]` VRAM Bank 1):
+        let ember_flame = decode_item_sprite_sequence_raw(rom, 0x20, 0, 0x00, 0x06, 0x0A)?.frames;
+        let scent_seed = decode_item_sprite_sequence_raw(rom, 0x21, 1, 0x00, 0x3C, 0x0B)?.frames;
+        let gale_wind = decode_item_sprite_sequence_raw(rom, 0x23, 0, 0x00, 0x28, 0x09)?.frames;
+        let gale_wind_palettes = [
+            decode_item_sprite_sequence_raw(rom, 0x23, 0, 0x00, 0x28, 0x08)?.frames,
+            gale_wind.clone(),
+            decode_item_sprite_sequence_raw(rom, 0x23, 0, 0x00, 0x28, 0x0A)?.frames,
+            decode_item_sprite_sequence_raw(rom, 0x23, 0, 0x00, 0x28, 0x0B)?.frames,
+        ];
+        let mystery_seed = decode_item_sprite_sequence_raw(rom, 0x24, 0, 0x00, 0x18, 0x08)?.frames;
+        let pegasus_burst = decode_item_sprite_sequence_raw(rom, 0x22, 0, 0x00, 0x18, 0x09)?.frames;
+        let pegasus_dust = decode_item_sprite_sequence(rom, 0x1A, 0, None)?.frames;
+
+        Ok(Self {
+            bomb,
+            explosion,
+            seed_pods: [pod_0, pod_1, pod_2, pod_3, pod_4],
+            ember_flame,
+            scent_seed,
+            gale_wind,
+            gale_wind_palettes,
+            mystery_seed,
+            pegasus_burst,
+            pegasus_dust,
+        })
     }
 }
 

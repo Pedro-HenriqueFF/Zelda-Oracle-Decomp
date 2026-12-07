@@ -25,7 +25,7 @@ use crate::script_vm::{
     resolve_shop_purchase, step_entity_script, PendingShopPurchase, ScriptHostContext, ScriptState,
 };
 use crate::tile_world::{DefaultSimProvider, SimDataProvider, TileWorld};
-use crate::{CollisionWorld, LinkState, PlayerInput, WorldPos};
+use crate::{CollisionWorld, EquipmentItem, Hitbox, LinkState, PlayerInput, WorldPos};
 
 /// Read-only provider supplying parsed `RoomObjectList` data for rooms entering the active window.
 /// Decouples `oracle-sim` from ROM file I/O and GPU caches so tests can run completely headless.
@@ -84,6 +84,8 @@ pub struct WorldSim {
     pub script_text_active: bool,
     pub script_selected_option: u8,
     script_rng: u64,
+    /// World position of an active Scent Seed (`0x21`) attracting nearby enemies.
+    pub scent_seed_pos: Option<WorldPos>,
     pub registry: BehaviorRegistry,
 }
 
@@ -112,6 +114,7 @@ impl WorldSim {
             script_text_active: false,
             script_selected_option: 0,
             script_rng: splitmix_seed(0x5C81_B202),
+            scent_seed_pos: None,
             registry,
         }
     }
@@ -133,6 +136,7 @@ impl WorldSim {
         self.script_input_locked = false;
         self.script_text_active = false;
         self.script_selected_option = 0;
+        self.scent_seed_pos = None;
     }
 
     /// Returns the number of live entities currently running an Oracle Script.
@@ -632,8 +636,10 @@ impl WorldSim {
         self.tick = self.tick.wrapping_add(1);
 
         let prev_action_a = link.prev_action_a;
+        let prev_action_b = link.prev_action_b;
         let action_a_pressed = input.action_a && !prev_action_a;
-        link.prev_action_a = input.action_a;
+        let action_b_pressed = input.action_b && !prev_action_b;
+        let was_feather_jumping = link.rocs_feather_jump;
 
         // Check if rising A-press is interacting with a Chest (`0xF1`), Signpost (`0xF2`),
         // scripted NPC, Shopkeeper (`0x46`), or Shop Item (`0x47`) BEFORE stepping Link so he
@@ -650,6 +656,7 @@ impl WorldSim {
             && link.pit_fall_timer == 0
             && link.drown_timer == 0
             && link.item_hold_timer == 0
+            && link.carrying.is_none()
         {
             let (pdx, pdy) = facing_tile_probe(link.facing);
             if let Some(npc_id) = self.find_talkable_npc_in_front(link) {
@@ -673,6 +680,9 @@ impl WorldSim {
 
         let mut emitted: Vec<SimEvent> = Vec::new();
         let active_game = region.game();
+        if !was_feather_jumping && link.rocs_feather_jump {
+            emitted.push(SimEvent::PlaySfx(0x53));
+        }
 
         // 1-pre. Trigger live NPC dialogue / script / shop interaction if A was pressed facing an NPC.
         if let Some(npc_id) = talk_target {
@@ -978,18 +988,6 @@ impl WorldSim {
                 if self.cut_tiles_this_swing.contains(&(room, col, row)) {
                     continue;
                 }
-                // Unlit torch/brazier (`0x08` -> `0x09` lit) ignites on strike/interaction (dungeons/indoors only).
-                if tile_id == 0x08 && !region.is_outdoor_overworld() {
-                    self.cut_tiles_this_swing.insert((room, col, row));
-                    emitted.push(SimEvent::ReplaceTile {
-                        room,
-                        col,
-                        row,
-                        new_tile_id: 0x09,
-                    });
-                    emitted.push(SimEvent::PlaySfx(0x74));
-                    continue;
-                }
                 let Some(rule) = data.breakable_tile(col_group, tile_id) else {
                     continue;
                 };
@@ -1049,6 +1047,23 @@ impl WorldSim {
             }
         }
 
+        // 2b. Track C1 Equipped Items: Bombs, Power Bracelet (grab/carry/throw), Seed Satchel (5 seeds).
+        if !self.script_input_locked {
+            self.step_equipped_items(
+                link,
+                input,
+                action_a_pressed,
+                action_b_pressed,
+                region,
+                world,
+                data,
+                &mut emitted,
+            );
+        }
+
+        // 2c. Step Track C1 runtime item entities (Bombs, Explosions, Thrown tiles, Seed effects).
+        self.step_item_entities(link, region, world, data, &mut emitted);
+
         // 3. Step all live entities across the active widescreen window.
         {
             let ctx = SimContext {
@@ -1060,6 +1075,11 @@ impl WorldSim {
             };
             for entity in &mut self.entities {
                 if !entity.alive {
+                    continue;
+                }
+                if matches!(entity.kind, EntityKind::Projectile | EntityKind::Particle)
+                    && (0xE0..=0xE7).contains(&entity.rom_id)
+                {
                     continue;
                 }
                 entity.prev_pos = entity.pos;
@@ -1225,7 +1245,840 @@ impl WorldSim {
         // 7. Reap dead entities.
         self.entities.retain(|e| e.alive);
 
+        // Flush any SpawnEntity events from step 2b/2c/4 before exiting, and clean dead entities.
+        // (Step 6 already drains `emitted` into `self.entities`!)
         host_events
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step_equipped_items(
+        &mut self,
+        link: &mut LinkState,
+        input: PlayerInput,
+        action_a_pressed: bool,
+        action_b_pressed: bool,
+        region: WorldRegion,
+        world: &impl TileWorld,
+        data: &dyn SimDataProvider,
+        emitted: &mut Vec<SimEvent>,
+    ) {
+        if link.death_timer > 0
+            || link.pit_fall_timer > 0
+            || link.drown_timer > 0
+            || link.item_hold_timer > 0
+        {
+            link.grab_timer = 0;
+            return;
+        }
+
+        let active_game = region.game();
+        let (dx, dy) = match link.facing {
+            Facing::Up => (0i32, -1i32),
+            Facing::Right => (1, 0),
+            Facing::Down => (0, 1),
+            Facing::Left => (-1, 0),
+        };
+
+        // Pegasus Seed dust puffs (`06:4DA0`).
+        if link.pegasus_timer > 0 && link.moving && self.tick.is_multiple_of(8) {
+            self.spawn_item_entity(
+                EntityKind::Particle,
+                active_game,
+                crate::entity::ITEM_ENT_PEGASUS_DUST,
+                0,
+                0,
+                link.current_room(region),
+                link.pos,
+                link.facing,
+                0,
+                0,
+                0,
+                14,
+            );
+        }
+
+        let slot_a = link.inventory.slot_a;
+        let slot_b = link.inventory.slot_b;
+        let is_slot_held = |item: EquipmentItem| -> bool {
+            (slot_a == Some(item) && input.action_a) || (slot_b == Some(item) && input.action_b)
+        };
+        let is_slot_pressed = |item: EquipmentItem| -> bool {
+            (slot_a == Some(item) && action_a_pressed) || (slot_b == Some(item) && action_b_pressed)
+        };
+
+        // Carrying state (Power Bracelet pot/bush/rock or lit Bomb).
+        if let Some(mut carried) = link.carrying {
+            if carried.is_bomb {
+                if carried.bomb_fuse_remaining <= 1 {
+                    link.carrying = None;
+                    self.spawn_item_entity(
+                        EntityKind::Projectile,
+                        active_game,
+                        crate::entity::ITEM_ENT_EXPLOSION,
+                        0,
+                        0,
+                        link.current_room(region),
+                        link.pos,
+                        link.facing,
+                        0,
+                        0,
+                        0,
+                        u16::from(crate::BOMB_EXPLOSION_TICKS),
+                    );
+                    emitted.push(SimEvent::PlaySfx(0x6F));
+                    return;
+                }
+                carried.bomb_fuse_remaining -= 1;
+                link.carrying = Some(carried);
+            }
+
+            if action_a_pressed || action_b_pressed {
+                link.carrying = None;
+                link.lift_timer = 0;
+                link.throw_timer = 8; // Exact Bank 06 Anim 0x16 (`06:5CC8`: 8 ticks of 0xB0..0xB3)
+                let (vx, vy) = (dx * 384, dy * 384);
+                let spawn_pos =
+                    WorldPos::from_pixels(link.pos.pixel_x() + dx * 6, link.pos.pixel_y() + dy * 6);
+                if carried.is_bomb {
+                    let id = self.spawn_item_entity(
+                        EntityKind::Projectile,
+                        active_game,
+                        crate::entity::ITEM_ENT_BOMB,
+                        0,
+                        0,
+                        link.current_room(region),
+                        spawn_pos,
+                        link.facing,
+                        vx,
+                        vy,
+                        14 << 8,
+                        u16::from(carried.bomb_fuse_remaining.max(1)),
+                    );
+                    if let Some(ent) = self.entities.iter_mut().find(|e| e.id == id) {
+                        ent.vel_z = 240; // `07:6258` Row 0: `-0xFF10` subpx/t upward
+                        ent.custom[0] = 1; // thrown
+                    }
+                } else {
+                    let id = self.spawn_item_entity(
+                        EntityKind::Projectile,
+                        active_game,
+                        crate::entity::ITEM_ENT_THROWN_TILE,
+                        0,
+                        carried.tile_id,
+                        link.current_room(region),
+                        spawn_pos,
+                        link.facing,
+                        vx,
+                        vy,
+                        14 << 8,
+                        120,
+                    );
+                    if let Some(ent) = self.entities.iter_mut().find(|e| e.id == id) {
+                        ent.custom = [
+                            i32::from(carried.drop_category),
+                            carried.particle_interaction_id.map_or(-1, i32::from),
+                            i32::from(carried.particle_subid),
+                            0,
+                        ];
+                    }
+                }
+                emitted.push(SimEvent::PlaySfx(0x51)); // `06:50C7`
+            }
+            return;
+        }
+
+        // Power Bracelet (`0x16`): lift adjacent Bomb or liftable tile (`POWER_BRACELET_WEAPON_MASK`).
+        if is_slot_held(EquipmentItem::PowerBracelet) && link.sword_timer == 0 && link.z_subpx == 0 {
+            let probe_x = link.pos.pixel_x() + dx * 10;
+            let probe_y = link.pos.pixel_y() + dy * 10;
+            if let Some(bomb_idx) = self.entities.iter().position(|e| {
+                e.alive
+                    && e.kind == EntityKind::Projectile
+                    && e.rom_id == crate::entity::ITEM_ENT_BOMB
+                    && (e.pos.pixel_x() - probe_x).abs() <= 12
+                    && (e.pos.pixel_y() - probe_y).abs() <= 12
+            }) {
+                let fuse = self.entities[bomb_idx].timer.min(255) as u8;
+                self.entities[bomb_idx].alive = false;
+                link.grab_timer = 0;
+                link.lift_timer = 11;
+                link.carrying = Some(crate::CarriedObject {
+                    tile_id: 0,
+                    replacement_tile_id: 0,
+                    drop_category: 0,
+                    particle_interaction_id: None,
+                    particle_subid: 0,
+                    is_bomb: true,
+                    bomb_fuse_remaining: fuse,
+                });
+                emitted.push(SimEvent::PlaySfx(0x52));
+                return;
+            }
+
+            if let Some((room, col, row, tid)) = world.tile_at_world_px(probe_x, probe_y) {
+                if let Some(rule) = data.breakable_tile(world.collision_group(), tid) {
+                    if (rule.weapon_mask & oracle_rom::tiles_breakable::POWER_BRACELET_WEAPON_MASK)
+                        != 0
+                    {
+                        link.grab_timer = link.grab_timer.saturating_add(1);
+                        if link.grab_timer >= crate::BRACELET_GRAB_TICKS {
+                            link.grab_timer = 0;
+                            link.lift_timer = 11;
+                            emitted.push(SimEvent::ReplaceTile {
+                                room,
+                                col,
+                                row,
+                                new_tile_id: rule.replacement_tile_id,
+                            });
+                            link.carrying = Some(crate::CarriedObject {
+                                tile_id: tid,
+                                replacement_tile_id: rule.replacement_tile_id,
+                                drop_category: rule.drop_category,
+                                particle_interaction_id: rule.particle_interaction_id,
+                                particle_subid: rule.particle_subid,
+                                is_bomb: false,
+                                bomb_fuse_remaining: 0,
+                            });
+                            emitted.push(SimEvent::PlaySfx(0x52));
+                        }
+                        return;
+                    }
+                }
+            }
+            link.grab_timer = 0;
+        } else {
+            link.grab_timer = 0;
+        }
+
+        // Bombs (`0x03`): lift adjacent bomb or place new bomb (max 1 active).
+        if is_slot_pressed(EquipmentItem::Bombs) && link.sword_timer == 0 {
+            let probe_x = link.pos.pixel_x() + dx * 10;
+            let probe_y = link.pos.pixel_y() + dy * 10;
+            if let Some(bomb_idx) = self.entities.iter().position(|e| {
+                e.alive
+                    && e.kind == EntityKind::Projectile
+                    && e.rom_id == crate::entity::ITEM_ENT_BOMB
+                    && (e.pos.pixel_x() - probe_x).abs() <= 12
+                    && (e.pos.pixel_y() - probe_y).abs() <= 12
+            }) {
+                let fuse = self.entities[bomb_idx].timer.min(255) as u8;
+                self.entities[bomb_idx].alive = false;
+                link.lift_timer = 11;
+                link.carrying = Some(crate::CarriedObject {
+                    tile_id: 0,
+                    replacement_tile_id: 0,
+                    drop_category: 0,
+                    particle_interaction_id: None,
+                    particle_subid: 0,
+                    is_bomb: true,
+                    bomb_fuse_remaining: fuse,
+                });
+                emitted.push(SimEvent::PlaySfx(0x52));
+                return;
+            }
+            let active_bombs = self
+                .entities
+                .iter()
+                .filter(|e| {
+                    e.alive
+                        && e.kind == EntityKind::Projectile
+                        && e.rom_id == crate::entity::ITEM_ENT_BOMB
+                })
+                .count();
+            if active_bombs == 0 && link.inventory.consume_bomb() {
+                let bpos =
+                    WorldPos::from_pixels(link.pos.pixel_x() + dx * 8, link.pos.pixel_y() + dy * 8);
+                self.spawn_item_entity(
+                    EntityKind::Projectile,
+                    active_game,
+                    crate::entity::ITEM_ENT_BOMB,
+                    0,
+                    0,
+                    link.current_room(region),
+                    bpos,
+                    link.facing,
+                    0,
+                    0,
+                    0,
+                    u16::from(crate::BOMB_FUSE_TICKS),
+                );
+                link.item_use_timer = 8;
+                emitted.push(SimEvent::PlaySfx(0x52));
+            }
+        }
+
+        // Seed Satchel (`0x19`): all 5 Mystical Seeds (`07:4CCF..07:4F35`).
+        if is_slot_pressed(EquipmentItem::SeedSatchel) && link.sword_timer == 0 {
+            let seed = link.inventory.selected_seed;
+            if link.inventory.consume_seed(seed) {
+                link.item_use_timer = 8;
+                let drop_pos = WorldPos::from_pixels(
+                    link.pos.pixel_x() + dx * 8,
+                    link.pos.pixel_y() + dy * 8,
+                );
+                let room = link.current_room(region);
+                match seed {
+                    crate::SeedKind::Pegasus => {
+                        link.pegasus_timer = crate::PEGASUS_DURATION_TICKS;
+                        emitted.push(SimEvent::PlaySfx(0x72));
+                        let id = self.spawn_item_entity(
+                            EntityKind::Projectile,
+                            active_game,
+                            crate::entity::ITEM_ENT_MYSTERY_SEED,
+                            1, // subid=1 -> Pegasus burst
+                            0,
+                            room,
+                            link.pos,
+                            link.facing,
+                            0,
+                            0,
+                            0,
+                            10,
+                        );
+                        if let Some(ent) = self.entities.iter_mut().find(|e| e.id == id) {
+                            ent.state = 1;
+                        }
+                    }
+                    crate::SeedKind::Gale => {
+                        let id = self.spawn_item_entity(
+                            EntityKind::Projectile,
+                            active_game,
+                            crate::entity::ITEM_ENT_GALE_WIND,
+                            0,
+                            0,
+                            room,
+                            link.pos,
+                            link.facing,
+                            0,
+                            0,
+                            8 << 8,
+                            20,
+                        );
+                        if let Some(ent) = self.entities.iter_mut().find(|e| e.id == id) {
+                            ent.vel_z = 32;
+                        }
+                        emitted.push(SimEvent::PlaySfx(0x52));
+                    }
+                    crate::SeedKind::Ember | crate::SeedKind::Scent | crate::SeedKind::Mystery => {
+                        let rom_id = match seed {
+                            crate::SeedKind::Ember => crate::entity::ITEM_ENT_EMBER_FIRE,
+                            crate::SeedKind::Scent => crate::entity::ITEM_ENT_SCENT_SEED,
+                            _ => crate::entity::ITEM_ENT_MYSTERY_SEED,
+                        };
+                        let id = self.spawn_item_entity(
+                            EntityKind::Projectile,
+                            active_game,
+                            rom_id,
+                            0,
+                            0,
+                            room,
+                            drop_pos,
+                            link.facing,
+                            dx * 192,
+                            dy * 192,
+                            10 << 8,
+                            20,
+                        );
+                        if let Some(ent) = self.entities.iter_mut().find(|e| e.id == id) {
+                            ent.vel_z = 32;
+                        }
+                        emitted.push(SimEvent::PlaySfx(0x52));
+                    }
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_item_entity(
+        &mut self,
+        kind: EntityKind,
+        game: GameId,
+        rom_id: u8,
+        subid: u8,
+        var03: u8,
+        home_room: RoomCoord,
+        pos: WorldPos,
+        facing: Facing,
+        vel_x: i32,
+        vel_y: i32,
+        z_subpx: i32,
+        timer: u16,
+    ) -> EntityId {
+        let id = EntityId(self.next_entity_id);
+        self.next_entity_id += 1;
+        let mut ent = Entity::new(
+            id,
+            EntitySpawnRequest {
+                kind,
+                game,
+                rom_id,
+                subid,
+                var03,
+                home_room,
+                pos,
+                facing,
+                flags: Default::default(),
+            },
+            true,
+        );
+        ent.contact_damage = 0;
+        ent.vel_x = vel_x;
+        ent.vel_y = vel_y;
+        ent.z_subpx = z_subpx;
+        ent.timer = timer;
+        self.entities.push(ent);
+        id
+    }
+
+    fn step_item_entities(
+        &mut self,
+        link: &mut LinkState,
+        region: WorldRegion,
+        world: &impl TileWorld,
+        data: &dyn SimDataProvider,
+        emitted: &mut Vec<SimEvent>,
+    ) {
+        let col_group = world.collision_group();
+        let (rw, rh) = region.room_pixel_size();
+        let active_game = region.game();
+        let mut new_explosions: Vec<(RoomCoord, WorldPos)> = Vec::new();
+        let mut break_requests: Vec<(RoomCoord, u8, u8, oracle_rom::tiles_breakable::BreakableTileRule)> =
+            Vec::new();
+        let mut drop_requests: Vec<(RoomCoord, WorldPos, u8, Option<u8>, u8)> = Vec::new();
+        let mut damage_requests: Vec<(WorldPos, Hitbox, i16, DamageSource, i32)> = Vec::new();
+        let mut new_scent_pos: Option<WorldPos> = None;
+
+        let mut mystery_bonus: Vec<(RoomCoord, WorldPos, Facing)> = Vec::new();
+
+        for idx in 0..self.entities.len() {
+            if !self.entities[idx].alive {
+                continue;
+            }
+            let kind = self.entities[idx].kind;
+            let rom_id = self.entities[idx].rom_id;
+            if !matches!(kind, EntityKind::Projectile | EntityKind::Particle) {
+                continue;
+            }
+            match rom_id {
+                crate::entity::ITEM_ENT_BOMB => {
+                    let ent = &mut self.entities[idx];
+                    ent.prev_pos = ent.pos;
+                    if ent.custom[0] == 1 {
+                        let nx = ent.pos.x_subpx + ent.vel_x;
+                        let ny = ent.pos.y_subpx + ent.vel_y;
+                        let hit_wall = world.collision_at_world_px(nx >> 8, ny >> 8) != 0;
+                        if !hit_wall {
+                            ent.pos.x_subpx = nx;
+                            ent.pos.y_subpx = ny;
+                        } else {
+                            ent.vel_x = 0;
+                            ent.vel_y = 0;
+                        }
+                        ent.z_subpx += ent.vel_z;
+                        ent.vel_z -= 28; // `07:6258` Row 0 gravity = 0x1C (28 subpx/t^2)
+                        if ent.z_subpx <= 0 {
+                            ent.z_subpx = 0;
+                            emitted.push(SimEvent::PlaySfx(0x52)); // `07:6220`
+                            let rebound = (-ent.vel_z) >> 1; // `00:232F` objectBounce
+                            if rebound < 128 {
+                                ent.vel_z = 0;
+                                ent.vel_x = 0;
+                                ent.vel_y = 0;
+                                ent.custom[0] = 0;
+                            } else {
+                                ent.vel_z = rebound;
+                                ent.vel_x /= 2;
+                                ent.vel_y /= 2;
+                            }
+                        }
+                    }
+                    if ent.timer <= 1 {
+                        ent.alive = false;
+                        new_explosions.push((ent.home_room, ent.pos));
+                    } else {
+                        ent.timer -= 1;
+                    }
+                }
+                crate::entity::ITEM_ENT_EXPLOSION => {
+                    let ent = &mut self.entities[idx];
+                    ent.prev_pos = ent.pos;
+                    if ent.subid == 0 {
+                        ent.subid = 1;
+                        let ex = ent.pos.pixel_x();
+                        let ey = ent.pos.pixel_y();
+                        for (pdx, pdy) in oracle_rom::tiles_breakable::BOMB_BLAST_TILE_PROBES {
+                            if let Some((room, col, row, tid)) =
+                                world.tile_at_world_px(ex + i32::from(pdx), ey + i32::from(pdy))
+                            {
+                                if let Some(rule) = data.breakable_tile(col_group, tid) {
+                                    if (rule.weapon_mask
+                                        & oracle_rom::tiles_breakable::BOMB_WEAPON_MASK)
+                                        != 0
+                                    {
+                                        break_requests.push((room, col, row, rule));
+                                    }
+                                }
+                            }
+                        }
+                        damage_requests.push((
+                            ent.pos,
+                            Hitbox::centered(20, 20),
+                            4,
+                            DamageSource::PlayerBomb,
+                            512,
+                        ));
+                        // Bomb hurts Link (`07:5494`: ±20 px -> 2 quarter-hearts + knockback).
+                        if (link.pos.pixel_x() - ex).abs() <= 20
+                            && (link.pos.pixel_y() - ey).abs() <= 20
+                        {
+                            let kx = (link.pos.pixel_x() - ex).signum() * 384;
+                            let ky = (link.pos.pixel_y() - ey).signum() * 384;
+                            link.apply_damage(2, kx, ky);
+                        }
+                    }
+                    if ent.timer <= 1 {
+                        ent.alive = false;
+                    } else {
+                        ent.timer -= 1;
+                    }
+                }
+                crate::entity::ITEM_ENT_THROWN_TILE => {
+                    let ent = &mut self.entities[idx];
+                    ent.prev_pos = ent.pos;
+                    let nx = ent.pos.x_subpx + ent.vel_x;
+                    let ny = ent.pos.y_subpx + ent.vel_y;
+                    let hit_wall = world.collision_at_world_px(nx >> 8, ny >> 8) != 0;
+                    if !hit_wall {
+                        ent.pos.x_subpx = nx;
+                        ent.pos.y_subpx = ny;
+                    }
+                    ent.z_subpx += ent.vel_z;
+                    ent.vel_z -= crate::CLIFF_JUMP_GRAVITY_SUBPX;
+                    let epos = ent.pos;
+                    let drop_cat = ent.custom[0].max(0) as u8;
+                    let part_id = if ent.custom[1] >= 0 {
+                        Some(ent.custom[1] as u8)
+                    } else {
+                        None
+                    };
+                    let part_sub = ent.custom[2].max(0) as u8;
+                    let room = ent.home_room;
+                    let hit_enemy = self.entities.iter().any(|other| {
+                        other.alive
+                            && other.is_damageable_enemy()
+                            && other.invuln_timer == 0
+                            && Hitbox::centered(6, 6).overlaps(epos, other.hitbox, other.pos)
+                    });
+                    if hit_wall || self.entities[idx].z_subpx <= 0 || hit_enemy {
+                        self.entities[idx].alive = false;
+                        emitted.push(SimEvent::PlaySfx(0x4D));
+                        drop_requests.push((room, epos, drop_cat, part_id, part_sub));
+                        if hit_enemy {
+                            damage_requests.push((
+                                epos,
+                                Hitbox::centered(8, 8),
+                                2,
+                                DamageSource::PlayerThrown,
+                                384,
+                            ));
+                        }
+                    }
+                }
+                crate::entity::ITEM_ENT_EMBER_FIRE
+                | crate::entity::ITEM_ENT_SCENT_SEED
+                | crate::entity::ITEM_ENT_GALE_WIND
+                | crate::entity::ITEM_ENT_MYSTERY_SEED => {
+                    let ent = &mut self.entities[idx];
+                    ent.prev_pos = ent.pos;
+                    if ent.state == 0 {
+                        let nx = ent.pos.x_subpx + ent.vel_x;
+                        let ny = ent.pos.y_subpx + ent.vel_y;
+                        let hit_wall = (ent.vel_x != 0 || ent.vel_y != 0)
+                            && world.collision_at_world_px(nx >> 8, ny >> 8) != 0;
+                        if !hit_wall {
+                            ent.pos.x_subpx = nx;
+                            ent.pos.y_subpx = ny;
+                        }
+                        ent.z_subpx += ent.vel_z;
+                        ent.vel_z -= 28;
+                        if hit_wall || ent.z_subpx <= 0 {
+                            ent.z_subpx = 0;
+                            ent.vel_x = 0;
+                            ent.vel_y = 0;
+                            ent.vel_z = 0;
+                            ent.state = 1;
+                            emitted.push(SimEvent::PlaySfx(0x52));
+                            let (burst_timer, burst_sfx) = match rom_id {
+                                crate::entity::ITEM_ENT_EMBER_FIRE => (58, 0x72),
+                                crate::entity::ITEM_ENT_SCENT_SEED => (300, 0x85),
+                                crate::entity::ITEM_ENT_GALE_WIND => (50, 0x90),
+                                _ => (10, 0x7B),
+                            };
+                            ent.timer = burst_timer;
+                            emitted.push(SimEvent::PlaySfx(burst_sfx));
+                            if rom_id == crate::entity::ITEM_ENT_MYSTERY_SEED && ent.subid == 0 {
+                                mystery_bonus.push((ent.home_room, ent.pos, ent.facing));
+                            }
+                        } else if ent.timer > 1 {
+                            ent.timer -= 1;
+                        }
+                    } else {
+                        match rom_id {
+                            crate::entity::ITEM_ENT_EMBER_FIRE => {
+                                let ex = ent.pos.pixel_x();
+                                let ey = ent.pos.pixel_y();
+                                if let Some((room, col, row, tid)) =
+                                    world.tile_at_world_px(ex, ey)
+                                {
+                                    if tid == 0x08 && !region.is_outdoor_overworld() {
+                                        emitted.push(SimEvent::ReplaceTile {
+                                            room,
+                                            col,
+                                            row,
+                                            new_tile_id: 0x09,
+                                        });
+                                        emitted.push(SimEvent::PlaySfx(0x74));
+                                    } else if let Some(rule) = data.breakable_tile(col_group, tid) {
+                                        if (rule.weapon_mask
+                                            & oracle_rom::tiles_breakable::EMBER_SEED_WEAPON_MASK)
+                                            != 0
+                                        {
+                                            break_requests.push((room, col, row, rule));
+                                        }
+                                    }
+                                }
+                                damage_requests.push((
+                                    ent.pos,
+                                    Hitbox::centered(8, 8),
+                                    2,
+                                    DamageSource::PlayerFire,
+                                    256,
+                                ));
+                            }
+                            crate::entity::ITEM_ENT_SCENT_SEED => {
+                                new_scent_pos = Some(ent.pos);
+                            }
+                            crate::entity::ITEM_ENT_GALE_WIND => {
+                                damage_requests.push((
+                                    ent.pos,
+                                    Hitbox::centered(18, 18),
+                                    2,
+                                    DamageSource::PlayerGale,
+                                    512,
+                                ));
+                            }
+                            _ => {}
+                        }
+                        if ent.timer <= 1 {
+                            ent.alive = false;
+                        } else {
+                            ent.timer -= 1;
+                        }
+                    }
+                }
+                crate::entity::ITEM_ENT_PEGASUS_DUST => {
+                    let ent = &mut self.entities[idx];
+                    ent.prev_pos = ent.pos;
+                    if ent.timer <= 1 {
+                        ent.alive = false;
+                    } else {
+                        ent.timer -= 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        self.scent_seed_pos = new_scent_pos;
+        if let Some(scent_pos) = new_scent_pos {
+            for ent in &mut self.entities {
+                if ent.alive && ent.is_damageable_enemy() {
+                    let dx = scent_pos.pixel_x() - ent.pos.pixel_x();
+                    let dy = scent_pos.pixel_y() - ent.pos.pixel_y();
+                    if dx.abs() <= 64 && dy.abs() <= 64 && (dx.abs() > 4 || dy.abs() > 4) {
+                        ent.pos.x_subpx += dx.signum() * 128;
+                        ent.pos.y_subpx += dy.signum() * 128;
+                    }
+                }
+            }
+        }
+
+        for (room, pos, facing) in mystery_bonus {
+            match next_u32(&mut self.drop_rng) & 3 {
+                0 => {
+                    let id = self.spawn_item_entity(
+                        EntityKind::Projectile,
+                        active_game,
+                        crate::entity::ITEM_ENT_EMBER_FIRE,
+                        0,
+                        0,
+                        room,
+                        pos,
+                        facing,
+                        0,
+                        0,
+                        0,
+                        58,
+                    );
+                    if let Some(ent) = self.entities.iter_mut().find(|e| e.id == id) {
+                        ent.state = 1;
+                    }
+                }
+                1 => {
+                    let id = self.spawn_item_entity(
+                        EntityKind::Projectile,
+                        active_game,
+                        crate::entity::ITEM_ENT_SCENT_SEED,
+                        0,
+                        0,
+                        room,
+                        pos,
+                        facing,
+                        0,
+                        0,
+                        0,
+                        300,
+                    );
+                    if let Some(ent) = self.entities.iter_mut().find(|e| e.id == id) {
+                        ent.state = 1;
+                    }
+                }
+                2 => {
+                    link.pegasus_timer = crate::PEGASUS_DURATION_TICKS;
+                }
+                _ => {
+                    let id = self.spawn_item_entity(
+                        EntityKind::Projectile,
+                        active_game,
+                        crate::entity::ITEM_ENT_GALE_WIND,
+                        0,
+                        0,
+                        room,
+                        pos,
+                        facing,
+                        0,
+                        0,
+                        0,
+                        50,
+                    );
+                    if let Some(ent) = self.entities.iter_mut().find(|e| e.id == id) {
+                        ent.state = 1;
+                    }
+                }
+            }
+        }
+
+        for (room, pos) in new_explosions {
+            self.spawn_item_entity(
+                EntityKind::Projectile,
+                active_game,
+                crate::entity::ITEM_ENT_EXPLOSION,
+                0,
+                0,
+                room,
+                pos,
+                Facing::Down,
+                0,
+                0,
+                0,
+                u16::from(crate::BOMB_EXPLOSION_TICKS),
+            );
+            emitted.push(SimEvent::PlaySfx(0x6F));
+        }
+
+        let mut seen_tiles = HashSet::new();
+        for (room, col, row, rule) in break_requests {
+            if !seen_tiles.insert((room, col, row)) {
+                continue;
+            }
+            emitted.push(SimEvent::ReplaceTile {
+                room,
+                col,
+                row,
+                new_tile_id: rule.replacement_tile_id,
+            });
+            if let Some(sfx) = rule.sfx_id {
+                emitted.push(SimEvent::PlaySfx(sfx));
+            }
+            let tile_pos = WorldPos::from_pixels(
+                i32::from(room.col) * rw + i32::from(col) * 16 + 8,
+                i32::from(room.row) * rh + i32::from(row) * 16 + 8,
+            );
+            drop_requests.push((
+                room,
+                tile_pos,
+                rule.drop_category,
+                rule.particle_interaction_id,
+                rule.particle_subid,
+            ));
+        }
+
+        for (room, tile_pos, drop_cat, part_id, part_sub) in drop_requests {
+            if let Some(pid) = part_id {
+                emitted.push(SimEvent::SpawnEntity(EntitySpawnRequest {
+                    kind: EntityKind::Particle,
+                    game: active_game,
+                    rom_id: pid,
+                    subid: part_sub,
+                    var03: 0,
+                    home_room: room,
+                    pos: tile_pos,
+                    facing: Facing::Down,
+                    flags: Default::default(),
+                }));
+            }
+            if let Some(spec) = data.tile_drop_spec(drop_cat) {
+                let r0 = (next_u32(&mut self.drop_rng) & 0x3F) as u8;
+                let r1 = (next_u32(&mut self.drop_rng) & 0x1F) as u8;
+                if let Some(pickup_subid) = spec.resolve_roll(r0, r1) {
+                    emitted.push(SimEvent::SpawnEntity(EntitySpawnRequest {
+                        kind: EntityKind::Pickup,
+                        game: active_game,
+                        rom_id: PART_PICKUP,
+                        subid: pickup_subid,
+                        var03: 0,
+                        home_room: room,
+                        pos: tile_pos,
+                        facing: Facing::Down,
+                        flags: Default::default(),
+                    }));
+                }
+            }
+        }
+
+        for (dpos, dbox, amount, source, kb_speed) in damage_requests {
+            for ent in &mut self.entities {
+                if !ent.alive || !ent.is_damageable_enemy() || ent.invuln_timer > 0 {
+                    continue;
+                }
+                if dbox.overlaps(dpos, ent.hitbox, ent.pos) {
+                    let kx = (ent.pos.pixel_x() - dpos.pixel_x()).signum() * kb_speed;
+                    let ky = (ent.pos.pixel_y() - dpos.pixel_y()).signum() * kb_speed;
+                    let dmg = DamageEvent {
+                        amount,
+                        knockback_vx: kx,
+                        knockback_vy: ky,
+                        source,
+                    };
+                    let behavior = self.registry.resolve(ent);
+                    behavior.on_damaged(ent, dmg, emitted);
+                    if !ent.alive {
+                        emitted.push(SimEvent::SpawnEntity(EntitySpawnRequest {
+                            kind: EntityKind::Particle,
+                            game: ent.game,
+                            rom_id: INTERACTION_KILL_ENEMY_PUFF,
+                            subid: 0,
+                            var03: 0,
+                            home_room: ent.home_room,
+                            pos: ent.pos,
+                            facing: Facing::Down,
+                            flags: Default::default(),
+                        }));
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -34,15 +34,15 @@
 - [ ] **Sword Spin Attack & Charge:** Hold sword button -> charge sparkle -> 360° spin attack (2× damage) + Sword Beams at full hearts (L2 Noble / L3 Master Sword).
 - [x] **Wooden Shield (L1):** Passive (`06:5871`) & raised (`06:5889`) Bank `06` sprites for all 4 directions, front-hemisphere projectile deflection (`SFX 0x58`) & enemy bump.
 - [ ] **Iron Shield (L2) & Mirror Shield (L3):** Deflect stronger projectiles / reflect beams.
-- [ ] **Bombs & Bombchus:** Fuse countdown, lift/throw, blast radius breaking cracked walls/blocks, hurting Link & enemies.
-- [ ] **Power Bracelet (L1) & Power Glove (L2):** Grab, lift (pots, bushes, rocks, signs, heavy statues), walk while carrying, throw & shatter with drops.
-- [ ] **Seed Satchel, Slingshot (Seasons) & Seed Shooter (Ages):** All 5 seeds:
-  - Ember Seed (burn saplings, light torches, fire damage)
-  - Scent Seed (attract enemies, high damage)
-  - Pegasus Seed (temporary speed boost)
-  - Gale Seed (warp to visited Mystical Seed Trees / blow away enemies)
-  - Mystery Seed (random effect / wake owls / Gasha effects)
-- [ ] **Roc's Feather & Roc's Cape:** Jump over 1–2 tile pits (`v0=$180`, gravity `$20`), Cape mid-air glide (`Anim 0x19`, gravity `$0A`).
+- [x] **Bombs & Bombchus (Bombs Complete):** 150-tick fuse countdown, lift/throw, `±20` px blast radius breaking cracked walls/blocks (`0x0010`), hurting Link & enemies (`SFX 0x6F`). *(Bombchus remain for Track E.)*
+- [x] **Power Bracelet (L1) & Power Glove (L2):** Grab (`12` ticks, `0x0001`), lift (pots, bushes, rocks, bombs), walk while carrying (`1A:4040`/`4180`/`41C0`/`5140`), throw (`384` subpx/tick) & shatter with authentic Bank `3F` drops.
+- [x] **Seed Satchel (All 5 Seeds):**
+  - Ember Seed (burn saplings `0x1000`, light torches `0x08 -> 0x09`, fire damage)
+  - Scent Seed (attract enemies for 240 ticks)
+  - Pegasus Seed (480-tick 1.5× speed boost + dust puffs)
+  - Gale Seed (45-tick whirlwind blowing away/damaging enemies)
+  - Mystery Seed (random roll among Ember/Scent/Pegasus/Gale)
+- [x] **Roc's Feather (L1):** Jump over 1–2 tile pits (`v0=$1E0`, gravity `$20`, 30-tick arc, airborne hazard immunity). *(Roc's Cape mid-air glide remains for Track E.)*
 - [ ] **Shovel:** Dig dirt/snow tiles (`0x04`/`0x3A`) for hearts/rupees/rings/secrets.
 - [ ] **Boomerang (L1/L2):** Stun enemies, fetch distant pickups, hit switches, L2 steerable flight.
 - [ ] **Magnet Gloves (Seasons):** N/S polarity attract/repel metal balls & magnetic blocks.
@@ -58,7 +58,7 @@
 - [x] **Locked Doors & Keyblocks:** `0x70..=0x73` & `0x1E` small-key consumption, open tile replacement, `wRoomFlags` persistence, unlock SFX (`0x56`). *(Boss doors & room-clear shutters come in Track C.)*
 - [x] **Pushable Blocks & Floor Switches:** `0x18..=0x1D` 16-tick push + 16 px slide, `0x0C` -> `0x0B` floor switch trigger by Link or pushed block + `ROOMFLAG_BIT_KEYBLOCK`.
 - [x] **Torches & Braziers:** Unlit (`0x08`) -> lit (`0x09`) ignition + live flickering point light in compositor.
-- [~] **Signposts, Owl Statues & Cracked Walls/Blocks:** Signposts (`0xF2`, `06:7552` S / `06:7784` A, front-side check `TX_510E`) read real decoded ROM text on A-press; Mystery Seed on owls & Bomb on cracked tiles remain for Track C.
+- [x] **Signposts & Cracked Walls/Blocks:** Signposts (`0xF2`, `06:7552` S / `06:7784` A, front-side check `TX_510E`) read real decoded ROM text on A-press; Bombs (`0x0010`) break cracked walls/blocks (`0x30..=0x33`, `0x1F`, `0xE2`). *(Mystery Seed on Owl Statues remains for Track E.)*
 - [~] **Save Slots & Linked Game Secrets:** Checksummed binary `SaveSlot` serialization for separate Seasons & Ages campaigns (`wRoomFlags`, `wGlobalFlags`, inventory/position); direct save-slot linking & classic GBC passwords remain for Track F.
 
 ## 5. Enemies, Combat, Drops & Bosses
@@ -92,5 +92,5 @@
 > Items below work and pass E2E tests today, but still use clean approximations that must be audited instruction-for-instruction against `AZ7E` and `AZ8E` before claiming 100% 1:1 parity:
 - [ ] **Bank `3F` Enemy ID-to-Species Audit (`oracle-sim/src/behaviors/mod.rs`):** Audit all enemy ID constants & behavior registrations against both ROMs (`0x0B` is Leever, `0x12` is Gibdo, `0x1B` is Hardhat Beetle, `0x31` is Stalfos — misnamed constants from early vertical slice) and port exact Bank `0C`/`0D` state timers & `wRandomSeed` RNG.
 - [x] **ROM Chest Contents Table (`chestData`):** Implemented disassembled per-room `chestData` (`15:4F6C` S / `16:5108` A) + `treasureObjectData` (`15:5129` S / `16:5332` A) in both ROMs, plus Link's 1-hand/2-hand item hold-up pose (`1A:4DA0`/`4DE0`) and real ROM item-get text banner (Session B1).
-- [ ] **Interactive Tile Edge Parity:** Lock Link's movement during the 16-tick pushable-block slide and wire room-specific puzzle scripts; switch torch (`0x08` -> `0x09`) ignition from the sandbox sword-strike hook to authentic Ember Seeds / fire projectiles in Session C1.
+- [x] **Interactive Tile Torch Parity:** Torch (`0x08 -> 0x09`) ignition switched from temporary sword-strike hook to authentic Ember Seeds (`0x20`). *(Push-slide Link lock & room puzzle scripts remain for Session C2.)*
 - [ ] **Link & Pickup Micro-Physics Audit:** Audit corner-nudging (`160` subpx), shield-walk speed (`3/4`), and Fairy (`Part 0x01, subid 0x00`) wandering flight curve instruction-for-instruction against Bank `05` (`05:5600..05:5A00`) and `Part 0x01` in both ROMs.

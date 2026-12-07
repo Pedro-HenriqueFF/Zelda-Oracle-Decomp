@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use oracle_rom::text::RomFont;
 use oracle_rom::ui_assets::{
     decode_inventory_cursor_8x16, decode_inventory_item_cell_24x16,
-    decode_inventory_item_icon_16x16, decode_treasure_icon_16x16, load_authentic_inventory_bg,
-    HudAssets,
+    decode_inventory_item_icon_16x16, decode_seed_hud_icon_16x16, decode_treasure_icon_16x16,
+    load_authentic_inventory_bg, HudAssets,
 };
 use oracle_rom::{GameId, OracleRom};
 use oracle_sim::{EquipmentItem, LinkInventory};
@@ -61,6 +61,10 @@ pub struct InventoryIcons {
     pub compass: [u8; 16 * 16 * 4],
     pub boss_key: [u8; 16 * 16 * 4],
     pub small_key: [u8; 16 * 16 * 4],
+    /// Authentic 16×16 ROM icons for all 5 Mystical Seeds (`0x20..=0x24`).
+    pub seed_icons: [[u8; 16 * 16 * 4]; 5],
+    /// Authentic 8×8 ROM digits `0..=9` for Bomb/Seed ammo counts.
+    pub digits: [[u8; 8 * 8 * 4]; 10],
 }
 
 impl InventoryIcons {
@@ -110,6 +114,9 @@ impl InventoryIcons {
         let small_key = decode_inventory_item_icon_16x16(rom, 0x30)
             .or_else(|| decode_treasure_icon_16x16(rom, 0x30, 0x00))
             .unwrap_or(hud.item_icons[1]);
+        let seed_icons = std::array::from_fn(|i| {
+            decode_seed_hud_icon_16x16(rom, 0x20 + i as u8).unwrap_or(hud.item_icons[3])
+        });
 
         Some(Self {
             bg_submenu0,
@@ -122,6 +129,8 @@ impl InventoryIcons {
             compass,
             boss_key,
             small_key,
+            seed_icons,
+            digits: hud.digits,
         })
     }
 }
@@ -203,8 +212,23 @@ impl InventorySubscreen {
 
                     if let Some(&item) = EquipmentItem::ALL.get(idx) {
                         if inv.has_item(item) {
-                            if let Some(cell) = icons.item_cells.get(&item) {
-                                blit_24x16(&mut rgba, w, sx, sy, cell);
+                            if item == EquipmentItem::SeedSatchel {
+                                blit_16x16(
+                                    &mut rgba,
+                                    w,
+                                    sx,
+                                    sy,
+                                    &icons.seed_icons[inv.selected_seed.index()],
+                                    1.0,
+                                );
+                                blit_ammo_2digit(&mut rgba, w, sx + 8, sy + 8, inv.selected_seed_count(), &icons.digits);
+                            } else {
+                                if let Some(cell) = icons.item_cells.get(&item) {
+                                    blit_24x16(&mut rgba, w, sx, sy, cell);
+                                }
+                                if item == EquipmentItem::Bombs {
+                                    blit_ammo_2digit(&mut rgba, w, sx + 8, sy + 8, inv.bombs, &icons.digits);
+                                }
                             }
                         }
                     }
@@ -218,6 +242,9 @@ impl InventorySubscreen {
 
                 // Bottom white description box (`y = 104..120`, closed by bottom border at `y = 120..128`)
                 let label = match self.selected_item() {
+                    Some(EquipmentItem::SeedSatchel) if inv.has_item(EquipmentItem::SeedSatchel) => {
+                        inv.selected_seed.label()
+                    }
                     Some(item) if inv.has_item(item) => item.label(game),
                     _ => "",
                 };
@@ -357,6 +384,36 @@ fn draw_rom_text_flat(
             for gx in 0..RomFont::GLYPH_W {
                 if font.glyph_pixel(ch, gx, gy) {
                     put_px(rgba, w, px + gx as i32, oy + gy as i32, fg);
+                }
+            }
+        }
+    }
+}
+
+fn blit_ammo_2digit(
+    rgba: &mut [u8],
+    w: usize,
+    ox: usize,
+    oy: usize,
+    count: u8,
+    digits: &[[u8; 8 * 8 * 4]; 10],
+) {
+    let c = count.min(99) as usize;
+    let d_tens = c / 10;
+    let d_ones = c % 10;
+    for (slot, d) in [d_tens, d_ones].into_iter().enumerate() {
+        let src = &digits[d];
+        for y in 0..8 {
+            for x in 0..8 {
+                let s = (y * 8 + x) * 4;
+                if src[s + 3] == 0 {
+                    continue;
+                }
+                // Inventory background is crisp white (`#F8F8F8`), so render bright digit strokes
+                // in crisp GBC ink black (`[16, 16, 24, 255]`) for high-contrast legibility.
+                let is_stroke = src[s] > 180 && src[s + 1] > 180 && src[s + 2] > 180;
+                if is_stroke {
+                    put_px(rgba, w, (ox + slot * 8 + x) as i32, (oy + y) as i32, [16, 16, 24, 255]);
                 }
             }
         }

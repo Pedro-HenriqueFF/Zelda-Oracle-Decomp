@@ -420,6 +420,75 @@ pub fn load_object_sprite_sequence_with_palettes(
     Ok(SpriteSequence { frames })
 }
 
+/// Decodes an `ITEM_*` (`0x00..=0x2B`) animation sequence directly from Bank `3F` `itemGfxTable`
+/// (`3F:63A3` S / `3F:63A5` A), Bank `07` `itemAnimationTable` (`07:6401` S / `07:6663` A), and
+/// Bank `07` `itemOamDataTable` (`07:6461` S / `07:66C3` A).
+pub fn decode_item_sprite_sequence(
+    rom: &OracleRom,
+    item_id: u8,
+    anim_idx: u8,
+    oam_flags_override: Option<u8>,
+) -> Result<SpriteSequence, RomError> {
+    let spec = tables_for(rom.game_id());
+    let gfx_rec = rom.slice(spec.item_gfx_table.offset(u16::from(item_id) * 3), 3)?;
+    decode_item_sprite_sequence_raw(
+        rom,
+        item_id,
+        anim_idx,
+        gfx_rec[0],
+        gfx_rec[1],
+        oam_flags_override.unwrap_or(gfx_rec[2]),
+    )
+}
+
+/// Decodes an `ITEM_*` animation sequence with explicit `(gfx_id, base_tile_offset, oam_flags)`.
+pub fn decode_item_sprite_sequence_raw(
+    rom: &OracleRom,
+    item_id: u8,
+    anim_idx: u8,
+    gfx_id: u8,
+    base_tile_offset: u8,
+    base_oam_flags: u8,
+) -> Result<SpriteSequence, RomError> {
+    let spec = tables_for(rom.game_id());
+    let mut palettes = PaletteSet::default();
+    apply_palette_header(rom, spec.base_palette_header, &mut palettes)?;
+
+    let tiles = if gfx_id == 0x00 {
+        let mut vram = VramTileBank::default();
+        apply_gfx_header(rom, 0x83, true, &mut vram)?;
+        bytes_to_tiles(&vram.banks[1])
+    } else {
+        load_object_gfx_chain(rom, gfx_id)?
+    };
+
+    let anim_bank = spec.item_anim_table.bank();
+    let anim_list_ptr = rom.read_u16_le(spec.item_anim_table.offset(u16::from(item_id) * 2))?;
+    let ptr = rom.read_u16_le(
+        BankAddr::new(anim_bank, anim_list_ptr).offset(u16::from(anim_idx) * 2),
+    )?;
+    let oam_indices = read_animation_oam_indices(rom, BankAddr::new(anim_bank, ptr))?;
+
+    let oam_subtable_ptr = rom.read_u16_le(spec.item_oam_table.offset(u16::from(item_id) * 2))?;
+    let oam_subtable_addr = BankAddr::new(spec.item_oam_table.bank(), oam_subtable_ptr);
+
+    let mut frames = Vec::with_capacity(oam_indices.len());
+    for oam_idx in oam_indices {
+        let oam_ptr = rom.read_u16_le(oam_subtable_addr.offset(u16::from(oam_idx)))?;
+        let piece_addr = BankAddr::new(spec.enemy_oam_bank_base, (oam_ptr & 0x3FFF) | 0x4000);
+        let metasprite = parse_oam_metasprite(rom, piece_addr)?;
+        frames.push(rasterize_metasprite(
+            &metasprite,
+            &tiles,
+            &palettes.obj,
+            base_tile_offset,
+            base_oam_flags,
+        )?);
+    }
+
+    Ok(SpriteSequence { frames })
+}
+
 /// Decodes a single `DecodedSpriteFrame` for `key`, wrapping `key.anim_frame` modulo frame count.
 pub fn decode_object_sprite_frame(
     rom: &OracleRom,

@@ -13,6 +13,8 @@
 # Local debug dumps & temporary renders
 /dumps/
 *.tmp
+tools/gbc_oracle.py
+/.venv/
 
 # OS / Editor junk
 .DS_Store

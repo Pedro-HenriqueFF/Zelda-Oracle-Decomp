@@ -94,10 +94,24 @@ impl Hitbox {
 pub enum DamageSource {
     PlayerSword,
     PlayerProjectile,
+    PlayerBomb,
+    PlayerThrown,
+    PlayerFire,
+    PlayerGale,
     EnemyContact,
     EnemyProjectile,
     Hazard,
 }
+
+/// Well-known `EntityKind::Projectile` / `EntityKind::Particle` runtime IDs for Track C1 items.
+pub const ITEM_ENT_BOMB: u8 = 0xE0;
+pub const ITEM_ENT_EXPLOSION: u8 = 0xE1;
+pub const ITEM_ENT_THROWN_TILE: u8 = 0xE2;
+pub const ITEM_ENT_EMBER_FIRE: u8 = 0xE3;
+pub const ITEM_ENT_SCENT_SEED: u8 = 0xE4;
+pub const ITEM_ENT_GALE_WIND: u8 = 0xE5;
+pub const ITEM_ENT_PEGASUS_DUST: u8 = 0xE6;
+pub const ITEM_ENT_MYSTERY_SEED: u8 = 0xE7;
 
 /// Damage & knockback payload delivered to an entity or Link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

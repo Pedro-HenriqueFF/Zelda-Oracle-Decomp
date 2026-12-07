@@ -122,6 +122,12 @@ pub struct RomTableSpec {
     pub shop_item_count: u8,
     /// Shop item `[treasure_id, subid]` reward table (`08:4CCE` S / `09:44F7` A).
     pub shop_item_treasures_table: BankAddr,
+    /// Bank 3F `itemGfxTable` (`3F:63A3` S / `3F:63A5` A, 3 bytes `[gfx_id, tile_base, oam_flags]`).
+    pub item_gfx_table: BankAddr,
+    /// Bank 07 `itemAnimationTable` (`07:6401` S / `07:6663` A).
+    pub item_anim_table: BankAddr,
+    /// Bank 07 `itemOamDataTable` (`07:6461` S / `07:66C3` A).
+    pub item_oam_table: BankAddr,
 }
 
 pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
@@ -190,6 +196,9 @@ pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
     shop_item_prices_table: BankAddr::new(0x08, 0x4C93),
     shop_item_count: 20,
     shop_item_treasures_table: BankAddr::new(0x08, 0x4CCE),
+    item_gfx_table: BankAddr::new(0x3F, 0x63A3),
+    item_anim_table: BankAddr::new(0x07, 0x6401),
+    item_oam_table: BankAddr::new(0x07, 0x6461),
 };
 
 pub const AGES_TABLES: RomTableSpec = RomTableSpec {
@@ -258,6 +267,9 @@ pub const AGES_TABLES: RomTableSpec = RomTableSpec {
     shop_item_prices_table: BankAddr::new(0x09, 0x44BA),
     shop_item_count: 22,
     shop_item_treasures_table: BankAddr::new(0x09, 0x44F7),
+    item_gfx_table: BankAddr::new(0x3F, 0x63A5),
+    item_anim_table: BankAddr::new(0x07, 0x6663),
+    item_oam_table: BankAddr::new(0x07, 0x66C3),
 };
 
 pub const fn tables_for(game: GameId) -> &'static RomTableSpec {

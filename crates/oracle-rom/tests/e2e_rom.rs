@@ -1791,3 +1791,80 @@ fn b2_decode_real_rom_npc_scripts_and_shop_tables_both_roms() {
         );
     }
 }
+
+#[test]
+fn track_c1_weapon_masks_and_sprites_both_roms() {
+    use oracle_rom::sprites::{ItemEffectSprites, LinkSprites};
+    use oracle_rom::tiles_breakable::{
+        BOMB_WEAPON_MASK, EMBER_SEED_WEAPON_MASK, POWER_BRACELET_WEAPON_MASK,
+    };
+    use oracle_rom::ui_assets::decode_seed_hud_icon_16x16;
+
+    let (seasons, ages) = discover_both_roms();
+
+    // Verify Power Bracelet (0x0001), Bomb (0x0010), and Ember Seed (0x1000) weapon masks
+    // against real overworld & D1 breakable tile rules in both ROMs.
+    for rom in [&seasons, &ages] {
+        let ow_bush = lookup_breakable_tile(rom, 0, 0xC5).unwrap().expect("overworld bush");
+        assert_ne!(ow_bush.weapon_mask & POWER_BRACELET_WEAPON_MASK, 0);
+        assert_ne!(ow_bush.weapon_mask & BOMB_WEAPON_MASK, 0);
+        assert_ne!(ow_bush.weapon_mask & EMBER_SEED_WEAPON_MASK, 0);
+
+        let d1_col_group = match rom.game_id() {
+            oracle_rom::GameId::Seasons => 4,
+            oracle_rom::GameId::Ages => 2,
+        };
+        let d1_cracked = lookup_breakable_tile(rom, d1_col_group, 0x30)
+            .unwrap()
+            .expect("D1 cracked wall 0x30");
+        assert_ne!(d1_cracked.weapon_mask & BOMB_WEAPON_MASK, 0);
+
+        let d1_pot = lookup_breakable_tile(rom, d1_col_group, 0x10)
+            .unwrap()
+            .expect("D1 pot 0x10");
+        assert_ne!(d1_pot.weapon_mask & POWER_BRACELET_WEAPON_MASK, 0);
+
+        // Link grab/pull/carry sprites and ItemEffectSprites must decode non-empty RGBA
+        let link = LinkSprites::load_from_rom(rom, 0).expect("LinkSprites");
+        for dir in 0..4 {
+            assert!(link.grab[dir].as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+            assert!(link.pull_a[dir].as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+            assert!(link.pull_b[dir].as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+            for frame in &link.carry[dir] {
+                assert!(frame.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+            }
+        }
+
+        let fx = ItemEffectSprites::load_from_rom(rom).expect("ItemEffectSprites");
+        assert!(fx.bomb.len() >= 2);
+        assert!(fx.explosion.len() >= 5);
+        assert!(fx.ember_flame.len() >= 4);
+        assert!(fx.scent_seed.len() >= 2);
+        assert!(fx.gale_wind.len() >= 2);
+        assert!(!fx.mystery_seed.is_empty());
+        assert!(fx.pegasus_dust.len() >= 3);
+        for seq in [
+            &fx.bomb,
+            &fx.explosion,
+            &fx.ember_flame,
+            &fx.scent_seed,
+            &fx.gale_wind,
+            &fx.mystery_seed,
+            &fx.pegasus_dust,
+        ] {
+            for frame in seq {
+                assert!(frame.rgba.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+            }
+        }
+
+        for seed_tid in 0x20..=0x24u8 {
+            let icon = decode_seed_hud_icon_16x16(rom, seed_tid)
+                .unwrap_or_else(|| panic!("{} seed 0x{seed_tid:02X}", rom.game_id()));
+            assert!(icon.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+        }
+    }
+
+    // Seasons sapling 0xCA is burnable with Ember Seed (0x1000)
+    let s_sapling = lookup_breakable_tile(&seasons, 0, 0xCA).unwrap().expect("Seasons sapling 0xCA");
+    assert_ne!(s_sapling.weapon_mask & EMBER_SEED_WEAPON_MASK, 0);
+}

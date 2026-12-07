@@ -44,8 +44,10 @@ fn draw_info(kind: EntityKind, rom_id: u8, subid: u8, state: u8, facing: Facing)
         kind,
         rom_id,
         subid,
+        var03: 0,
         state,
         anim_frame: 0,
+        timer: 0,
         facing,
         x: 80.0,
         y: 64.0,
@@ -357,5 +359,226 @@ fn b2_inventory_subscreen_renders_rom_icons_and_swaps_ab_slots_both_roms() {
         ui.toggle_submenu();
         let (_, _, rgba1) = ui.render_rgba(rom.game_id(), &inv, 0b0000_0011, 125, 2, &font, &icons);
         assert_ne!(rgba0, rgba1, "{}: Submenu 0 and Submenu 1 must render distinct ROM artwork", rom.game_id());
+    }
+}
+
+fn write_rgba_png(path: &std::path::Path, width: u32, height: u32, rgba: &[u8]) {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+    fn adler32(data: &[u8]) -> u32 {
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in data {
+            a = (a + u32::from(byte)) % 65521;
+            b = (b + a) % 65521;
+        }
+        (b << 16) | a
+    }
+    fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        out.extend_from_slice(tag);
+        out.extend_from_slice(payload);
+        let mut crc_buf = Vec::with_capacity(4 + payload.len());
+        crc_buf.extend_from_slice(tag);
+        crc_buf.extend_from_slice(payload);
+        out.extend_from_slice(&crc32(&crc_buf).to_be_bytes());
+    }
+
+    let mut raw = Vec::with_capacity((width as usize * 4 + 1) * height as usize);
+    for y in 0..height as usize {
+        raw.push(0); // Filter type 0 (None)
+        let row_start = y * width as usize * 4;
+        raw.extend_from_slice(&rgba[row_start..row_start + width as usize * 4]);
+    }
+    let mut zlib = Vec::with_capacity(raw.len() + 64);
+    zlib.extend_from_slice(&[0x78, 0x01]);
+    let mut pos = 0usize;
+    while pos < raw.len() {
+        let chunk_len = (raw.len() - pos).min(65535);
+        let is_last = pos + chunk_len == raw.len();
+        zlib.push(u8::from(is_last));
+        let len16 = chunk_len as u16;
+        zlib.extend_from_slice(&len16.to_le_bytes());
+        zlib.extend_from_slice(&(!len16).to_le_bytes());
+        zlib.extend_from_slice(&raw[pos..pos + chunk_len]);
+        pos += chunk_len;
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut png = Vec::with_capacity(zlib.len() + 64);
+    png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    push_chunk(&mut png, b"IHDR", &ihdr);
+    push_chunk(&mut png, b"IDAT", &zlib);
+    push_chunk(&mut png, b"IEND", &[]);
+
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(path, png).expect("write composite PNG");
+}
+
+#[test]
+fn track_c1_visual_composite_gate_both_roms() {
+    use oracle_render::{InventoryIcons, InventorySubscreen, INVENTORY_H, INVENTORY_W};
+    use oracle_rom::sprites::{ItemEffectSprites, LinkSprites};
+    use oracle_rom::text::RomFont;
+    use oracle_rom::ui_assets::{decode_seed_hud_icon_16x16, HudAssets};
+    use oracle_rom::world_data::{load_room_layout, load_room_tileset_id, load_tileset, render_room_rgba};
+    use oracle_sim::{EquipmentItem, LinkInventory, SeedKind};
+
+    let scratch = std::path::PathBuf::from(
+        r"C:\Users\pedin\.gemini\antigravity\brain\c0fa60ba-c42b-4c18-bbcc-e3c6e42c6c8a\scratch",
+    );
+
+    for rom in load_both_roms() {
+        let tag = match rom.game_id() {
+            oracle_rom::GameId::Seasons => "seasons",
+            oracle_rom::GameId::Ages => "ages",
+        };
+        let font = RomFont::load_from_rom(&rom).expect("ROM font");
+        let icons = InventoryIcons::load_from_rom(&rom).expect("inventory icons");
+        let hud = HudAssets::load_from_rom(&rom).expect("HUD assets");
+        let link_sprites = LinkSprites::load_from_rom(&rom, 0).expect("Link sprites");
+        let fx = ItemEffectSprites::load_from_rom(&rom).expect("ItemEffectSprites");
+
+        // 1. Full composite Inventory Subscreen with all Track C1 items & ammo
+        let mut inv = LinkInventory::default();
+        for item in [
+            EquipmentItem::Bombs,
+            EquipmentItem::PowerBracelet,
+            EquipmentItem::SeedSatchel,
+            EquipmentItem::RocsFeather,
+        ] {
+            inv.grant_item(item, rom.game_id());
+        }
+        inv.bombs = 20;
+        inv.seeds = [20; 5];
+        inv.selected_seed = SeedKind::Ember;
+        inv.assign_slot_a(EquipmentItem::Bombs);
+        inv.assign_slot_b(EquipmentItem::SeedSatchel);
+
+        let ui = InventorySubscreen {
+            cursor_index: 4, // Seed Satchel
+            ..Default::default()
+        };
+        let (iw, ih, inv_rgba) = ui.render_rgba(rom.game_id(), &inv, 0x0F, 150, 1, &font, &icons);
+        assert_eq!((iw, ih), (INVENTORY_W, INVENTORY_H));
+        write_rgba_png(
+            &scratch.join(format!("c1_inventory_{tag}.png")),
+            iw,
+            ih,
+            &inv_rgba,
+        );
+
+        // 2. Full composite Gameplay Sprite & HUD Sheet over real ROM Overworld room
+        let room_id = match rom.game_id() {
+            oracle_rom::GameId::Seasons => 0xE8,
+            oracle_rom::GameId::Ages => 0x78,
+        };
+        let ts_id = load_room_tileset_id(&rom, 0, room_id).unwrap();
+        let ts = load_tileset(&rom, ts_id, 0).unwrap();
+        let layout = load_room_layout(&rom, 0, room_id).unwrap();
+        let (rw, rh, mut canvas) = render_room_rgba(&ts, &layout);
+        assert_eq!((rw, rh), (160, 128));
+
+        let alpha_blit = |dst: &mut [u8], dx: usize, dy: usize, w: usize, h: usize, src: &[u8]| {
+            for y in 0..h {
+                for x in 0..w {
+                    let s = (y * w + x) * 4;
+                    if src[s + 3] == 0 {
+                        continue;
+                    }
+                    let tx = dx + x;
+                    let ty = dy + y;
+                    if tx < 160 && ty < 128 {
+                        let d = (ty * 160 + tx) * 4;
+                        dst[d..d + 4].copy_from_slice(&src[s..s + 4]);
+                    }
+                }
+            }
+        };
+
+        let alpha_blit_frame = |dst: &mut [u8], cx: i32, cy: i32, f: &oracle_rom::metasprites::DecodedSpriteFrame| {
+            let dx0 = cx - f.origin_x;
+            let dy0 = cy - f.origin_y;
+            for y in 0..f.height as i32 {
+                for x in 0..f.width as i32 {
+                    let s = ((y as u32 * f.width + x as u32) * 4) as usize;
+                    if f.rgba[s + 3] == 0 {
+                        continue;
+                    }
+                    let tx = dx0 + x;
+                    let ty = dy0 + y;
+                    if (0..160).contains(&tx) && (0..128).contains(&ty) {
+                        let d = (ty as usize * 160 + tx as usize) * 4;
+                        dst[d..d + 4].copy_from_slice(&f.rgba[s..s + 4]);
+                    }
+                }
+            }
+        };
+
+        // Top row: Link Throw (`swing_pose`), Carry Walk (with transparent lifted bush/rock via render_metatile_obj_rgba),
+        // Carry Bomb (native 8x16), Jump + HUD A/B slots
+        let carry_tid = match rom.game_id() {
+            oracle_rom::GameId::Seasons => 0xC0, // Liftable rock
+            oracle_rom::GameId::Ages => 0xC5,    // Liftable bush
+        };
+        let carry_obj = oracle_rom::world_data::render_metatile_obj_rgba(&ts, carry_tid);
+        alpha_blit(&mut canvas, 12, 24, 16, 16, &link_sprites.swing_pose[2]);
+        alpha_blit(&mut canvas, 36, 24, 16, 16, &link_sprites.carry[2][0]);
+        alpha_blit(&mut canvas, 36, 10, 16, 16, &carry_obj);
+        alpha_blit(&mut canvas, 62, 24, 16, 16, &link_sprites.carry[2][1]);
+        alpha_blit_frame(&mut canvas, 70, 16, &fx.bomb[0]);
+        alpha_blit(&mut canvas, 88, 24, 16, 16, &link_sprites.jump[2][1]);
+
+        // Middle row: Bomb, Bomb Flash, Explosion stages 0, 1, 3, 4, 5 (`tile_base = 0x0C`)
+        alpha_blit_frame(&mut canvas, 14, 60, &fx.bomb[0]);
+        alpha_blit_frame(&mut canvas, 30, 60, &fx.bomb[1]);
+        alpha_blit_frame(&mut canvas, 50, 60, &fx.explosion[0]);
+        alpha_blit_frame(&mut canvas, 72, 60, &fx.explosion[1]);
+        alpha_blit_frame(&mut canvas, 98, 60, &fx.explosion[3]);
+        alpha_blit_frame(&mut canvas, 134, 60, &fx.explosion[4]);
+
+        // Bottom row: Seed Pod, Ember Flame, Scent Cloud, Gale Tornado, Mystery Burst, Pegasus Burst, Pegasus Dust
+        let ember_flame_f = fx.ember_flame.get(3).unwrap_or(&fx.ember_flame[0]);
+        let gale_tornado_f = fx.gale_wind.get(1).unwrap_or(&fx.gale_wind[0]);
+        let mystery_f = fx.mystery_seed.get(2).unwrap_or(&fx.mystery_seed[0]);
+        let pegasus_f = fx.pegasus_burst.get(2).unwrap_or(&fx.pegasus_burst[0]);
+        alpha_blit_frame(&mut canvas, 14, 102, &fx.seed_pods[0]);
+        alpha_blit_frame(&mut canvas, 34, 102, ember_flame_f);
+        alpha_blit_frame(&mut canvas, 56, 102, &fx.scent_seed[0]);
+        alpha_blit_frame(&mut canvas, 78, 102, gale_tornado_f);
+        alpha_blit_frame(&mut canvas, 100, 102, mystery_f);
+        alpha_blit_frame(&mut canvas, 122, 102, pegasus_f);
+        alpha_blit_frame(&mut canvas, 144, 102, &fx.pegasus_dust[0]);
+
+        // HUD A/B slot icons (Bomb + Ember Seed) + digits "20"
+        let bomb_icon = oracle_rom::ui_assets::decode_inventory_item_icon_16x16(&rom, 0x03).unwrap();
+        let ember_icon = decode_seed_hud_icon_16x16(&rom, 0x20).unwrap();
+        alpha_blit(&mut canvas, 120, 16, 16, 16, &bomb_icon);
+        alpha_blit(&mut canvas, 120, 32, 8, 8, &hud.digits[2]);
+        alpha_blit(&mut canvas, 128, 32, 8, 8, &hud.digits[0]);
+        alpha_blit(&mut canvas, 140, 16, 16, 16, &ember_icon);
+        alpha_blit(&mut canvas, 140, 32, 8, 8, &hud.digits[2]);
+        alpha_blit(&mut canvas, 148, 32, 8, 8, &hud.digits[0]);
+
+        write_rgba_png(
+            &scratch.join(format!("c1_sprites_hud_{tag}.png")),
+            rw,
+            rh,
+            &canvas,
+        );
     }
 }

@@ -16,6 +16,7 @@ fn print_usage() {
     println!("  oracle-inspect banks --game <seasons|ages> [--dir <path>]");
     println!("  oracle-inspect hex --game <seasons|ages> --addr <BB:AAAA> [--len <hex_or_dec>] [--dir <path>]");
     println!("  oracle-inspect disasm --game <seasons|ages> --addr <BB:AAAA> [--count <n>] [--dir <path>]");
+    println!("  oracle-inspect dump-bank --game <seasons|ages> --bank <hex> --out <file.asm> [--dir <path>]");
     println!("  oracle-inspect ptrs --game <seasons|ages> --addr <BB:AAAA> [--count <n>] [--stride <2|3>] [--dir <path>]");
     println!("  oracle-inspect dump-map --game <seasons|ages> --group <0..5> [--season <0..3>] [--room <hex>] --out <file.png> [--dir <path>]");
     println!("  oracle-inspect objects --game <seasons|ages> --group <0..7> --room <hex> [--dir <path>]");
@@ -159,6 +160,40 @@ fn cmd_disasm(args: &[String]) -> Result<(), String> {
             .join(" ");
         println!("  {}  {:<9}  {}", insn.addr, hex_bytes, insn.text);
     }
+    Ok(())
+}
+
+fn cmd_dump_bank(args: &[String]) -> Result<(), String> {
+    use std::fmt::Write as _;
+    let rom = load_game(args)?;
+    let bank_str = get_flag(args, "--bank").ok_or("missing required flag --bank <hex>")?;
+    let bank = parse_num(&bank_str)?;
+    if bank >= rom.bank_count() {
+        return Err(format!("bank 0x{bank:02X} out of range"));
+    }
+    let out = get_flag(args, "--out").ok_or("missing required flag --out <file.asm>")?;
+    let start_cpu = if bank == 0 { 0x0000 } else { 0x4000 };
+    let addr = BankAddr::new(bank as u8, start_cpu);
+    let slice = rom.slice_to_bank_end(addr).map_err(|e| e.to_string())?;
+    let insns = sm83::disassemble_range(addr, slice, BANK_SIZE);
+
+    let mut text = String::with_capacity(insns.len() * 36);
+    let _ = writeln!(text, "; {} Bank 0x{:02X} Full SM83 Disassembly", rom.game_id(), bank);
+    for insn in insns {
+        let hex_bytes: String = insn
+            .bytes
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let _ = writeln!(text, "  {}  {:<9}  {}", insn.addr, hex_bytes, insn.text);
+    }
+    let out_path = PathBuf::from(&out);
+    if let Some(parent) = out_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(&out_path, text).map_err(|e| format!("write {}: {e}", out_path.display()))?;
+    println!("Wrote {} ({} bytes)", out_path.display(), slice.len());
     Ok(())
 }
 
@@ -705,6 +740,7 @@ fn main() -> ExitCode {
         "banks" => cmd_banks(&args[2..]),
         "hex" => cmd_hex(&args[2..]),
         "disasm" => cmd_disasm(&args[2..]),
+        "dump-bank" => cmd_dump_bank(&args[2..]),
         "ptrs" => cmd_ptrs(&args[2..]),
         "dump-map" => cmd_dump_map(&args[2..]),
         "dump-ui" => cmd_dump_ui(&args[2..]),

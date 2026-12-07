@@ -12,8 +12,30 @@ use crate::rom::{BankAddr, OracleRom, RomError};
 use crate::sprites::Facing;
 use crate::tables::tables_for;
 
+/// Bitmask bit for the Power Bracelet (`weapon_id = 0x00`, `1 << 0`, `06:4FB1` S).
+pub const POWER_BRACELET_WEAPON_MASK: u16 = 0x0001;
+
 /// Bitmask bit for the Wooden Sword (`weapon_id = 0x01`, `1 << 1`).
 pub const WOODEN_SWORD_WEAPON_MASK: u16 = 0x0002;
+
+/// Bitmask bit for Bombs (`weapon_id = 0x04`, `1 << 4`, `07:551A` S).
+pub const BOMB_WEAPON_MASK: u16 = 0x0010;
+
+/// Bitmask bit for Ember Seeds (`weapon_id = 0x0C`, `1 << 12`, `07:4EB6` S).
+pub const EMBER_SEED_WEAPON_MASK: u16 = 0x1000;
+
+/// Exact 9-point bomb blast tile-probe offsets `(dx, dy)` from `07:551F..07:5539` S.
+pub const BOMB_BLAST_TILE_PROBES: [(i8, i8); 9] = [
+    (-13, -13),
+    (12, -13),
+    (12, 12),
+    (-13, 12),
+    (0, -13),
+    (12, 0),
+    (0, 12),
+    (-13, 0),
+    (0, 0),
+];
 
 /// Sound effect ID played by `06:4789` when breaking a tile with SFX flag (`b3 & 0x40`) set.
 pub const BREAK_TILE_SFX_ID: u8 = 0x4D;

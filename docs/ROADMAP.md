@@ -41,8 +41,9 @@ Brings NPCs, shops, signs, cutscenes, and equipment management to life in both g
 
 ### Track C — End-to-End Playable Vertical Slice: Opening → Dungeon 1 *(2–3 Sessions)*
 Proves every single gameplay subsystem end-to-end by making **Horon Village → Gnarled Root Dungeon (Seasons D1)** and **Lynna City → Spirit's Grave (Ages D1)** 100% playable from start to Essence.
-- **Session C1 — Early-Game & D1 Items:**
-  - SM83-exact Bombs, Power Bracelet (lifting/throwing pots & bushes), Seed Satchel (Ember/Scent/Pegasus/Gale/Mystery seeds), and Roc's Feather (jumping across pits).
+- **Session C1 — Early-Game & D1 Items *(Completed)*:**
+  - [x] Disassembled & implemented SM83-exact Bombs (`07:533D`/`07:543C`/`07:551F` S, `07:54A0`/`07:559F` A: `120`-tick fuse, lift/throw with `07:6220` ground bounce, `±20` px blast, `07:543C` `tile_base = 0x0C` 6-stage explosion, `BOMB_WEAPON_MASK = 0x0010` breaking cracked walls/blocks), Power Bracelet (`06:4F26`/`07:6048` S, `06:50E6`/`07:62C6` A: `12`-tick grab, Bank `1A` grab/carry sprites, `Anim 0x16` 8-tick throw `06:5CC8`, `384` subpx/tick throw & shatter drops), Seed Satchel (all 5 Mystical Seeds `0x20..=0x24` with `07:4CCF` pod drop arc + `07:4E4A` `gfxHeaderComp[0x83]` VRAM Bank 1 bursts, including Ember torch `0x08->0x09` ignition & `0x1000` sapling burning), and Roc's Feather (`06:5134` S / `06:52F3` A: `v0=$1E0`, `30`-tick arc, airborne pit/water immunity).
+  - [x] Wired dynamic `LinkInventory` A/B quick-equip slot execution (`oracle-sim` + `oracle-app`), authentic ROM HUD A/B icons + Bomb/Seed ammo digits, and real-ROM E2E + visual composite gate tests (**123 passing workspace tests**).
 - **Session C2 — D1 Dungeon Rooms, Puzzles & Bosses:**
   - Full Seasons D1 (Goriya Bros mini-boss + Aquamentus boss + Fertile Soil Essence) and Ages D1 (Giant Ghini mini-boss + Pumpkin Head boss + Eternal Spirit Essence), including dungeon map/compass/boss key & locked-door progression.
 

@@ -1811,7 +1811,7 @@ fn interactive_tiles_push_block_switch_chest_locked_door_and_torch_in_both_roms(
         link.facing = Facing::Right;
         link.prev_action_a = false;
         link.sword_timer = 0;
-        let mut lit_torch = false;
+        let mut sword_lit_torch = false;
         for tick in 0..18 {
             let evs = sim.step_with_world(
                 &mut link,
@@ -1827,11 +1827,43 @@ fn interactive_tiles_push_block_switch_chest_locked_door_and_torch_in_both_roms(
                 e,
                 SimEvent::ReplaceTile { col: 9, row: 5, new_tile_id: 0x09, .. }
             )) {
-                lit_torch = true;
+                sword_lit_torch = true;
+            }
+        }
+        assert!(
+            !sword_lit_torch,
+            "{}: Wooden Sword must NOT ignite unlit torch 0x08",
+            rom.game_id()
+        );
+
+        // Now equip Seed Satchel (Ember Seeds) and ignite torch 0x08 -> 0x09!
+        link.inventory.grant_item(oracle_sim::EquipmentItem::SeedSatchel, rom.game_id());
+        link.inventory.assign_slot_a(oracle_sim::EquipmentItem::SeedSatchel);
+        let mut ember_lit_torch = false;
+        for tick in 0..10 {
+            let evs = sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    action_a: tick == 0,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &data,
+            );
+            if evs.iter().any(|e| matches!(
+                e,
+                SimEvent::ReplaceTile { col: 9, row: 5, new_tile_id: 0x09, .. }
+            )) {
+                ember_lit_torch = true;
                 break;
             }
         }
-        assert!(lit_torch, "{}: striking unlit torch 0x08 must ignite it to 0x09", rom.game_id());
+        assert!(
+            ember_lit_torch,
+            "{}: Ember Seed must ignite unlit torch 0x08 to 0x09",
+            rom.game_id()
+        );
     }
 }
 
@@ -2361,5 +2393,380 @@ fn b2_script_vm_executes_real_rom_npcs_and_shop_purchase_both_roms() {
         );
         assert!(buyer.rupees < 100);
         assert_eq!(buyer.hearts_quarter, buyer.max_hearts_quarter);
+    }
+}
+
+#[test]
+fn track_c1_rocs_feather_pit_jump_both_roms() {
+    for rom in load_both_roms() {
+        let region = overworld_region(rom.game_id());
+        let mut world = TestTileWorld::new(region);
+        // Place a pit tile (0xF3) at col 4, row 3 (x = 64..80, y = 48..64)
+        world.set_tile(RoomCoord::new(0, 0), 4, 3, 0xF3, 0x10);
+
+        let data = RomSimProvider::new(&rom);
+        let mut sim = WorldSim::new();
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(54, 56));
+        link.facing = Facing::Right;
+        link.inventory.grant_item(oracle_sim::EquipmentItem::RocsFeather, rom.game_id());
+        link.inventory.assign_slot_a(oracle_sim::EquipmentItem::RocsFeather);
+
+        let mut max_z = 0i32;
+        let mut jumped = false;
+        for tick in 0..32 {
+            let evs = sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    right: true,
+                    action_a: tick == 0,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &data,
+            );
+            if tick == 0 {
+                assert!(evs.iter().any(|e| matches!(e, SimEvent::PlaySfx(0x53))));
+                assert!(link.rocs_feather_jump);
+                jumped = true;
+            }
+            max_z = max_z.max(link.z_subpx);
+            assert_eq!(link.pit_fall_timer, 0, "{}: airborne Link must not fall in pit", rom.game_id());
+        }
+        assert!(jumped);
+        assert!(max_z >= (12 << 8), "{}: Roc's Feather peak z must reach >= 12 px", rom.game_id());
+        assert_eq!(link.hearts_quarter, 12);
+        assert!(link.pos.pixel_x() >= 80, "{}: Link must clear pit to x >= 80, got {}", rom.game_id(), link.pos.pixel_x());
+    }
+}
+
+#[test]
+fn track_c1_bombs_break_cracked_tiles_and_damage_both_roms() {
+    for rom in load_both_roms() {
+        let game = rom.game_id();
+        let col_group = match game {
+            GameId::Seasons => 4,
+            GameId::Ages => 2,
+        };
+        let region = WorldRegion::Dungeon { game, group: 4 };
+        let mut world = TestTileWorld::with_collision_type(region, col_group);
+        // Cracked wall (0x30) at (5, 3) -> center (88, 56)
+        world.set_tile(RoomCoord::new(0, 0), 5, 3, 0x30, 0x0F);
+
+        let data = RomSimProvider::new(&rom);
+        let mut sim = WorldSim::new();
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(72, 56));
+        link.facing = Facing::Right;
+        link.inventory.grant_item(oracle_sim::EquipmentItem::Bombs, game);
+        link.inventory.assign_slot_b(oracle_sim::EquipmentItem::Bombs);
+        let initial_bombs = link.inventory.bombs;
+
+        // Spawn an enemy near (88, 64)
+        let enemy_id = sim.spawn_entity_with_data(
+            EntitySpawnRequest {
+                kind: EntityKind::Enemy,
+                game,
+                rom_id: 0x09,
+                subid: 0,
+                var03: 0,
+                home_room: RoomCoord::new(0, 0),
+                pos: WorldPos::from_pixels(88, 64),
+                facing: Facing::Left,
+                flags: EnemySpawnFlags::default(),
+            },
+            region,
+            &link,
+            &world,
+            &data,
+        );
+        if let Some(e) = sim.entities_mut().iter_mut().find(|e| e.id == enemy_id) {
+            e.hp = 4;
+        }
+
+        // Place bomb on tick 0, then stay within ±20 px to also verify self-damage
+        let mut cracked_broken = false;
+        let mut explode_sfx = false;
+        for tick in 0..=oracle_sim::BOMB_FUSE_TICKS + 4 {
+            let evs = sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    action_b: tick == 0,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &data,
+            );
+            for ev in evs {
+                if let SimEvent::ReplaceTile { col: 5, row: 3, .. } = ev {
+                    cracked_broken = true;
+                }
+                if let SimEvent::PlaySfx(0x6F) = ev {
+                    explode_sfx = true;
+                }
+            }
+        }
+        assert_eq!(link.inventory.bombs, initial_bombs - 1);
+        assert!(explode_sfx, "{game}: bomb explosion must play SFX 0x6F");
+        assert!(cracked_broken, "{game}: bomb must break D1 cracked tile 0x30");
+        assert!(link.hearts_quarter < 12, "{game}: bomb blast must hurt nearby Link");
+        let enemy_alive = sim.entities().iter().any(|e| e.id == enemy_id && e.alive);
+        assert!(!enemy_alive, "{game}: bomb blast (4 dmg) must defeat 4-HP enemy");
+    }
+}
+
+#[test]
+fn track_c1_power_bracelet_lift_carry_throw_both_roms() {
+    for rom in load_both_roms() {
+        let game = rom.game_id();
+        let col_group = match game {
+            GameId::Seasons => 4,
+            GameId::Ages => 2,
+        };
+        let region = WorldRegion::Dungeon { game, group: 4 };
+        let mut world = TestTileWorld::with_collision_type(region, col_group);
+        // Liftable pot (0x10) at (5, 3) -> center (88, 56)
+        world.set_tile(RoomCoord::new(0, 0), 5, 3, 0x10, 0x0F);
+
+        let data = RomSimProvider::new(&rom);
+        let mut sim = WorldSim::new();
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(72, 56));
+        link.facing = Facing::Right;
+        link.inventory.grant_item(oracle_sim::EquipmentItem::PowerBracelet, game);
+        link.inventory.assign_slot_b(oracle_sim::EquipmentItem::PowerBracelet);
+
+        // Hold Power Bracelet for 12 ticks to lift pot 0x10
+        let mut lifted_tile = false;
+        for _ in 0..oracle_sim::BRACELET_GRAB_TICKS {
+            let evs = sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    right: true,
+                    action_b: true,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &data,
+            );
+            if evs.iter().any(|e| matches!(e, SimEvent::ReplaceTile { col: 5, row: 3, .. })) {
+                lifted_tile = true;
+            }
+        }
+        assert!(lifted_tile, "{game}: Power Bracelet must replace lifted pot tile 0x10");
+        assert!(link.carrying.is_some(), "{game}: Link must enter carrying state");
+
+        // Release B, then press B to throw pot and wait for shatter SFX 0x4D
+        let _ = sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
+        let mut shattered = false;
+        for tick in 0..45 {
+            let evs = sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    action_b: tick == 0,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &data,
+            );
+            if evs.iter().any(|e| matches!(e, SimEvent::PlaySfx(0x4D))) {
+                shattered = true;
+                break;
+            }
+        }
+        assert!(link.carrying.is_none(), "{game}: Link must release pot on throw");
+        assert!(shattered, "{game}: thrown pot must shatter with SFX 0x4D");
+    }
+}
+
+#[test]
+fn track_c1_seed_satchel_all_5_seeds_and_ab_swap_both_roms() {
+    for rom in load_both_roms() {
+        let game = rom.game_id();
+        let col_group = match game {
+            GameId::Seasons => 4,
+            GameId::Ages => 2,
+        };
+        let region = WorldRegion::Dungeon { game, group: 4 };
+        let mut world = TestTileWorld::with_collision_type(region, col_group);
+        world.set_tile(RoomCoord::new(0, 0), 5, 3, 0x08, 0x0F); // Unlit torch at (88, 56)
+
+        let data = RomSimProvider::new(&rom);
+        let mut sim = WorldSim::new();
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(74, 56));
+        link.facing = Facing::Right;
+        link.inventory.grant_item(oracle_sim::EquipmentItem::SeedSatchel, game);
+        link.inventory.seeds = [10; 5];
+        link.inventory.assign_slot_a(oracle_sim::EquipmentItem::SeedSatchel);
+
+        // 1. Ember Seed ignites torch 0x08 -> 0x09 (drop arc -> burst)
+        link.inventory.selected_seed = oracle_sim::SeedKind::Ember;
+        let mut lit = false;
+        for tick in 0..20 {
+            let evs = sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    action_a: tick == 0,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &data,
+            );
+            if evs.iter().any(|e| matches!(e, SimEvent::ReplaceTile { col: 5, row: 3, new_tile_id: 0x09, .. })) {
+                lit = true;
+                break;
+            }
+        }
+        assert!(lit, "{game}: Ember Seed must ignite torch 0x08 -> 0x09");
+        assert_eq!(link.inventory.seed_count(oracle_sim::SeedKind::Ember), 9);
+
+        // 2. Scent Seed sets scent_seed_pos after landing
+        link.inventory.selected_seed = oracle_sim::SeedKind::Scent;
+        let _ = sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
+        for tick in 0..20 {
+            let _ = sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    action_a: tick == 0,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &data,
+            );
+        }
+        assert!(sim.scent_seed_pos.is_some(), "{game}: Scent Seed must set scent_seed_pos");
+
+        // 3. Pegasus Seed activates 480-tick 1.5x speed boost
+        link.inventory.selected_seed = oracle_sim::SeedKind::Pegasus;
+        let _ = sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
+        let _ = sim.step_with_world(&mut link, PlayerInput { action_a: true, ..Default::default() }, region, &world, &data);
+        assert!(link.pegasus_timer >= 479, "{game}: Pegasus Seed must activate speed boost");
+
+        // 4. Gale Seed spawns whirlwind damaging nearby enemy after landing
+        let gale_enemy = sim.spawn_entity_with_data(
+            EntitySpawnRequest {
+                kind: EntityKind::Enemy,
+                game,
+                rom_id: 0x09,
+                subid: 0,
+                var03: 0,
+                home_room: RoomCoord::new(0, 0),
+                pos: WorldPos::from_pixels(78, 56),
+                facing: Facing::Left,
+                flags: EnemySpawnFlags::default(),
+            },
+            region,
+            &link,
+            &world,
+            &data,
+        );
+        link.inventory.selected_seed = oracle_sim::SeedKind::Gale;
+        let _ = sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
+        for tick in 0..20 {
+            let _ = sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    action_a: tick == 0,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &data,
+            );
+        }
+        assert!(
+            !sim.entities().iter().any(|e| e.id == gale_enemy && e.alive),
+            "{game}: Gale Seed whirlwind must damage/defeat nearby enemy"
+        );
+
+        // 5. Mystery Seed consumes 1 seed
+        link.inventory.selected_seed = oracle_sim::SeedKind::Mystery;
+        let _ = sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
+        let _ = sim.step_with_world(&mut link, PlayerInput { action_a: true, ..Default::default() }, region, &world, &data);
+        assert_eq!(link.inventory.seed_count(oracle_sim::SeedKind::Mystery), 9);
+
+        // 6. A/B quick-equip slot swap: equip Sword back to A -> pressing A swings sword!
+        link.inventory.assign_slot_a(oracle_sim::EquipmentItem::Sword);
+        let _ = sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
+        let _ = sim.step_with_world(&mut link, PlayerInput { action_a: true, ..Default::default() }, region, &world, &data);
+        assert!(link.sword_timer > 0, "{game}: swapping Sword to Slot A must immediately swing on A");
+    }
+}
+
+#[test]
+fn track_c1_thrown_bomb_bounce_and_throw_anim_both_roms() {
+    for rom in load_both_roms() {
+        let game = rom.game_id();
+        let region = overworld_region(game);
+        let world = TestTileWorld::new(region);
+        let data = RomSimProvider::new(&rom);
+        let mut sim = WorldSim::new();
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(32, 64));
+        link.facing = Facing::Right;
+        link.inventory.grant_item(oracle_sim::EquipmentItem::Bombs, game);
+        link.inventory.bombs = 5;
+        link.inventory.assign_slot_a(oracle_sim::EquipmentItem::Bombs);
+
+        // Place bomb on A
+        let _ = sim.step_with_world(
+            &mut link,
+            PlayerInput { action_a: true, ..Default::default() },
+            region,
+            &world,
+            &data,
+        );
+        let _ = sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
+
+        // Lift bomb with A
+        let _ = sim.step_with_world(
+            &mut link,
+            PlayerInput { action_a: true, ..Default::default() },
+            region,
+            &world,
+            &data,
+        );
+        assert!(link.carrying.as_ref().is_some_and(|c| c.is_bomb));
+        let _ = sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
+
+        // Throw bomb with A: Anim 0x16 -> throw_timer == 8, SFX 0x51
+        let throw_evs = sim.step_with_world(
+            &mut link,
+            PlayerInput { action_a: true, ..Default::default() },
+            region,
+            &world,
+            &data,
+        );
+        assert_eq!(link.throw_timer, 8, "{game}: throw_timer must match Anim 0x16 (8 ticks)");
+        assert!(
+            throw_evs.iter().any(|e| matches!(e, SimEvent::PlaySfx(0x51))),
+            "{game}: throw must play SFX 0x51"
+        );
+
+        // Track z_subpx bounces across 70 ticks
+        let mut bounce_sfx_count = 0usize;
+        let mut saw_rebound_up = false;
+        let mut prev_z = i32::MAX;
+        for _ in 0..70 {
+            let evs = sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
+            bounce_sfx_count += evs.iter().filter(|e| matches!(e, SimEvent::PlaySfx(0x52))).count();
+            if let Some(bomb) = sim.entities().iter().find(|e| e.alive && e.rom_id == oracle_sim::entity::ITEM_ENT_BOMB) {
+                if prev_z == 0 && bomb.z_subpx > 0 {
+                    saw_rebound_up = true;
+                }
+                prev_z = bomb.z_subpx;
+            }
+        }
+        assert!(saw_rebound_up, "{game}: thrown bomb must bounce upward off the ground (`07:6220`)");
+        assert!(bounce_sfx_count >= 2, "{game}: thrown bomb must emit SFX 0x52 on bounces");
+        let settled_bomb = sim
+            .entities()
+            .iter()
+            .find(|e| e.alive && e.rom_id == oracle_sim::entity::ITEM_ENT_BOMB)
+            .expect("bomb should still be ticking before fuse ends");
+        assert_eq!(settled_bomb.z_subpx, 0, "{game}: bomb must settle at z=0 after bouncing");
+        assert_eq!(settled_bomb.vel_x, 0, "{game}: bomb must stop horizontally after settling");
     }
 }

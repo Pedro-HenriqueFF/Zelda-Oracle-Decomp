@@ -39,6 +39,20 @@ pub const CLIFF_JUMP_SPEED_Z_SUBPX: i32 = 0x180;
 pub const CLIFF_JUMP_GRAVITY_SUBPX: i32 = 0x20;
 /// Total airborne ticks for `v0 = 0x180, g = 0x20` (`2 * 0x180 / 0x20 = 24` ticks).
 pub const CLIFF_JUMP_DURATION_TICKS: u8 = 24;
+/// Exact SM83 Roc's Feather initial upward velocity (`06:5165`: `ld bc, $fe20` = `1.875 px/tick`, 30-tick arc).
+pub const ROCS_FEATHER_SPEED_Z_SUBPX: i32 = 0x1E0;
+/// Pegasus Seed cardinal walk speed (`1.5x` normal = `384` subpx/tick).
+pub const PEGASUS_WALK_SPEED_SUBPX: i32 = 384;
+/// Pegasus Seed diagonal walk speed (`~1.5x` normal = `272` subpx/tick).
+pub const PEGASUS_DIAG_SPEED_SUBPX: i32 = 272;
+/// Exact SM83 Pegasus Seed boost duration (`06:4DA0`: `480` ticks = 8 seconds).
+pub const PEGASUS_DURATION_TICKS: u16 = 480;
+/// Exact SM83 Bomb fuse duration (`07:6515` S: 80 steady + 40 flash = 120 ticks).
+pub const BOMB_FUSE_TICKS: u8 = 120;
+/// Exact SM83 Bomb explosion active duration (`07:6536` S: 4+4+3+7+8+8 = 34 ticks).
+pub const BOMB_EXPLOSION_TICKS: u8 = 34;
+/// Power Bracelet grab hold duration (`12` ticks) before lifting a tile.
+pub const BRACELET_GRAB_TICKS: u8 = 12;
 /// Exact SM83 3-frame pit-fall duration (`06:5C59`: `16 + 10 + 10 = 36` ticks).
 pub const PIT_FALL_TICKS: u8 = 36;
 /// Exact SM83 deep-water drowning splash duration (`06:5C40`: `6 + 16 + 6 = 28` ticks).
@@ -183,6 +197,57 @@ impl EquipmentItem {
     }
 }
 
+/// The 5 Mystical Seed types (`0x20..=0x24`) usable with the Seed Satchel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum SeedKind {
+    #[default]
+    Ember = 0,
+    Scent = 1,
+    Pegasus = 2,
+    Gale = 3,
+    Mystery = 4,
+}
+
+impl SeedKind {
+    pub const ALL: [Self; 5] = [
+        Self::Ember,
+        Self::Scent,
+        Self::Pegasus,
+        Self::Gale,
+        Self::Mystery,
+    ];
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    pub const fn treasure_id(self) -> u8 {
+        0x20 + (self as u8)
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Ember => "EMBER SEEDS",
+            Self::Scent => "SCENT SEEDS",
+            Self::Pegasus => "PEGASUS SEEDS",
+            Self::Gale => "GALE SEEDS",
+            Self::Mystery => "MYSTERY SEEDS",
+        }
+    }
+}
+
+/// An object (pot, bush, rock, or lit bomb) currently carried overhead by Link via Power Bracelet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CarriedObject {
+    pub tile_id: u8,
+    pub replacement_tile_id: u8,
+    pub drop_category: u8,
+    pub particle_interaction_id: Option<u8>,
+    pub particle_subid: u8,
+    pub is_bomb: bool,
+    pub bomb_fuse_remaining: u8,
+}
+
 /// Link's collected equipment, A/B quick-equip slots, dungeon items, and obtained ROM treasures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkInventory {
@@ -190,6 +255,8 @@ pub struct LinkInventory {
     pub slot_a: Option<EquipmentItem>,
     pub slot_b: Option<EquipmentItem>,
     pub bombs: u8,
+    pub seeds: [u8; 5],
+    pub selected_seed: SeedKind,
     pub has_dungeon_map: bool,
     pub has_compass: bool,
     pub has_boss_key: bool,
@@ -203,6 +270,8 @@ impl Default for LinkInventory {
             slot_a: Some(EquipmentItem::Sword),
             slot_b: Some(EquipmentItem::Shield),
             bombs: 0,
+            seeds: [0; 5],
+            selected_seed: SeedKind::Ember,
             has_dungeon_map: false,
             has_compass: false,
             has_boss_key: false,
@@ -216,6 +285,45 @@ impl LinkInventory {
         self.collected.contains(&item)
     }
 
+    pub fn seed_count(&self, seed: SeedKind) -> u8 {
+        self.seeds[seed.index()]
+    }
+
+    pub fn selected_seed_count(&self) -> u8 {
+        self.seeds[self.selected_seed.index()]
+    }
+
+    pub fn consume_bomb(&mut self) -> bool {
+        if self.bombs > 0 {
+            self.bombs -= 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn consume_seed(&mut self, seed: SeedKind) -> bool {
+        let slot = &mut self.seeds[seed.index()];
+        if *slot > 0 {
+            *slot -= 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn cycle_selected_seed(&mut self) {
+        let start = self.selected_seed.index();
+        for offset in 1..=5 {
+            let cand = SeedKind::ALL[(start + offset) % 5];
+            if self.seeds[cand.index()] > 0 {
+                self.selected_seed = cand;
+                return;
+            }
+        }
+        self.selected_seed = SeedKind::ALL[(start + 1) % 5];
+    }
+
     pub fn grant_item(&mut self, item: EquipmentItem, game: oracle_rom::GameId) {
         if !self.collected.contains(&item) {
             self.collected.push(item);
@@ -226,6 +334,8 @@ impl LinkInventory {
         }
         if item == EquipmentItem::Bombs {
             self.bombs = (self.bombs + 10).min(30);
+        } else if item == EquipmentItem::SeedSatchel && self.seeds[0] == 0 {
+            self.seeds[0] = 20;
         }
     }
 
@@ -237,6 +347,13 @@ impl LinkInventory {
             self.grant_item(item, game);
         }
         match treasure_id {
+            0x20..=0x24 => {
+                let idx = usize::from(treasure_id - 0x20);
+                self.seeds[idx] = (self.seeds[idx] + 10).min(50);
+                if !self.has_item(EquipmentItem::SeedSatchel) {
+                    self.grant_item(EquipmentItem::SeedSatchel, game);
+                }
+            }
             0x31 => self.has_boss_key = true,
             0x32 => self.has_compass = true,
             0x33 => self.has_dungeon_map = true,
@@ -328,6 +445,24 @@ pub struct LinkState {
     pub item_hold_world_pos: Option<(f32, f32)>,
     /// Previous tick's `action_a` state for rising-edge chest/signpost interaction detection.
     pub prev_action_a: bool,
+    /// Previous tick's `action_b` state for rising-edge item activation.
+    pub prev_action_b: bool,
+    /// True while airborne from Roc's Feather (`06:5165`, `v0 = 0x1E0`, `g = 0x20`).
+    pub rocs_feather_jump: bool,
+    /// Elapsed ticks in current Roc's Feather jump (`0..30`, matching `Anim 0x18` `06:5CD6`).
+    pub jump_elapsed_ticks: u8,
+    /// Remaining ticks of Pegasus Seed 1.5x speed boost (`06:4DA0`: 480 ticks).
+    pub pegasus_timer: u16,
+    /// Consecutive ticks gripping a liftable tile with Power Bracelet (`0..=BRACELET_GRAB_TICKS`).
+    pub grab_timer: u8,
+    /// Remaining ticks of Power Bracelet lift-up animation (`Anim 0x12`: 11 ticks).
+    pub lift_timer: u8,
+    /// Remaining ticks of Power Bracelet throw follow-through (`Anim 0x13`: 10 ticks).
+    pub throw_timer: u8,
+    /// Remaining ticks of Seed Satchel / Bomb drop arm-swing (`Anim 0x21`: 8 ticks).
+    pub item_use_timer: u8,
+    /// Currently carried pot/bush/rock/bomb overhead via Power Bracelet.
+    pub carrying: Option<CarriedObject>,
     /// Remaining ticks of a 0-heart death/respawn pause (`0` = alive).
     pub death_timer: u8,
     /// Last verified dry walkable ground position for pit/water hazard recovery.
@@ -379,6 +514,15 @@ impl LinkState {
             item_hold_gfx_id: None,
             item_hold_world_pos: None,
             prev_action_a: false,
+            prev_action_b: false,
+            rocs_feather_jump: false,
+            jump_elapsed_ticks: 0,
+            pegasus_timer: 0,
+            grab_timer: 0,
+            lift_timer: 0,
+            throw_timer: 0,
+            item_use_timer: 0,
+            carrying: None,
             death_timer: 0,
             last_safe_pos: pos,
             respawn_pos: pos,
@@ -405,6 +549,13 @@ impl LinkState {
         self.in_tall_grass = false;
         self.z_subpx = 0;
         self.z_vel_subpx = 0;
+        self.rocs_feather_jump = false;
+        self.jump_elapsed_ticks = 0;
+        self.grab_timer = 0;
+        self.lift_timer = 0;
+        self.throw_timer = 0;
+        self.item_use_timer = 0;
+        self.carrying = None;
         self.drop_gravity_subpx = 0;
         self.warp_walk_timer = 0;
         self.warp_walk_vx = 0;
@@ -461,13 +612,25 @@ impl LinkState {
         }
     }
 
-    /// Maps `ledge_hop_timer` (`24` down to `1`) onto the exact 3-frame `Anim 0x18` (`06:5CD6`:
-    /// `09 d8, 09 dc, 06 e0` = 9 + 9 + 6 ticks) front-flip jump animation.
-    pub const fn jump_anim_frame(&self) -> usize {
-        match self.ledge_hop_timer {
-            16..=255 => 0,
-            7..=15 => 1,
-            _ => 2,
+    /// Maps `ledge_hop_timer` (`24` down to `1`) or Roc's Feather `jump_elapsed_ticks` (`0..30`)
+    /// onto the exact 3-frame `Anim 0x18` (`06:5CD6`: `09 d8, 09 dc, 06 e0` = 9+9+6 ticks;
+    /// ticks `24..30` return `None` for the upright landing pose!).
+    pub const fn jump_anim_frame(&self) -> Option<usize> {
+        if self.rocs_feather_jump {
+            match self.jump_elapsed_ticks {
+                0..=8 => Some(0),
+                9..=17 => Some(1),
+                18..=23 => Some(2),
+                _ => None,
+            }
+        } else if self.ledge_hop_timer > 0 {
+            Some(match self.ledge_hop_timer {
+                16..=255 => 0,
+                7..=15 => 1,
+                _ => 2,
+            })
+        } else {
+            None
         }
     }
 
@@ -670,6 +833,18 @@ impl LinkState {
         if self.invuln_timer > 0 {
             self.invuln_timer -= 1;
         }
+        if self.pegasus_timer > 0 {
+            self.pegasus_timer -= 1;
+        }
+        if self.lift_timer > 0 {
+            self.lift_timer -= 1;
+        }
+        if self.throw_timer > 0 {
+            self.throw_timer -= 1;
+        }
+        if self.item_use_timer > 0 {
+            self.item_use_timer -= 1;
+        }
 
         // 0-heart death & respawn cycle.
         if self.death_timer > 0 {
@@ -831,13 +1006,46 @@ impl LinkState {
             return;
         }
 
+        let action_a_pressed = input.action_a && !self.prev_action_a;
+        let action_b_pressed = input.action_b && !self.prev_action_b;
+        self.prev_action_a = input.action_a;
+        self.prev_action_b = input.action_b;
+
+        let sword_input = (self.inventory.slot_a == Some(EquipmentItem::Sword) && input.action_a)
+            || (self.inventory.slot_b == Some(EquipmentItem::Sword) && input.action_b);
+        let shield_input = (self.inventory.slot_a == Some(EquipmentItem::Shield) && input.action_a)
+            || (self.inventory.slot_b == Some(EquipmentItem::Shield) && input.action_b);
+        let feather_pressed = (self.inventory.slot_a == Some(EquipmentItem::RocsFeather)
+            && action_a_pressed)
+            || (self.inventory.slot_b == Some(EquipmentItem::RocsFeather) && action_b_pressed);
+
+        // Advance active Roc's Feather jump arc (`06:5165`: `v0 = 0x1E0`, gravity `0x20`).
+        if self.rocs_feather_jump {
+            self.z_subpx += self.z_vel_subpx;
+            self.z_vel_subpx -= CLIFF_JUMP_GRAVITY_SUBPX;
+            self.jump_elapsed_ticks = self.jump_elapsed_ticks.saturating_add(1);
+            if self.z_subpx <= 0 {
+                self.z_subpx = 0;
+                self.z_vel_subpx = 0;
+                self.rocs_feather_jump = false;
+                self.jump_elapsed_ticks = 0;
+            }
+        } else if feather_pressed && self.z_subpx == 0 && self.carrying.is_none() && self.sword_timer == 0
+        {
+            self.z_vel_subpx = ROCS_FEATHER_SPEED_Z_SUBPX;
+            self.rocs_feather_jump = true;
+            self.jump_elapsed_ticks = 0;
+            self.pit_suction_counter = 0;
+        }
+
         if self.sword_timer > 0 {
             self.sword_timer -= 1;
-        } else if input.action_a {
+        } else if sword_input && self.carrying.is_none() {
             self.sword_timer = oracle_rom::sprites::WOODEN_SWORD_SWING_TICKS;
         }
 
-        self.shield_active = input.action_b && self.sword_timer == 0;
+        self.shield_active =
+            shield_input && self.has_shield && self.sword_timer == 0 && self.carrying.is_none();
 
         let mut dx: i32 = 0;
         let mut dy: i32 = 0;
@@ -892,7 +1100,13 @@ impl LinkState {
             }
         }
 
-        let base_speed = if dx != 0 && dy != 0 {
+        let base_speed = if self.pegasus_timer > 0 {
+            if dx != 0 && dy != 0 {
+                PEGASUS_DIAG_SPEED_SUBPX
+            } else {
+                PEGASUS_WALK_SPEED_SUBPX
+            }
+        } else if dx != 0 && dy != 0 {
             LINK_DIAG_SPEED_SUBPX
         } else {
             LINK_WALK_SPEED_SUBPX
@@ -996,6 +1210,13 @@ impl LinkState {
     /// - `TileHazard::ShallowWater`: sets `wading = true` for animated foot ripples.
     /// - Dry walkable `col == 0`: updates `last_safe_pos`.
     fn update_ground_hazards(&mut self, world: &impl TileWorld, data: &dyn SimDataProvider) {
+        // Airborne Link (Roc's Feather or drop-in) is immune to ground hazards.
+        if self.z_subpx > 0 {
+            self.wading = false;
+            self.in_tall_grass = false;
+            self.pit_suction_counter = 0;
+            return;
+        }
         let cx = self.pos.pixel_x();
         let cy = self.pos.pixel_y() + 2;
         let col_type = world.collision_type_at_world_px(cx, cy);
