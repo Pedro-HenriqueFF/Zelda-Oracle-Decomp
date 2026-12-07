@@ -13,6 +13,10 @@ use oracle_rom::drops::{
     PickupInfo,
 };
 use oracle_rom::enemies::{lookup_enemy_stats, EnemyStatEntry};
+use oracle_rom::scripts::{
+    decode_script_instruction, load_shop_item, resolve_npc_script, NpcScriptBinding,
+    ScriptInstruction, ShopItemEntry,
+};
 use oracle_rom::sprites::Facing;
 use oracle_rom::tiles_breakable::{
     load_breakable_tile_rules, wooden_sword_tile_probes, BreakableTileRule, SwordTileProbe,
@@ -96,6 +100,27 @@ pub trait SimDataProvider {
     }
     /// Looks up the real ROM chest contents for `(group, room_id)` (`00:109A` S / `00:10CC` A).
     fn chest_reward(&self, _group: u8, _room_id: u8) -> Option<ChestRewardInfo> {
+        None
+    }
+    /// Decodes a single Oracle Script instruction at `(bank, pc)`.
+    fn decode_script(
+        &self,
+        _bank: u8,
+        _pc: u16,
+        _has_high_text_index: bool,
+    ) -> Option<(ScriptInstruction, u16)> {
+        None
+    }
+    /// Resolves the ROM script binding for an NPC Interaction `(interaction_id, subid)`.
+    fn resolve_npc_script(&self, _interaction_id: u8, _subid: u8) -> Option<NpcScriptBinding> {
+        None
+    }
+    /// Loads a shop item's price & treasure reward from Bank `08`/`09`.
+    fn shop_item(&self, _subid: u8) -> Option<ShopItemEntry> {
+        None
+    }
+    /// Resolves a `treasureObjectData` reward for `(treasure_id, subid)`.
+    fn treasure_reward(&self, _treasure_id: u8, _subid: u8) -> Option<ChestRewardInfo> {
         None
     }
 }
@@ -182,6 +207,27 @@ impl SimDataProvider for RomSimProvider<'_> {
             Ok(Some(c)) => (c.treasure_id, c.treasure_subid),
             _ => (0x28, 0x03),
         };
+        self.treasure_reward(treasure_id, treasure_subid)
+    }
+
+    fn decode_script(
+        &self,
+        bank: u8,
+        pc: u16,
+        has_high_text_index: bool,
+    ) -> Option<(ScriptInstruction, u16)> {
+        decode_script_instruction(self.rom, bank, pc, has_high_text_index).ok()
+    }
+
+    fn resolve_npc_script(&self, interaction_id: u8, subid: u8) -> Option<NpcScriptBinding> {
+        resolve_npc_script(self.rom, interaction_id, subid)
+    }
+
+    fn shop_item(&self, subid: u8) -> Option<ShopItemEntry> {
+        load_shop_item(self.rom, subid)
+    }
+
+    fn treasure_reward(&self, treasure_id: u8, treasure_subid: u8) -> Option<ChestRewardInfo> {
         let info = lookup_treasure_object(self.rom, treasure_id, treasure_subid).ok()?;
         let rupees = if treasure_id == 0x28 {
             lookup_rupee_value(self.rom, info.param).unwrap_or(20)

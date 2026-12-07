@@ -358,6 +358,12 @@ pub fn load_object_sprite_sequence_with_palettes(
                     // `INTERAC_TREASURE` (`0x60`): low nibble of `resolved[2]` selects the
                     // exact OAM shape animation (e.g. `0` = 8x16 small rupee, `3` = 16x16 big rupee).
                     resolved[2] & 0x0F
+                } else if state == 0
+                    && matches!(rom_id, 0x22..=0x46 | 0x4C | 0x54 | 0x80 | 0x89)
+                {
+                    // Directional NPCs (`0B:4280` `turntofacelink` -> `00:25CB` `interactionSetAnimation`):
+                    // animations `0..=3` correspond to Up, Right, Down, Left!
+                    facing.index() as u8
                 } else {
                     state
                 };
@@ -375,10 +381,22 @@ pub fn load_object_sprite_sequence_with_palettes(
 
     let anim_bank = anim_table.bank();
     let anim_list_ptr = rom.read_u16_le(anim_table.offset(u16::from(rom_id) * 2))?;
-    let anim_stream_ptr = rom.read_u16_le(
-        BankAddr::new(anim_bank, anim_list_ptr).offset(u16::from(anim_idx) * 2),
-    )?;
-    let oam_indices = read_animation_oam_indices(rom, BankAddr::new(anim_bank, anim_stream_ptr))?;
+    let try_anim = |idx: u8| -> Result<Vec<u8>, RomError> {
+        let ptr = rom.read_u16_le(
+            BankAddr::new(anim_bank, anim_list_ptr).offset(u16::from(idx) * 2),
+        )?;
+        if !(0x4000..0x8000).contains(&ptr) {
+            return Err(RomError::InvalidFormat(format!(
+                "anim stream ptr 0x{ptr:04X} out of ROM bank range"
+            )));
+        }
+        read_animation_oam_indices(rom, BankAddr::new(anim_bank, ptr))
+    };
+    let oam_indices = match try_anim(anim_idx) {
+        Ok(indices) => indices,
+        Err(_) if anim_idx != 0 => try_anim(0)?,
+        Err(e) => return Err(e),
+    };
 
     let oam_subtable_ptr = rom.read_u16_le(oam_table.offset(u16::from(rom_id) * 2))?;
     let oam_subtable_addr = BankAddr::new(oam_table.bank(), oam_subtable_ptr);

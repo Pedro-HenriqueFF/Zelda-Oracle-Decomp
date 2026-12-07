@@ -12,6 +12,8 @@ Clean-room, **bit-exact** native PC engine written in **Rust** hosting both *The
 2. **SM83-First, Zero-Approximation Discipline:**
    - Before implementing **any** base-game mechanic, **disassemble the exact SM83 routine in both `AZ7E` and `AZ8E`** using `oracle-inspect` (and check `docs/ROM_SPEC.md` first so already-verified addresses are never re-derived).
    - **Never guess metatile, sprite, or table IDs:** always verify metatile IDs against real rooms (`oracle-inspect room`), Bank `05`/`06` tables, and visually inspect decoded tileset sheets (`oracle-inspect tileset --game <seasons|ages> --group <g> --room <r> --out <scratch.png>`) in **both** `AZ7E` and `AZ8E` before referencing any tile ID in code or tests.
+   - **Zero-Synthetic-UI Rule:** Never hand-draw UI shapes, cursors, badges, or placeholder text (`draw_corner_cursor`, synthetic `"SAVE"`, etc.) whenever the ROM has a tilemap, tile, or OAM sprite for it — always disassemble the Bank `02`/`06` draw routine first and decode the authentic ROM tiles & palettes (`$8000` vs `$8800` VRAM addressing verified).
+   - **Mandatory Full-Composite Visual Gate:** Before reporting any UI, menu, HUD, or sprite change as complete, dump and visually inspect the **final composite rendered PNG** (with all items, badges, text, and cursors drawn together, not just backgrounds) for **both** `AZ7E` and `AZ8E` using `read_file` to catch mismatches before the user ever launches the app.
    - Never substitute placeholder physics, animations, or hardcoded nudges when the real GBC ROM specifies exact tables/states.
    - External community specs may be consulted only to confirm tricky compression/bytecode formats—never copy third-party code verbatim.
 3. **Respect Crate Boundaries:**

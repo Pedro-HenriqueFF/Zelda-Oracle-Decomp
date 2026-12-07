@@ -10,6 +10,7 @@ pub mod graphics;
 pub mod metasprites;
 pub mod objects;
 pub mod rom;
+pub mod scripts;
 pub mod sha256;
 pub mod sm83;
 pub mod sprites;

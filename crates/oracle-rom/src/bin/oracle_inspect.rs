@@ -648,6 +648,51 @@ fn cmd_chests_and_signs(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_inventory_bg(args: &[String]) -> Result<(), String> {
+    let rom = load_game(args)?;
+    let submenu = get_flag(args, "--submenu")
+        .map(|s| parse_num(&s))
+        .transpose()?
+        .unwrap_or(0) as u8;
+    let out = get_flag(args, "--out").ok_or("missing required flag --out <file.png>")?;
+    let (w, h, mut rgba) =
+        oracle_rom::ui_assets::load_authentic_inventory_bg(&rom, submenu).map_err(|e| e.to_string())?;
+    // For submenu 0 visual verification, overlay decoded 3F:6D63/6D87 icons for Sword (0x05),
+    // Shield (0x01), Bombs (0x03), and Feather (0x17) at exact 02:5B0B grid coordinates!
+    if submenu == 0 {
+        for (i, tid) in [0x05u8, 0x01, 0x03, 0x17].iter().enumerate() {
+            if let Some(cell) = oracle_rom::ui_assets::decode_inventory_item_cell_24x16(&rom, *tid, 1) {
+                let ox = 24 + i * 32;
+                let oy = 8;
+                for y in 0..16 {
+                    for x in 0..24 {
+                        let s = (y * 24 + x) * 4;
+                        if cell[s + 3] > 0 {
+                            let d = (((oy + y) * w as usize) + (ox + x)) * 4;
+                            rgba[d..d + 4].copy_from_slice(&cell[s..s + 4]);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((cl, cr)) = oracle_rom::ui_assets::decode_inventory_cursor_8x16(&rom) {
+            for (ox, spr) in [(16usize, &cl), (48usize, &cr)] {
+                for y in 0..16 {
+                    for x in 0..8 {
+                        let s = (y * 8 + x) * 4;
+                        if spr[s + 3] > 0 {
+                            let d = (((8 + y) * w as usize) + (ox + x)) * 4;
+                            rgba[d..d + 4].copy_from_slice(&spr[s..s + 4]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    write_png_rgba(&PathBuf::from(out), w, h, &rgba)?;
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let Some(cmd) = args.get(1).map(String::as_str) else {
@@ -669,6 +714,7 @@ fn main() -> ExitCode {
         "text" => cmd_text(&args[2..]),
         "font" => cmd_font(&args[2..]),
         "chests" => cmd_chests_and_signs(&args[2..]),
+        "inventory-bg" => cmd_inventory_bg(&args[2..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())

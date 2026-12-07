@@ -65,6 +65,46 @@ impl DialogueState {
     /// Opens a decoded ROM text string in the framed dialogue box.
     pub fn open(&mut self, decoded: &DecodedText, item_get_mode: bool) {
         self.pages = paginate_decoded_text(decoded);
+        // Detect authentic Capcom `0x08` shop/prompt choice lines (`"  OK No thanks"` or `"  Yes No"`)
+        // when no explicit `0x0C 0x00..0x07` markers were emitted.
+        for page in &mut self.pages {
+            if page.choices.is_empty() {
+                for (li, line) in page.lines.iter().enumerate() {
+                    let s: String = line
+                        .iter()
+                        .map(|c| match c.glyph {
+                            CellGlyph::Char(b) => b as char,
+                            CellGlyph::Symbol(_) => ' ',
+                        })
+                        .collect();
+                    if let (Some(ok_col), Some(no_col)) = (s.find("OK"), s.find("No")) {
+                        page.choices.push(ChoiceMarker {
+                            line: li,
+                            col: ok_col,
+                            option_index: 0,
+                        });
+                        page.choices.push(ChoiceMarker {
+                            line: li,
+                            col: no_col,
+                            option_index: 1,
+                        });
+                        break;
+                    } else if let (Some(yes_col), Some(no_col)) = (s.find("Yes"), s.find("No")) {
+                        page.choices.push(ChoiceMarker {
+                            line: li,
+                            col: yes_col,
+                            option_index: 0,
+                        });
+                        page.choices.push(ChoiceMarker {
+                            line: li,
+                            col: no_col,
+                            option_index: 1,
+                        });
+                        break;
+                    }
+                }
+            }
+        }
         self.current_page = 0;
         self.revealed_chars = 0;
         self.reveal_timer = 0;

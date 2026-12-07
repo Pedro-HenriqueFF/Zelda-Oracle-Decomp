@@ -1718,3 +1718,76 @@ fn b1_audit_all_signposts_across_every_room_in_both_roms() {
         assert!(matched_exact >= 15);
     }
 }
+
+#[test]
+fn b2_decode_real_rom_npc_scripts_and_shop_tables_both_roms() {
+    use oracle_rom::scripts::{
+        decode_script_instruction, load_shop_item, resolve_npc_script, ScriptInstruction,
+    };
+    use oracle_rom::text::{decode_text, TextSubstitutions};
+
+    let (seasons, ages) = discover_both_roms();
+    let subs = TextSubstitutions::default();
+
+    // 1. Seasons Horon Village NPC `0x3D` (`08:594A` -> `08:59F6` -> `0B:51B3`)
+    let s_npc = resolve_npc_script(&seasons, 0x3D, 0x80).expect("Seasons NPC 0x3D script");
+    assert_eq!(s_npc.bank, 0x0B);
+    assert_eq!(s_npc.addr, 0x51B3);
+    let (inst0, next_pc) = decode_script_instruction(&seasons, s_npc.bank, s_npc.addr, false).unwrap();
+    assert_eq!(
+        inst0,
+        ScriptInstruction::SetTextId {
+            group: 0x10,
+            index: 0x00,
+        }
+    );
+    let (inst1, _) = decode_script_instruction(&seasons, s_npc.bank, next_pc, false).unwrap();
+    assert!(matches!(inst1, ScriptInstruction::JumpIfMemoryEq { addr: 0xCC01, .. }));
+
+    // 2. Ages Lynna City NPC `0x3D` (`08:7F53` -> `0C:5D90`) & `0x44` (`09:562A` -> `0C:602B`)
+    let a_npc3d = resolve_npc_script(&ages, 0x3D, 0x00).expect("Ages NPC 0x3D script");
+    assert_eq!(a_npc3d.bank, 0x0C);
+    assert_eq!(a_npc3d.addr, 0x5D90);
+    let (a_inst0, _) = decode_script_instruction(&ages, a_npc3d.bank, a_npc3d.addr, false).unwrap();
+    assert_eq!(
+        a_inst0,
+        ScriptInstruction::JumpIfGlobalFlagSet {
+            flag: 0x11,
+            target: 0x5D97,
+        }
+    );
+
+    let a_npc44 = resolve_npc_script(&ages, 0x44, 0x03).expect("Ages NPC 0x44 subid 3 script");
+    assert_eq!(a_npc44.bank, 0x0C);
+    let (a_44_0, _) = decode_script_instruction(&ages, a_npc44.bank, a_npc44.addr, false).unwrap();
+    assert!(matches!(a_44_0, ScriptInstruction::RunScriptSetText { group: Some(0x16), .. }));
+
+    // 3. Real ROM Shop Item Tables (`08:4C93`/`08:4CCE` S & `09:44BA`/`09:44F7` A) + TX_0E prompts
+    for rom in [&seasons, &ages] {
+        let hearts = load_shop_item(rom, 0x01).expect("shop subid 0x01 (3 Hearts)");
+        let shield = load_shop_item(rom, 0x03).expect("shop subid 0x03 (Wooden Shield)");
+        let bombs = load_shop_item(rom, 0x04).expect("shop subid 0x04 (10 Bombs)");
+        assert_eq!((hearts.price, hearts.treasure_id, hearts.text_index), (10, 0x29, 0x02));
+        assert_eq!((shield.price, shield.treasure_id, shield.text_index), (30, 0x01, 0x03));
+        assert_eq!((bombs.price, bombs.treasure_id, bombs.text_index), (20, 0x03, 0x04));
+
+        let greet = decode_text(rom, 0x0E, 0x00, &subs).unwrap();
+        assert!(greet.plain_text.contains("Welcome"), "{}: {:?}", rom.game_id(), greet.plain_text);
+
+        let no_rupees = decode_text(rom, 0x0E, 0x06, &subs).unwrap();
+        assert!(
+            no_rupees.plain_text.contains("Rupees"),
+            "{}: {:?}",
+            rom.game_id(),
+            no_rupees.plain_text
+        );
+
+        let prompt_hearts = decode_text(rom, 0x0E, 0x02, &subs).unwrap();
+        assert!(prompt_hearts.plain_text.contains("3 Hearts"));
+        assert!(
+            !prompt_hearts.plain_text.contains("Welcome"),
+            "{}: TX_0E02 must terminate cleanly on 0x0F 0x00 without bleeding into TX_0E00",
+            rom.game_id()
+        );
+    }
+}

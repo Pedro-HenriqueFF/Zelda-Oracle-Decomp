@@ -39,6 +39,41 @@ pub struct HudAssets {
     pub bracket_right: [u8; 8 * 8 * 4],
 }
 
+/// Decodes an authentic 16×16 RGBA8 ROM icon for any `TREASURE_*` ID directly from
+/// `treasureObjectData` (`15:5129` S / `16:5332` A) + `Interaction 0x60` OAM metasprites!
+pub fn decode_treasure_icon_16x16(
+    rom: &OracleRom,
+    treasure_id: u8,
+    subid: u8,
+) -> Option<[u8; 16 * 16 * 4]> {
+    let info = crate::chests::lookup_treasure_object(rom, treasure_id, subid).ok()?;
+    let seq = crate::metasprites::load_object_sprite_sequence(
+        rom,
+        crate::objects::ObjectKind::Interaction,
+        0x60,
+        info.gfx_index,
+        0,
+        crate::sprites::Facing::Down,
+    )
+    .ok()?;
+    let frame = seq.frames.first()?;
+    let mut out = [0u8; 16 * 16 * 4];
+    let ox = (16i32 - frame.width as i32) / 2;
+    let oy = (16i32 - frame.height as i32) / 2;
+    for y in 0..frame.height as i32 {
+        for x in 0..frame.width as i32 {
+            let dx = ox + x;
+            let dy = oy + y;
+            if (0..16).contains(&dx) && (0..16).contains(&dy) {
+                let s = ((y as u32 * frame.width + x as u32) * 4) as usize;
+                let d = ((dy as usize) * 16 + (dx as usize)) * 4;
+                out[d..d + 4].copy_from_slice(&frame.rgba[s..s + 4]);
+            }
+        }
+    }
+    Some(out)
+}
+
 impl HudAssets {
     /// Extracts all authentic HUD sprites directly from the active ROM (`gfx[0xA0]`, `gfx[0x08]`,
     /// and Bank `1A` item sprites) using real GBC palettes from `pal[0x0F]` / `pal[0x0A]`.
@@ -311,6 +346,401 @@ pub fn load_ingame_minimap(rom: &OracleRom, alt_world: bool) -> Result<InGameMin
         rgba,
         cell_px: 8,
     })
+}
+
+/// Decodes the authentic GBC Inventory Screen OAM selector cursor (`02:591C`/`02:5937`:
+/// 2 × `8×16` OAM sprites using tiles `0x0C`/`0x0D` from `gfxHeaderComp[0x08]` with `OBJ[2]`
+/// from `paletteHeader[0x0A]`: `(left_hflipped_8x16, right_normal_8x16)`).
+pub fn decode_inventory_cursor_8x16(rom: &OracleRom) -> Option<([u8; 8 * 16 * 4], [u8; 8 * 16 * 4])> {
+    let mut vram = VramTileBank::default();
+    apply_gfx_header(rom, 0x08, true, &mut vram).ok()?;
+
+    let spec = tables_for(rom.game_id());
+    let mut palettes = PaletteSet::default();
+    let _ = apply_palette_header(rom, spec.base_palette_header, &mut palettes);
+    apply_palette_header(rom, 0x0A, &mut palettes).ok()?;
+    let pal = &palettes.obj[2];
+
+    let read_tile = |idx: u8| -> Tile2bpp {
+        let mut tile = Tile2bpp::default();
+        let off = usize::from(idx) * 16;
+        if off + 16 <= vram.banks[0].len() {
+            tile.bytes.copy_from_slice(&vram.banks[0][off..off + 16]);
+        }
+        tile
+    };
+    let t_top = read_tile(0x0C);
+    let t_bot = read_tile(0x0D);
+
+    let raster = |flip_x: bool| -> [u8; 8 * 16 * 4] {
+        let mut out = [0u8; 8 * 16 * 4];
+        for half in 0..2usize {
+            let tile = if half == 0 { t_top } else { t_bot };
+            for y in 0..8usize {
+                for x in 0..8usize {
+                    let ci = tile.pixel(x, y, flip_x, false);
+                    if ci == 0 {
+                        continue;
+                    }
+                    let dst = ((half * 8 + y) * 8 + x) * 4;
+                    out[dst..dst + 4].copy_from_slice(&pal[ci]);
+                }
+            }
+        }
+        out
+    };
+
+    Some((raster(true), raster(false)))
+}
+
+/// Decodes an authentic `24 × 16` RGBA8 **Inventory Screen** item cell (icon + optional `L-1`
+/// level badge from `02:5383` tiles `0x1B` + `0x10 + level` in `BG[7]`) directly from Bank `3F`
+/// `treasureDisplayData` (`3F:6D63`/`3F:6D87` S, `3F:6D41`/`3F:6D62` A).
+pub fn decode_inventory_item_cell_24x16(
+    rom: &OracleRom,
+    treasure_id: u8,
+    level: u8,
+) -> Option<[u8; 24 * 16 * 4]> {
+    let (override_table, group_table) = match rom.game_id() {
+        GameId::Seasons => (BankAddr::new(0x3F, 0x6D63), BankAddr::new(0x3F, 0x6D87)),
+        GameId::Ages => (BankAddr::new(0x3F, 0x6D41), BankAddr::new(0x3F, 0x6D62)),
+    };
+
+    let mut group_idx = 0u8;
+    let mut entry_idx = treasure_id;
+    let mut is_leveled = false;
+    let mut cur = override_table;
+    for _ in 0..32 {
+        let rec = rom.slice(cur, 3).ok()?;
+        if rec[0] == 0x00 {
+            break;
+        }
+        if rec[0] == treasure_id {
+            group_idx = rec[2];
+            if treasure_id == 0x19 {
+                entry_idx = 0;
+            } else {
+                entry_idx = level.max(1);
+                is_leveled = true;
+            }
+            break;
+        }
+        cur = cur.offset(3);
+    }
+
+    let base_ptr = rom
+        .read_u16_le(group_table.offset(u16::from(group_idx) * 2))
+        .ok()?;
+    let entry_addr = BankAddr::new(0x3F, base_ptr).offset(u16::from(entry_idx) * 7);
+    let rec = rom.slice(entry_addr, 7).ok()?;
+    let left_tile = rec[1];
+    let left_attr = rec[2];
+    let right_tile = rec[3];
+    let right_attr = rec[4];
+    let badge_mode = rec[5];
+    if left_tile == 0 && right_tile == 0 {
+        return None;
+    }
+
+    let mut vram = VramTileBank::default();
+    apply_gfx_header(rom, 0x08, true, &mut vram).ok()?;
+    apply_gfx_header(rom, 0x06, false, &mut vram).ok()?;
+    apply_gfx_header(rom, 0x04, false, &mut vram).ok()?;
+
+    let spec = tables_for(rom.game_id());
+    let mut palettes = PaletteSet::default();
+    let _ = apply_palette_header(rom, spec.base_palette_header, &mut palettes);
+    apply_palette_header(rom, 0x0A, &mut palettes).ok()?;
+
+    let mut out = [0u8; 24 * 16 * 4];
+    let read_tile_8000 = |vbk: u8, idx: u8| -> Tile2bpp {
+        let mut tile = Tile2bpp::default();
+        let off = usize::from(idx) * 16;
+        let bank = &vram.banks[usize::from(vbk & 1)];
+        if off + 16 <= bank.len() {
+            tile.bytes.copy_from_slice(&bank[off..off + 16]);
+        }
+        tile
+    };
+
+    let draw_col = |out: &mut [u8; 24 * 16 * 4], col_x: usize, raw_tile: u8, raw_attr: u8| {
+        if raw_tile == 0 {
+            return;
+        }
+        let vbk = (raw_tile >> 7) & 1;
+        let tile_top = raw_tile.wrapping_shl(1);
+        let tile_bot = tile_top.wrapping_add(1);
+        let pal_idx = usize::from((raw_attr.wrapping_add(2)) & 0x07);
+        let flip_x = (raw_attr & 0x20) != 0;
+        let flip_y = (raw_attr & 0x40) != 0;
+        let pal = &palettes.bg[pal_idx];
+
+        let t0 = read_tile_8000(vbk, tile_top);
+        let t1 = read_tile_8000(vbk, tile_bot);
+        for half in 0..2usize {
+            let tile = if flip_y {
+                if half == 0 { t1 } else { t0 }
+            } else if half == 0 {
+                t0
+            } else {
+                t1
+            };
+            for y in 0..8usize {
+                for x in 0..8usize {
+                    let ci = tile.pixel(x, y, flip_x, flip_y);
+                    if ci == 0 {
+                        continue;
+                    }
+                    let dst = (((half * 8 + y) * 24) + (col_x + x)) * 4;
+                    out[dst..dst + 4].copy_from_slice(&pal[ci]);
+                }
+            }
+        }
+    };
+
+    draw_col(&mut out, 0, left_tile, left_attr);
+    draw_col(&mut out, 8, right_tile, right_attr);
+
+    // Mirror `02:53AE` (`badge_mode == 0x00` / leveled Sword, Shield, Boomerang, Bracelet, etc.):
+    // draw authentic `L-` (`tile 0x1A` at `02:53BD`) at `(x + 8, y + 8)` and level digit (`0x10 + level`) at `(x + 16, y + 8)`!
+    if is_leveled && badge_mode == 0x00 {
+        let pal = &palettes.bg[7];
+        for (dx, tid) in [(8usize, 0x1Au8), (16usize, 0x10u8 + level.clamp(1, 3))] {
+            let t = read_tile_8000(0, tid);
+            for y in 0..8usize {
+                for x in 0..8usize {
+                    let ci = t.pixel(x, y, false, false);
+                    if ci == 0 {
+                        continue;
+                    }
+                    let dst = (((8 + y) * 24) + (dx + x)) * 4;
+                    out[dst..dst + 4].copy_from_slice(&pal[ci]);
+                }
+            }
+        }
+    }
+
+    if out.as_chunks::<4>().0.iter().all(|px| px[3] == 0) {
+        return None;
+    }
+    Some(out)
+}
+
+/// Decodes an authentic 16×16 RGBA8 **Inventory Screen** item icon directly from Bank `3F`
+/// `treasureDisplayData` (`3F:6D63`/`3F:6D87` S, `3F:6D41`/`3F:6D62` A, 7 bytes/entry) +
+/// `02:5CCF`/`02:5CEC` using `gfxHeaderComp[0x08]` + `gfxHeader[0x06]` + `gfxHeader[0x04]` +
+/// `paletteHeader[0x0A]`!
+pub fn decode_inventory_item_icon_16x16(
+    rom: &OracleRom,
+    treasure_id: u8,
+) -> Option<[u8; 16 * 16 * 4]> {
+    let (override_table, group_table) = match rom.game_id() {
+        GameId::Seasons => (BankAddr::new(0x3F, 0x6D63), BankAddr::new(0x3F, 0x6D87)),
+        GameId::Ages => (BankAddr::new(0x3F, 0x6D41), BankAddr::new(0x3F, 0x6D62)),
+    };
+
+    // Mirror `3F:4731` (S) / `3F:472B` (A): scan 3-byte `[treasure_id, wram_lo, group_idx]` table
+    // for upgradable/multi-variant items (Sword, Shield, Feather, Boomerang, Bracelet, Satchel, etc.).
+    let mut group_idx = 0u8;
+    let mut entry_idx = treasure_id;
+    let mut cur = override_table;
+    for _ in 0..32 {
+        let rec = rom.slice(cur, 3).ok()?;
+        if rec[0] == 0x00 {
+            break;
+        }
+        if rec[0] == treasure_id {
+            group_idx = rec[2];
+            // Seed Satchel (`0x19`) is 0-indexed (Ember Seed = 0); leveled items (Sword/Shield/etc.) are 1-indexed (L-1 = 1).
+            entry_idx = if treasure_id == 0x19 { 0 } else { 1 };
+            break;
+        }
+        cur = cur.offset(3);
+    }
+
+    let base_ptr = rom
+        .read_u16_le(group_table.offset(u16::from(group_idx) * 2))
+        .ok()?;
+    let entry_addr = BankAddr::new(0x3F, base_ptr).offset(u16::from(entry_idx) * 7);
+    let rec = rom.slice(entry_addr, 7).ok()?;
+    let left_tile = rec[1];
+    let left_attr = rec[2];
+    let right_tile = rec[3];
+    let right_attr = rec[4];
+    if left_tile == 0 && right_tile == 0 {
+        return None;
+    }
+
+    let mut vram = VramTileBank::default();
+    apply_gfx_header(rom, 0x08, true, &mut vram).ok()?;
+    apply_gfx_header(rom, 0x06, false, &mut vram).ok()?;
+    apply_gfx_header(rom, 0x04, false, &mut vram).ok()?;
+
+    let spec = tables_for(rom.game_id());
+    let mut palettes = PaletteSet::default();
+    let _ = apply_palette_header(rom, spec.base_palette_header, &mut palettes);
+    apply_palette_header(rom, 0x0A, &mut palettes).ok()?;
+
+    let mut out = [0u8; 16 * 16 * 4];
+    // If only left_tile is present (e.g. 8x16 Sword/Shield/Bombs), center it at x=4; else draw at x=0 and x=8.
+    let single_col = right_tile == 0;
+    let draw_col = |out: &mut [u8; 16 * 16 * 4], col_x: usize, raw_tile: u8, raw_attr: u8| {
+        if raw_tile == 0 {
+            return;
+        }
+        // Mirror `02:5CEC..02:5D25`: `b += 2`, `tile = c << 1`, `vbk = carry` (bit 7 of raw_tile).
+        let vbk = (raw_tile >> 7) & 1;
+        let tile_top = raw_tile.wrapping_shl(1);
+        let tile_bot = tile_top.wrapping_add(1);
+        let pal_idx = usize::from((raw_attr.wrapping_add(2)) & 0x07);
+        let flip_x = (raw_attr & 0x20) != 0;
+        let flip_y = (raw_attr & 0x40) != 0;
+        let pal = &palettes.bg[pal_idx];
+
+        // `gfxHeaderComp[0x08]` loads inventory item icons into `$8000..$8FFF` (unsigned tile index 0..=255).
+        let read_tile_8000 = |idx: u8| -> Tile2bpp {
+            let mut tile = Tile2bpp::default();
+            let off = usize::from(idx) * 16;
+            let bank = &vram.banks[usize::from(vbk & 1)];
+            if off + 16 <= bank.len() {
+                tile.bytes.copy_from_slice(&bank[off..off + 16]);
+            }
+            tile
+        };
+        let t0 = read_tile_8000(tile_top);
+        let t1 = read_tile_8000(tile_bot);
+        for half in 0..2usize {
+            let tile = if flip_y {
+                if half == 0 { t1 } else { t0 }
+            } else if half == 0 {
+                t0
+            } else {
+                t1
+            };
+            for y in 0..8usize {
+                for x in 0..8usize {
+                    let ci = tile.pixel(x, y, flip_x, flip_y);
+                    if ci == 0 {
+                        continue;
+                    }
+                    let dst = (((half * 8 + y) * 16) + (col_x + x)) * 4;
+                    out[dst..dst + 4].copy_from_slice(&pal[ci]);
+                }
+            }
+        }
+    };
+
+    if single_col {
+        draw_col(&mut out, 4, left_tile, left_attr);
+    } else {
+        draw_col(&mut out, 0, left_tile, left_attr);
+        draw_col(&mut out, 8, right_tile, right_attr);
+    }
+    // Safety: ensure at least some opaque pixels were decoded, else let caller fall back.
+    if out.as_chunks::<4>().0.iter().all(|px| px[3] == 0) {
+        return None;
+    }
+    Some(out)
+}
+
+/// Decodes the authentic original GBC `160 × 128` (`20 × 16` tiles) Inventory Subscreen background
+/// straight from the ROM using the EXACT SM83 sequence at `02:554B..02:55B2` (S) / `02:5581..02:55E8` (A):
+/// 1. `gfxHeaderComp[0x08]` (`00:0602` S / `00:0626` A) — base inventory border & UI tiles
+/// 2. `gfxHeader[0x06]` (`00:05B6` S / `00:05DA` A, uncompressed) — Essence / SAVE / Heart Piece tiles
+/// 3. `gfxHeader[0x04]` (`02:5577` S / `02:55AD` A, uncompressed) — active submenu extra tiles
+/// 4. `paletteHeader[0x0A]` (`00:04E7` S / `00:050B` A) — authentic olive-green (Seasons) / blue (Ages) & white palette!
+/// 5. `gfxHeaderComp[0x09 | 0x0A | 0x0B]` — exact BG tilemap & attributes for Submenu 0, 1, or 2.
+pub fn load_authentic_inventory_bg(rom: &OracleRom, submenu: u8) -> Result<(u32, u32, Vec<u8>), RomError> {
+    let mut vram = VramTileBank::default();
+    apply_gfx_header(rom, 0x08, true, &mut vram)?;
+    apply_gfx_header(rom, 0x06, false, &mut vram)?;
+    apply_gfx_header(rom, 0x04, false, &mut vram)?;
+
+    let submenu_gfx = match submenu {
+        0 => 0x09,
+        1 => 0x0A,
+        _ => 0x0B,
+    };
+    let (_, base_tiles_09, base_attrs_09) = load_gfx_header_with_tilemap(rom, 0x09)?;
+    let (sub_vram, map_tiles, map_attrs) = load_gfx_header_with_tilemap(rom, submenu_gfx)?;
+    for bank in 0..2 {
+        for tile_idx in 0..384 {
+            let off = tile_idx * 16;
+            let slice = &sub_vram.banks[bank][off..off + 16];
+            if slice.iter().any(|&b| b != 0) {
+                vram.banks[bank][off..off + 16].copy_from_slice(slice);
+            }
+        }
+    }
+
+    let spec = tables_for(rom.game_id());
+    let mut palettes = PaletteSet::default();
+    let _ = apply_palette_header(rom, spec.base_palette_header, &mut palettes);
+    apply_palette_header(rom, 0x0A, &mut palettes)?;
+
+    let cols = 20usize;
+    let rows = 16usize; // Rows 2..18 of GBC screen (160 x 128 px: top border + body + 16px text box + bottom border)
+    let w = (cols * 8) as u32;
+    let h = (rows * 8) as u32;
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+
+    for tr in 0..rows {
+        let map_row = tr + 2; // Skip GBC's top 16px HUD strip (rows 0..2)
+        for tc in 0..cols {
+            let (tile_idx, attr) = if map_row == 2 && submenu == 1 {
+                // `gfxHeaderComp[0x0A]` preserves Submenu 0's exact top border at row 2!
+                let src_idx = 2 * 32 + tc;
+                (base_tiles_09[src_idx], base_attrs_09[src_idx])
+            } else if map_row == 17 {
+                // Close the bottom of the description box with the exact ROM horizontal brick border!
+                let src_idx = 14 * 32 + tc;
+                (base_tiles_09[src_idx], base_attrs_09[src_idx])
+            } else if map_row < 15 {
+                let src_idx = map_row * 32 + tc;
+                (map_tiles[src_idx], map_attrs[src_idx])
+            } else if tc == 0 || tc == cols - 1 {
+                // Continue authentic left/right stone brick border down the 16px description box
+                let src_idx = 3 * 32 + tc;
+                (map_tiles[src_idx], map_attrs[src_idx])
+            } else {
+                // Crisp white inner description box (`#F8F8F8` from BG[0] color 0)
+                (0x00, 0x00)
+            };
+
+            let pal_idx = usize::from(attr & 0x07);
+            let vbk = (attr >> 3) & 1;
+            let flip_x = (attr & 0x20) != 0;
+            let flip_y = (attr & 0x40) != 0;
+
+            // Inventory subscreen uses LCDC bit 4 = 1 (`$8000` unsigned tile addressing for `0x00..=0xFF`),
+            // except blank space tile `0x00`/`0x07` which stays crisp white.
+            let tile = if tile_idx < 0x80 {
+                let mut t = Tile2bpp::default();
+                let off = usize::from(tile_idx) * 16;
+                let bank = &vram.banks[usize::from(vbk & 1)];
+                if off + 16 <= bank.len() {
+                    t.bytes.copy_from_slice(&bank[off..off + 16]);
+                }
+                t
+            } else {
+                vram.get_bg_tile(tile_idx, vbk)
+            };
+            let pal = &palettes.bg[pal_idx];
+            for y in 0..8 {
+                for x in 0..8 {
+                    let c = if (15..=16).contains(&map_row) && tc > 0 && tc < cols - 1 {
+                        [248, 248, 248, 255]
+                    } else {
+                        pal[tile.pixel(x, y, flip_x, flip_y)]
+                    };
+                    let dst = (((tr * 8 + y) * (w as usize)) + (tc * 8 + x)) * 4;
+                    rgba[dst..dst + 4].copy_from_slice(&c);
+                }
+            }
+        }
+    }
+
+    Ok((w, h, rgba))
 }
 
 /// Renders a debug contact sheet of VRAM Bank 0 (`$8000..=$97FF`, 384 tiles = 16x24 tiles = 128x192 px)

@@ -19,9 +19,10 @@ use egui::{
     TextureHandle, TextureOptions,
 };
 use oracle_render::{
-    region_for_group, DebugSandboxKind, DialogueState, EntityDrawInfo, FrameStats, LinkDrawInfo,
-    PointLightGpu, SceneCompositor, SlidingBlockDrawInfo, VisualSettings, WidescreenCamera,
-    WorldRenderer, DIALOGUE_BOX_H, DIALOGUE_BOX_W, MAX_POINT_LIGHTS,
+    region_for_group, DebugSandboxKind, DialogueState, EntityDrawInfo, FrameStats, InventoryIcons,
+    InventorySubscreen, LinkDrawInfo, PointLightGpu, SceneCompositor, SlidingBlockDrawInfo,
+    VisualSettings, WidescreenCamera, WorldRenderer, DIALOGUE_BOX_H, DIALOGUE_BOX_W, INVENTORY_H,
+    INVENTORY_W, MAX_POINT_LIGHTS,
 };
 use oracle_rom::objects::{load_room_objects, RoomObjectList};
 use oracle_rom::sprites::Facing;
@@ -196,6 +197,9 @@ struct OracleApp {
     sim_world_key: (GameId, u8, u8),
     cave_overlay: Option<CaveOverlayState>,
     rom_fonts: HashMap<GameId, RomFont>,
+    inventory_icons: HashMap<GameId, InventoryIcons>,
+    inventory_ui: InventorySubscreen,
+    inventory_tex: Option<TextureHandle>,
     dialogue: DialogueState,
     dialogue_tex: Option<TextureHandle>,
     /// Suppresses `action_a` until released after closing/opening dialogue so Link never swings his sword.
@@ -243,9 +247,13 @@ impl OracleApp {
             SaveSlot::new_campaign(GameId::Ages, 0, "Link"),
         );
         let mut rom_fonts = HashMap::new();
+        let mut inventory_icons = HashMap::new();
         for rom in roms.iter() {
             if let Ok(font) = RomFont::load_from_rom(rom) {
                 rom_fonts.insert(rom.game_id(), font);
+            }
+            if let Some(icons) = InventoryIcons::load_from_rom(rom) {
+                inventory_icons.insert(rom.game_id(), icons);
             }
         }
         let mut app = Self {
@@ -260,6 +268,9 @@ impl OracleApp {
             sim_world_key: (active_game, 0, 0),
             cave_overlay: None,
             rom_fonts,
+            inventory_icons,
+            inventory_ui: InventorySubscreen::default(),
+            inventory_tex: None,
             dialogue: DialogueState::default(),
             dialogue_tex: None,
             suppress_action_a: false,
@@ -797,13 +808,24 @@ impl OracleApp {
                             Some(cave.room_id),
                         );
                         let was_dying = cave.link.death_timer > 0;
-                        let cave_events = cave.world_sim.step_with_world(
+                        let mut cave_events = cave.world_sim.step_with_world(
                             &mut cave.link,
                             input,
                             cave_region,
                             &col_view,
                             &sim_data,
                         );
+                        if let Some(slot) = self.save_slots.get_mut(&active_game) {
+                            let script_events = cave.world_sim.step_scripts(
+                                cave_region,
+                                &cave.link,
+                                &mut slot.room_flags,
+                                &mut slot.global_flags,
+                                &cave.link.inventory.obtained_treasures,
+                                &sim_data,
+                            );
+                            cave_events.extend(script_events);
+                        }
                         for ev in cave_events {
                             match ev {
                                 SimEvent::ReplaceTile {
@@ -821,6 +843,10 @@ impl OracleApp {
                                     item_get,
                                 } => {
                                     pending_dialogue = Some((group, index, item_get));
+                                }
+                                SimEvent::GiveTreasure { treasure_id, .. } => {
+                                    cave.link.inventory.grant_treasure(treasure_id, active_game);
+                                    self.link.inventory.grant_treasure(treasure_id, active_game);
                                 }
                                 _ => {}
                             }
@@ -872,13 +898,24 @@ impl OracleApp {
                             active_season,
                             None,
                         );
-                        let host_events = self.world_sim.step_with_world(
+                        let mut host_events = self.world_sim.step_with_world(
                             &mut self.link,
                             input,
                             region,
                             &col_view,
                             &sim_data,
                         );
+                        if let Some(slot) = self.save_slots.get_mut(&active_game) {
+                            let script_events = self.world_sim.step_scripts(
+                                region,
+                                &self.link,
+                                &mut slot.room_flags,
+                                &mut slot.global_flags,
+                                &self.link.inventory.obtained_treasures,
+                                &sim_data,
+                            );
+                            host_events.extend(script_events);
+                        }
                         for ev in host_events {
                             match ev {
                                 SimEvent::ReplaceTile {
@@ -910,6 +947,9 @@ impl OracleApp {
                                     item_get,
                                 } => {
                                     pending_dialogue = Some((group, index, item_get));
+                                }
+                                SimEvent::GiveTreasure { treasure_id, .. } => {
+                                    self.link.inventory.grant_treasure(treasure_id, active_game);
                                 }
                                 _ => {}
                             }
@@ -1797,49 +1837,59 @@ impl OracleApp {
                 }
             }
 
-            // FRAMED PAUSE / MENU OVERLAY (rendered in a framed box over the dimmed live overworld)
+            // AUTHENTIC GBC INTERACTIVE EQUIPMENT / INVENTORY SUBSCREEN (Bank 1C ROM font + ROM icons ONLY!)
             if self.menu_open {
-                egui::Window::new(format!("{} — Menu (Esc / M)", self.active_game.display_name()))
-                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                    .collapsible(false)
-                    .resizable(false)
-                    .fixed_size(egui::vec2(420.0, 270.0))
-                    .show(ctx, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Game:");
-                            if self.roms.seasons.is_some()
-                                && ui
-                                    .selectable_label(
-                                        self.active_game == GameId::Seasons,
-                                        "Oracle of Seasons",
-                                    )
-                                    .clicked()
-                            {
-                                pending_warp = Some((GameId::Seasons, 0, 0xE8, 5, 5));
-                            }
-                            if self.roms.ages.is_some()
-                                && ui
-                                    .selectable_label(
-                                        self.active_game == GameId::Ages,
-                                        "Oracle of Ages",
-                                    )
-                                    .clicked()
-                            {
-                                pending_warp = Some((GameId::Ages, 0, 0x78, 5, 6));
-                            }
-                        });
-                        ui.separator();
-                        ui.checkbox(&mut self.visuals.dynamic_lighting, "Dynamic Day/Night Lighting");
-                        ui.checkbox(&mut self.visuals.water_reflections, "Water Reflections");
-                        ui.checkbox(&mut self.visuals.cloud_shadows, "Drifting Cloud Shadows");
-                        ui.checkbox(&mut self.visuals.fog_of_war, "Fog-of-War");
-                        ui.checkbox(&mut self.visuals.expand_world_borders, "Expand World Past Borders");
-                        ui.checkbox(&mut self.visuals.crt_filter, "CRT TV Filter");
-                        ui.separator();
-                        if ui.button("Resume").clicked() {
-                            self.menu_open = false;
-                        }
-                    });
+                self.inventory_ui.tick();
+                if let (Some(font), Some(icons)) = (
+                    self.rom_fonts.get(&self.active_game),
+                    self.inventory_icons.get(&self.active_game),
+                ) {
+                    let active_link = self
+                        .cave_overlay
+                        .as_ref()
+                        .map(|c| &c.link)
+                        .unwrap_or(&self.link);
+                    let essences_mask = self
+                        .save_slots
+                        .get(&self.active_game)
+                        .map_or(0, |s| s.essences_mask);
+                    let (iw, ih, rgba) = self.inventory_ui.render_rgba(
+                        self.active_game,
+                        &active_link.inventory,
+                        essences_mask,
+                        active_link.rupees,
+                        active_link.keys,
+                        font,
+                        icons,
+                    );
+                    let img = ColorImage::from_rgba_unmultiplied([iw as usize, ih as usize], &rgba);
+                    if let Some(tex) = self.inventory_tex.as_mut() {
+                        tex.set(img, TextureOptions::NEAREST);
+                    } else {
+                        self.inventory_tex = Some(ctx.load_texture(
+                            "oracle_inventory_subscreen",
+                            img,
+                            TextureOptions::NEAREST,
+                        ));
+                    }
+                    if let Some(tex) = self.inventory_tex.as_ref() {
+                        let scale = ((screen_h * 0.72) / INVENTORY_H as f32)
+                            .min((screen_w * 0.78) / INVENTORY_W as f32)
+                            .floor()
+                            .max(2.0);
+                        let box_w = INVENTORY_W as f32 * scale;
+                        let box_h = INVENTORY_H as f32 * scale;
+                        let bx = ((screen_w - box_w) * 0.5).round();
+                        let by = ((screen_h - box_h) * 0.5).round();
+                        let rect = Rect::from_min_size(Pos2::new(bx, by), egui::vec2(box_w, box_h));
+                        painter.image(
+                            tex.id(),
+                            rect,
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    }
+                }
             }
 
             // F1 DEV INSPECTOR
@@ -2282,6 +2332,49 @@ impl ApplicationHandler for OracleApp {
                                     self.menu_open = !self.menu_open;
                                 }
                             } else if !consumed_by_egui {
+                                if self.menu_open {
+                                    if !event.repeat {
+                                        let active_link = self
+                                            .cave_overlay
+                                            .as_mut()
+                                            .map(|c| &mut c.link)
+                                            .unwrap_or(&mut self.link);
+                                        match code {
+                                            KeyCode::ArrowLeft | KeyCode::KeyA => {
+                                                self.inventory_ui.move_cursor(-1, 0);
+                                            }
+                                            KeyCode::ArrowRight | KeyCode::KeyD => {
+                                                self.inventory_ui.move_cursor(1, 0);
+                                            }
+                                            KeyCode::ArrowUp | KeyCode::KeyW => {
+                                                self.inventory_ui.move_cursor(0, -1);
+                                            }
+                                            KeyCode::ArrowDown | KeyCode::KeyS => {
+                                                self.inventory_ui.move_cursor(0, 1);
+                                            }
+                                            KeyCode::KeyZ | KeyCode::KeyJ | KeyCode::Space => {
+                                                self.inventory_ui
+                                                    .equip_selected_a(&mut active_link.inventory);
+                                            }
+                                            KeyCode::KeyX | KeyCode::KeyK => {
+                                                self.inventory_ui
+                                                    .equip_selected_b(&mut active_link.inventory);
+                                            }
+                                            KeyCode::Tab
+                                            | KeyCode::KeyQ
+                                            | KeyCode::KeyE
+                                            | KeyCode::ShiftLeft
+                                            | KeyCode::ShiftRight => {
+                                                self.inventory_ui.toggle_submenu();
+                                            }
+                                            KeyCode::Enter => {
+                                                self.menu_open = false;
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                    return;
+                                }
                                 if self.dialogue.active {
                                     self.held_keys.insert(code);
                                     if !event.repeat {
@@ -2290,7 +2383,7 @@ impl ApplicationHandler for OracleApp {
                                             | KeyCode::KeyZ
                                             | KeyCode::KeyJ
                                             | KeyCode::Enter => {
-                                                if self.dialogue.confirm().is_some() {
+                                                if let Some(chosen) = self.dialogue.confirm() {
                                                     self.suppress_action_a = true;
                                                     self.link.sword_timer = 0;
                                                     self.link.prev_action_a = true;
@@ -2305,6 +2398,64 @@ impl ApplicationHandler for OracleApp {
                                                         cave.link.item_hold_pose = None;
                                                         cave.link.item_hold_gfx_id = None;
                                                         cave.link.item_hold_world_pos = None;
+                                                    }
+                                                    if let Some(rom) = self.roms.get(self.active_game) {
+                                                        let sim_data = RomSimProvider::new(rom);
+                                                        let follow_ups = if let Some(cave) =
+                                                            self.cave_overlay.as_mut()
+                                                        {
+                                                            cave.world_sim.on_dialogue_closed(
+                                                                chosen as u8,
+                                                                &mut cave.link,
+                                                                &sim_data,
+                                                            )
+                                                        } else {
+                                                            self.world_sim.on_dialogue_closed(
+                                                                chosen as u8,
+                                                                &mut self.link,
+                                                                &sim_data,
+                                                            )
+                                                        };
+                                                        for ev in follow_ups {
+                                                            match ev {
+                                                                SimEvent::GiveTreasure {
+                                                                    treasure_id,
+                                                                    ..
+                                                                } => {
+                                                                    self.link
+                                                                        .inventory
+                                                                        .grant_treasure(
+                                                                            treasure_id,
+                                                                            self.active_game,
+                                                                        );
+                                                                    if let Some(cave) =
+                                                                        self.cave_overlay.as_mut()
+                                                                    {
+                                                                        cave.link
+                                                                            .inventory
+                                                                            .grant_treasure(
+                                                                                treasure_id,
+                                                                                self.active_game,
+                                                                            );
+                                                                    }
+                                                                }
+                                                                SimEvent::ShowText {
+                                                                    group,
+                                                                    index,
+                                                                    item_get,
+                                                                } => {
+                                                                    let subs =
+                                                                        TextSubstitutions::default();
+                                                                    if let Ok(decoded) = decode_text(
+                                                                        rom, group, index, &subs,
+                                                                    ) {
+                                                                        self.dialogue
+                                                                            .open(&decoded, item_get);
+                                                                    }
+                                                                }
+                                                                _ => {}
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

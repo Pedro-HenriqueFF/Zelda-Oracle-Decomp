@@ -319,3 +319,43 @@ fn b1_framed_dialogue_box_renders_real_rom_font_both_roms() {
         assert!(!dlg.active, "{}: dialogue should close after last page", rom.game_id());
     }
 }
+
+#[test]
+fn b2_inventory_subscreen_renders_rom_icons_and_swaps_ab_slots_both_roms() {
+    use oracle_render::{InventoryIcons, InventorySubscreen, INVENTORY_H, INVENTORY_W};
+    use oracle_rom::text::RomFont;
+    use oracle_sim::{EquipmentItem, LinkInventory};
+
+    for rom in load_both_roms() {
+        let font = RomFont::load_from_rom(&rom).expect("load Bank 1C ROM font");
+        let icons = InventoryIcons::load_from_rom(&rom).expect("load ROM inventory icons");
+
+        let mut inv = LinkInventory::default();
+        inv.grant_item(EquipmentItem::Bombs, rom.game_id());
+        inv.has_dungeon_map = true;
+        inv.has_compass = true;
+
+        let mut ui = InventorySubscreen::default();
+        // Default: Slot A = Sword, Slot B = Shield. Move cursor to Shield (idx 1) and equip to A -> swaps!
+        ui.move_cursor(1, 0);
+        assert_eq!(ui.selected_item(), Some(EquipmentItem::Shield));
+        assert!(ui.equip_selected_a(&mut inv));
+        assert_eq!(inv.slot_a, Some(EquipmentItem::Shield));
+        assert_eq!(inv.slot_b, Some(EquipmentItem::Sword));
+
+        // Move cursor to Bombs (idx 2) and equip to B
+        ui.move_cursor(1, 0);
+        assert_eq!(ui.selected_item(), Some(EquipmentItem::Bombs));
+        assert!(ui.equip_selected_b(&mut inv));
+        assert_eq!(inv.slot_b, Some(EquipmentItem::Bombs));
+
+        let (w, h, rgba0) = ui.render_rgba(rom.game_id(), &inv, 0b0000_0011, 125, 2, &font, &icons);
+        assert_eq!((w, h), (INVENTORY_W, INVENTORY_H));
+        assert_eq!(rgba0.len(), (INVENTORY_W * INVENTORY_H * 4) as usize);
+
+        // Toggle to Submenu 1 (Essences & Dungeon Items) and verify distinct ROM background artwork!
+        ui.toggle_submenu();
+        let (_, _, rgba1) = ui.render_rgba(rom.game_id(), &inv, 0b0000_0011, 125, 2, &font, &icons);
+        assert_ne!(rgba0, rgba1, "{}: Submenu 0 and Submenu 1 must render distinct ROM artwork", rom.game_id());
+    }
+}

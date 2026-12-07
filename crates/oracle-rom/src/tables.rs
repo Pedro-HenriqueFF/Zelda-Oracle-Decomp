@@ -110,6 +110,18 @@ pub struct RomTableSpec {
     pub chest_data_table: BankAddr,
     /// Bank 15/16 `treasureObjectData` table (`15:5129` S / `16:5332` A).
     pub treasure_object_data_table: BankAddr,
+    /// ROM bank hosting the Oracle Script bytecode interpreter & scripts (`0x0B` S / `0x0C` A).
+    pub script_bank: u8,
+    /// 128-entry script opcode jump table (`0B:4009` S / `0C:4009` A).
+    pub script_opcode_table: BankAddr,
+    /// Bank 00 interaction code pointer table (`00:3B60` S / `00:3B8B` A).
+    pub interaction_code_table: BankAddr,
+    /// Shop item price table (indices into `rupee_values_table`: `08:4C93` S / `09:44BA` A).
+    pub shop_item_prices_table: BankAddr,
+    /// Number of valid entries in `shop_item_prices_table` / `shop_item_treasures_table`.
+    pub shop_item_count: u8,
+    /// Shop item `[treasure_id, subid]` reward table (`08:4CCE` S / `09:44F7` A).
+    pub shop_item_treasures_table: BankAddr,
 }
 
 pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
@@ -172,6 +184,12 @@ pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
     signpost_text_table: BankAddr::new(0x06, 0x7552),
     chest_data_table: BankAddr::new(0x15, 0x4F6C),
     treasure_object_data_table: BankAddr::new(0x15, 0x5129),
+    script_bank: 0x0B,
+    script_opcode_table: BankAddr::new(0x0B, 0x4009),
+    interaction_code_table: BankAddr::new(0x00, 0x3B60),
+    shop_item_prices_table: BankAddr::new(0x08, 0x4C93),
+    shop_item_count: 20,
+    shop_item_treasures_table: BankAddr::new(0x08, 0x4CCE),
 };
 
 pub const AGES_TABLES: RomTableSpec = RomTableSpec {
@@ -234,6 +252,12 @@ pub const AGES_TABLES: RomTableSpec = RomTableSpec {
     signpost_text_table: BankAddr::new(0x06, 0x7784),
     chest_data_table: BankAddr::new(0x16, 0x5108),
     treasure_object_data_table: BankAddr::new(0x16, 0x5332),
+    script_bank: 0x0C,
+    script_opcode_table: BankAddr::new(0x0C, 0x4009),
+    interaction_code_table: BankAddr::new(0x00, 0x3B8B),
+    shop_item_prices_table: BankAddr::new(0x09, 0x44BA),
+    shop_item_count: 22,
+    shop_item_treasures_table: BankAddr::new(0x09, 0x44F7),
 };
 
 pub const fn tables_for(game: GameId) -> &'static RomTableSpec {

@@ -90,7 +90,7 @@
   - Text data base (`raw_group < 0x2C`): **`1C + $3382`** (`3F:4FE2` S) / **`1D + $1ED8`** (`3F:4FB3` A).
   - Text data base (`raw_group >= 0x2C`): **`1F + $07BC`** (`3F:4FFA` S) / **`21 + $058E`** (`3F:4FCB` A).
 - **Control Code Dispatcher (`3F:5713` S / `3F:56E4` A):**
-  - `0x00`: End string / pop dictionary stack; `0x01`: Newline; `0x02..=0x05 xx`: Dictionary groups `0..=3`; `0x06 xx`: Special 1bpp symbol (`<0x80` -> `1C:4000`) or 2bpp icon (`>=0x80` -> `1C:4600`); `0x07 xx`: Jump within group; `0x08`: Pause; `0x09 xx`: Color (`3F:5804`: `0`=White, `1`=Red, `2`=Orange, `3`=Blue, `4`=Green); `0x0A xx`: Dynamic substitution (`0`=LinkName, `1`=KidName, `2`=Secret, `3`=Number); `0x0B xx`: Play SFX; `0x0C xx`: Extended (`0x00..0x07` choice cursor, `0x08..0x0F` speed, `0x10..0x17` wait, `0x20..0x27` box pos); `0x0D xx`: Wait frames; `0x0E xx`: Text speed/sound; `0x0F xx`: Call subtext.
+  - `0x00`: End string / pop dictionary stack; `0x01`: Newline; `0x02..=0x05 xx`: Dictionary groups `0..=3`; `0x06 xx`: Special 1bpp symbol (`<0x80` -> `1C:4000`) or 2bpp icon (`>=0x80` -> `1C:4600`); `0x07 xx`: Jump within group; `0x08`: Pause / choice option flag (`$D0C1 |= 0x10`); `0x09 xx`: Color (`3F:5804`: `0`=White, `1`=Red, `2`=Orange, `3`=Blue, `4`=Green); `0x0A xx`: Dynamic substitution (`0`=LinkName, `1`=KidName, `2`=Secret, `3`=Number); `0x0B xx`: Play SFX; `0x0C xx`: Extended (`0x00..0x07` choice cursor, `0x08..0x0F` speed, `0x10..0x17` wait, `0x20..0x27` box pos); `0x0D xx`: Wait frames; `0x0E xx`: Text speed/sound; `0x0F`: 0-operand control code (verified at `1E:50F0` `TX_0E02` = `... 08 0F 00`, 19 bytes exact).
 - **Authentic Bank `1C` 8×16 ROM Font (`00:18A8` S / `00:18CF` A, identical in both ROMs):**
   - Main font (1bpp inverted, 16 bytes = 8×16 per glyph): **`1C:4720 + ch * 16`** (`0x20..=0x7F` ASCII-compatible).
   - Special 1bpp symbols: **`1C:4000`**; Special 2bpp icons (32 bytes): **`1C:4600`**.
@@ -103,3 +103,24 @@
   - `treasureObjectData` (`15:463F` S / `16:4525` A): **`15:5129`** (S) / **`16:5332`** (A) -> 4-byte `[modes, param, text_idx_in_TX00, gfx_idx]` (bit 7 of byte 0 follows 16-bit LE subid pointer).
   - `Interaction 0x60` `collect_mode` (`09:4211..09:425E` S): `0` = item floats above open chest (Link stays facing Up in standing pose — used for Rupees, Small Keys, Rings, Bombs, Compass, Boss Key); `1 | 4` = 1-hand hold-up (`1A:4DA0`, item at `(-4, -14)`); `2 | 3 | 5` = 2-hand hold-up (`1A:4DE0`, item at `(0, -14)`).
   - Link item hold-up poses (`06:5748`/`06:574B` S, `06:59C0`/`06:59C3` A): 1-hand (`Anim 0x0E`, `1A:4DA0`, `oam=00`), 2-hand (`Anim 0x0F`, `1A:4DE0`, `oam=04` H-mirrored).
+
+---
+
+## 6. Oracle Script Bytecode VM, NPC Script Tables & Shop Tables
+- **Script Interpreter Trampolines (Bank `00`):**
+  - **Seasons (`AZ7E`):** `runScript` (`00:250C`), `loadScript` (`00:24FE`), `setHighTextIndex` (`00:24F5`), `executeScript` (`00:24D2` -> Bank **`0x0B`**, `0B:4000` dispatcher, 128-entry opcode jump table at **`0B:4009`**).
+  - **Ages (`AZ8E`):** `runScript` (`00:2552`), `loadScript` (`00:2544`), `setHighTextIndex` (`00:253B`), `executeScript` (`00:2518` -> Bank **`0x0C`**, `0C:4000` dispatcher, 128-entry opcode jump table at **`0C:4009`**).
+- **Shared Script Bytecode ISA (`0B:4000` S / `0C:4000` A):**
+  - `0x00` = `scriptend` (returns `carry = 1`); `0x01..=0x7F <lo>` = 2-byte big-endian `jump` (`0B:419D`).
+  - `0x80`/`0x81` (`setstate`/`setstate2`), `0x83` (`loadscript`), `0x84`/`0x85`/`0xE6` (`spawninteraction`/`spawnenemy`/`spawnenemyhere`), `0x88` (`setcoords`), `0x89`/`0x8A`/`0x8B`/`0x8C`/`0x96` (`setangle`/`turntofacelink`/`setspeed`/`move_wait`/`setangleandanimation`), `0x97` (`runscript_settext` -> jumps to standard talk loop `0B:45D9` S / `0C:45F0` A), `0x98`/`0x99`/`0x9A`/`0x9C`/`0x9D`/`0x9F` (`showtext`/`checktext`/`settextid`/`showloadedtext`/`showtextdifferentforlinked` — note `0B:42B0`: reads 1 byte if `$D_70 != 0` high text index is set, else 2 bytes!), `0x9B`/`0x9E`/`0xEB` (`makeabuttonsensitive`/`checkabutton`/`initcollisions`), `0xB0`/`0xB1`/`0xCD..0xCF` (room flags), `0xB5`/`0xB6` (global flags), `0xB8..0xBE` (`lockinput`/`unlockinput`), `0xC0`/`0xC1` (`callscript`/`retscript`), `0xC3` (`jumpiftextopt`), `0xDD`/`0xDE`/`0xDF` (`giveitem`/`jumpifitemobtained`), `0xD7`/`0xF0..0xFC` (`delay`, exact 13-entry tick table at `0B:45CB` S: `[1, 4, 8, 10, 15, 20, 30, 40, 60, 90, 120, 180, 240]`), `0xEC..0xEF` (`moveup`/`moveright`/`movedown`/`moveleft`).
+- **Interaction Code & NPC Script Pointer Tables:**
+  - `interactionCodeTable`: **`00:3B60`** (S: `<0x5E` B08, `<0x89` B09, `<0xC8` B0A, `<0xD8` B0F, `>=0xD8` B15) / **`00:3B8B`** (A: `<0x3E` B08, `<0x67` B09, `<0x98` B0A, `<0xDC` B0B, `>=0xDC` B10).
+  - Seasons generic NPC script table (`Interaction 0x24..=0x3F`, `08:56B5`): **`08:594A`** (2-level pointer table by `id - 0x24` -> `subid & 0x7F` into Bank `0B`, e.g., Horon Village `0x3D` -> `0B:51B3`).
+  - Ages Lynna City NPC tables: `Interaction 0x3D` (`08:7E77` -> **`08:7F53`** -> `0C:5D90`), `Interaction 0x44` (`09:54CC` -> **`09:562A`** -> `0C:602B`).
+- **Shopkeeper (`Interaction 0x46`) & Shop Items (`Interaction 0x47`, Horon `g3 rA6` & Lynna `g2 r5E`):**
+  - High text group `0x0E` (`TX_0E00` greeting, `TX_0E02` = `subid 0x01` 3 Hearts 10R, `TX_0E03` = `subid 0x03` Wooden Shield 30R, `TX_0E04` = `subid 0x04` 10 Bombs 20R, `TX_0E06` insufficient Rupees).
+  - Shop item price indices (`RUPEEVAL_*` -> `00:176A`/`00:1791`): **`08:4C93`** (S, 20 entries) / **`09:44BA`** (A, 22 entries).
+  - Shop item `[treasure_id, subid]` rewards: **`08:4CCE`** (S) / **`09:44F7`** (A).
+- **Inventory Subscreen (`02:554B..02:55B2` S / `02:5581..02:55E8` A):**
+  - Exact GBC load order: `gfxHeaderComp[0x08]` (writes item icons & UI tiles to `$8000..$8FFF` unsigned VRAM) + uncompressed `gfxHeader[0x06]` + `gfxHeader[0x04]` + **`paletteHeader[0x0A]`** (olive-green/white Seasons, magenta/white Ages) + submenu tilemaps `gfxHeaderComp[0x09]` (4×4 Equipment grid at `02:5B0B`), `[0x0A]` (Items & Rings), `[0x0B]` (all 8 unique Essences in octagon, `0/4` Heart Piece, and chunky red-and-gold `SAVE` graphic).
+  - `treasureDisplayData` (`00:16A5`->`3F:46FE` S / `00:16D6`->`3F:46F8` A): 3-byte upgradable-item override table **`3F:6D63`** (S) / **`3F:6D41`** (A) + 2-byte group pointer table **`3F:6D87`** (S) / **`3F:6D62`** (A) -> 7-byte entries rendered via `02:5CCF`/`02:5CEC` (`tile = c << 1`, `vbk = c >> 7`, `pal = (b + 2) & 7`, `$8000` unsigned addressing).

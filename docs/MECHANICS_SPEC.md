@@ -74,8 +74,8 @@
 ## 6. Dialogue, Menus & Oracle Script VM
 - [x] **Compressed ROM Text Decoder & Bank `1C` ROM Font:** Capcom dictionary decompression (`3F:4F88`/`3F:5713` S, `3F:4F59`/`3F:56E4` A), control codes (color, newline, pause, choices, player name), and authentic 8×16 Bank `1C` ROM font (`1C:4720`/`4000`/`4600`) for both `AZ7E` and `AZ8E`.
 - [x] **Framed Dialogue & Item-Get Boxes:** Pixel-perfect GBC framed box (`160×52` native), typewriter text reveal, button advance/fast-forward, pagination, and choice cursors using only ROM font pixels.
-- [ ] **Oracle Script Bytecode VM:** Full opcode interpreter (`showtext`, `checkflag`, `setflag`, `giveitem`, `spawn`, NPC movement, cutscene locks, shop purchases).
-- [ ] **Inventory / Equipment / Map / Save Subscreens:** Assign items to A/B slots, view Essences, Rings, Dungeon Map & Compass.
+- [x] **Oracle Script Bytecode VM:** Disassembled Bank `0B` (S) / Bank `0C` (A) opcode interpreter (`showtext`, `checkflag`/`setflag` for room & global flags, `checktext`, `giveitem`, `spawninteraction`/`spawnenemy`, `setspeed`/`move`, `delay`, `waitforbutton`, `jump`/`call`/`ret`, `lockinput`/`unlockinput`), NPC script pointer tables (`08:594A` S, `08:7F53`/`09:562A` A), and live Horon/Lynna NPC dialogue & shop purchase flow (`08:4C93`/`08:4CCE` S, `09:44BA`/`09:44F7` A).
+- [x] **Inventory / Equipment / Map / Save Subscreens:** Interactive framed `InventorySubscreen` using authentic `Interaction 0x60` ROM item icons and Bank `1C` ROM font (zero system/TTF fonts) displaying equipment, 8 Essences, Dungeon Map/Compass/Boss Key, Rupees/Keys, and A/B quick-equip slot assignment with authentic swap behavior.
 
 ## 7. Audio Engine (`oracle-audio`)
 - [ ] **4-Channel GBC APU Synthesizer:** 2 Pulse (duty/envelope/sweep), 1 Wave (4-bit RAM), 1 Noise (LFSR), outputting via `cpal`.

@@ -5,6 +5,7 @@
 
 pub mod behaviors;
 pub mod entity;
+pub mod script_vm;
 pub mod tile_world;
 pub mod world_sim;
 
@@ -12,6 +13,9 @@ pub use behaviors::register_core_behaviors;
 pub use entity::{
     BehaviorRegistry, DamageEvent, DamageSource, Entity, EntityBehavior, EntityId, EntityKind,
     EntitySpawnRequest, Hitbox, SimContext, SimEvent,
+};
+pub use script_vm::{
+    resolve_shop_purchase, step_entity_script, PendingShopPurchase, ScriptHostContext, ScriptState,
 };
 pub use tile_world::{
     ChestRewardInfo, DefaultSimProvider, RomSimProvider, SimDataProvider, TileWorld,
@@ -99,6 +103,172 @@ pub struct PlayerInput {
     pub action_b: bool,
 }
 
+/// Equippable equipment item in Link's inventory subscreen (assignable to A or B quick-equip slots).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EquipmentItem {
+    Sword,
+    Shield,
+    Bombs,
+    PowerBracelet,
+    SeedSatchel,
+    RocsFeather,
+    Shovel,
+    Boomerang,
+    /// Rod of Seasons (`AZ7E`) or Harp of Ages (`AZ8E`).
+    SignatureItem,
+}
+
+impl EquipmentItem {
+    /// Canonical 9-item order displayed in the interactive equipment grid.
+    pub const ALL: [Self; 9] = [
+        Self::Sword,
+        Self::Shield,
+        Self::Bombs,
+        Self::PowerBracelet,
+        Self::SeedSatchel,
+        Self::RocsFeather,
+        Self::Shovel,
+        Self::Boomerang,
+        Self::SignatureItem,
+    ];
+
+    /// Authentic ROM `TREASURE_*` ID used by `treasureObjectData` (`15:5129` S / `16:5332` A).
+    pub const fn treasure_id(self, game: oracle_rom::GameId) -> u8 {
+        match self {
+            Self::Sword => 0x05,
+            Self::Shield => 0x01,
+            Self::Bombs => 0x03,
+            Self::PowerBracelet => 0x16,
+            Self::SeedSatchel => 0x19,
+            Self::RocsFeather => 0x17,
+            Self::Shovel => 0x15,
+            Self::Boomerang => 0x06,
+            Self::SignatureItem => match game {
+                oracle_rom::GameId::Seasons => 0x07, // Rod of Seasons
+                oracle_rom::GameId::Ages => 0x11,    // Harp of Ages
+            },
+        }
+    }
+
+    pub const fn from_treasure_id(id: u8) -> Option<Self> {
+        match id {
+            0x05 => Some(Self::Sword),
+            0x01 => Some(Self::Shield),
+            0x03 => Some(Self::Bombs),
+            0x16 => Some(Self::PowerBracelet),
+            0x19 => Some(Self::SeedSatchel),
+            0x17 => Some(Self::RocsFeather),
+            0x15 => Some(Self::Shovel),
+            0x06 => Some(Self::Boomerang),
+            0x07 | 0x11 => Some(Self::SignatureItem),
+            _ => None,
+        }
+    }
+
+    pub const fn label(self, game: oracle_rom::GameId) -> &'static str {
+        match self {
+            Self::Sword => "WOODEN SWORD",
+            Self::Shield => "WOODEN SHIELD",
+            Self::Bombs => "BOMBS",
+            Self::PowerBracelet => "POWER BRACELET",
+            Self::SeedSatchel => "SEED SATCHEL",
+            Self::RocsFeather => "ROC'S FEATHER",
+            Self::Shovel => "SHOVEL",
+            Self::Boomerang => "BOOMERANG",
+            Self::SignatureItem => match game {
+                oracle_rom::GameId::Seasons => "ROD OF SEASONS",
+                oracle_rom::GameId::Ages => "HARP OF AGES",
+            },
+        }
+    }
+}
+
+/// Link's collected equipment, A/B quick-equip slots, dungeon items, and obtained ROM treasures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkInventory {
+    pub collected: Vec<EquipmentItem>,
+    pub slot_a: Option<EquipmentItem>,
+    pub slot_b: Option<EquipmentItem>,
+    pub bombs: u8,
+    pub has_dungeon_map: bool,
+    pub has_compass: bool,
+    pub has_boss_key: bool,
+    pub obtained_treasures: Vec<u8>,
+}
+
+impl Default for LinkInventory {
+    fn default() -> Self {
+        Self {
+            collected: vec![EquipmentItem::Sword, EquipmentItem::Shield],
+            slot_a: Some(EquipmentItem::Sword),
+            slot_b: Some(EquipmentItem::Shield),
+            bombs: 0,
+            has_dungeon_map: false,
+            has_compass: false,
+            has_boss_key: false,
+            obtained_treasures: vec![0x05, 0x01],
+        }
+    }
+}
+
+impl LinkInventory {
+    pub fn has_item(&self, item: EquipmentItem) -> bool {
+        self.collected.contains(&item)
+    }
+
+    pub fn grant_item(&mut self, item: EquipmentItem, game: oracle_rom::GameId) {
+        if !self.collected.contains(&item) {
+            self.collected.push(item);
+        }
+        let tid = item.treasure_id(game);
+        if !self.obtained_treasures.contains(&tid) {
+            self.obtained_treasures.push(tid);
+        }
+        if item == EquipmentItem::Bombs {
+            self.bombs = (self.bombs + 10).min(30);
+        }
+    }
+
+    pub fn grant_treasure(&mut self, treasure_id: u8, game: oracle_rom::GameId) {
+        if !self.obtained_treasures.contains(&treasure_id) {
+            self.obtained_treasures.push(treasure_id);
+        }
+        if let Some(item) = EquipmentItem::from_treasure_id(treasure_id) {
+            self.grant_item(item, game);
+        }
+        match treasure_id {
+            0x31 => self.has_boss_key = true,
+            0x32 => self.has_compass = true,
+            0x33 => self.has_dungeon_map = true,
+            _ => {}
+        }
+    }
+
+    /// Assigns `item` to quick-equip slot A (swapping with slot B if already there, matching GBC).
+    pub fn assign_slot_a(&mut self, item: EquipmentItem) -> bool {
+        if !self.has_item(item) {
+            return false;
+        }
+        if self.slot_b == Some(item) {
+            self.slot_b = self.slot_a;
+        }
+        self.slot_a = Some(item);
+        true
+    }
+
+    /// Assigns `item` to quick-equip slot B (swapping with slot A if already there, matching GBC).
+    pub fn assign_slot_b(&mut self, item: EquipmentItem) -> bool {
+        if !self.has_item(item) {
+            return false;
+        }
+        if self.slot_a == Some(item) {
+            self.slot_a = self.slot_b;
+        }
+        self.slot_b = Some(item);
+        true
+    }
+}
+
 /// Playable Link runtime state.
 #[derive(Debug, Clone)]
 pub struct LinkState {
@@ -168,6 +338,7 @@ pub struct LinkState {
     pub max_hearts_quarter: u8,
     pub rupees: u16,
     pub keys: u8,
+    pub inventory: LinkInventory,
 }
 
 impl LinkState {
@@ -215,6 +386,7 @@ impl LinkState {
             max_hearts_quarter: 12, // 3 heart containers
             rupees: 0,
             keys: 0,
+            inventory: LinkInventory::default(),
         }
     }
 

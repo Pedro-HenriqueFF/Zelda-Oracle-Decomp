@@ -3,14 +3,15 @@
 //! entities deterministically at 60 Hz, resolves Wooden Sword tile cutting & enemy/projectile
 //! combat, rolls authentic ROM item drops, and processes `SimEvent` commands.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use oracle_rom::objects::{ObjectPosition, RoomObjectList, RoomObjectSpawn};
 use oracle_rom::sprites::Facing;
 use oracle_rom::GameId;
 use oracle_world::{
-    RoomCoord, WorldRegion, ROOMFLAG_BIT_DOOR_DOWN, ROOMFLAG_BIT_DOOR_LEFT,
-    ROOMFLAG_BIT_DOOR_RIGHT, ROOMFLAG_BIT_DOOR_UP, ROOMFLAG_BIT_ITEM, ROOMFLAG_BIT_KEYBLOCK,
+    GlobalFlags, RoomCoord, RoomFlagsStore, WorldRegion, ROOMFLAG_BIT_DOOR_DOWN,
+    ROOMFLAG_BIT_DOOR_LEFT, ROOMFLAG_BIT_DOOR_RIGHT, ROOMFLAG_BIT_DOOR_UP, ROOMFLAG_BIT_ITEM,
+    ROOMFLAG_BIT_KEYBLOCK,
 };
 
 use crate::behaviors::{
@@ -19,6 +20,9 @@ use crate::behaviors::{
 use crate::entity::{
     BehaviorRegistry, DamageEvent, DamageSource, Entity, EntityId, EntityKind, EntitySpawnRequest,
     SimContext, SimEvent,
+};
+use crate::script_vm::{
+    resolve_shop_purchase, step_entity_script, PendingShopPurchase, ScriptHostContext, ScriptState,
 };
 use crate::tile_world::{DefaultSimProvider, SimDataProvider, TileWorld};
 use crate::{CollisionWorld, LinkState, PlayerInput, WorldPos};
@@ -73,6 +77,13 @@ pub struct WorldSim {
     cut_tiles_this_swing: HashSet<(RoomCoord, u8, u8)>,
     sliding_blocks: Vec<SlidingBlock>,
     entities: Vec<Entity>,
+    scripts: HashMap<EntityId, ScriptState>,
+    pending_shop: Option<PendingShopPurchase>,
+    pub script_tmp_cfc0: u8,
+    pub script_input_locked: bool,
+    pub script_text_active: bool,
+    pub script_selected_option: u8,
+    script_rng: u64,
     pub registry: BehaviorRegistry,
 }
 
@@ -94,6 +105,13 @@ impl WorldSim {
             cut_tiles_this_swing: HashSet::new(),
             sliding_blocks: Vec::new(),
             entities: Vec::new(),
+            scripts: HashMap::new(),
+            pending_shop: None,
+            script_tmp_cfc0: 0,
+            script_input_locked: false,
+            script_text_active: false,
+            script_selected_option: 0,
+            script_rng: splitmix_seed(0x5C81_B202),
             registry,
         }
     }
@@ -109,6 +127,178 @@ impl WorldSim {
         self.cut_tiles_this_swing.clear();
         self.sliding_blocks.clear();
         self.entities.clear();
+        self.scripts.clear();
+        self.pending_shop = None;
+        self.script_tmp_cfc0 = 0;
+        self.script_input_locked = false;
+        self.script_text_active = false;
+        self.script_selected_option = 0;
+    }
+
+    /// Returns the number of live entities currently running an Oracle Script.
+    pub fn active_script_count(&self) -> usize {
+        self.scripts.values().filter(|s| s.active && !s.ended).count()
+    }
+
+    /// Finds the closest talkable NPC (`Interaction` with an attached script, Shopkeeper `0x46`,
+    /// Shop Item `0x47`, or Vasu `0x89`) strictly in front of Link's facing direction.
+    fn find_talkable_npc_in_front(&self, link: &LinkState) -> Option<EntityId> {
+        let lx = link.pos.pixel_x();
+        let ly = link.pos.pixel_y();
+        let mut best: Option<(EntityId, i32)> = None;
+        for ent in &self.entities {
+            if !ent.alive || !ent.has_position || ent.kind != EntityKind::Interaction {
+                continue;
+            }
+            let is_talkable = self.scripts.contains_key(&ent.id)
+                || matches!(ent.rom_id, 0x46 | 0x47 | 0x89);
+            if !is_talkable {
+                continue;
+            }
+            let dx = ent.pos.pixel_x() - lx;
+            let dy = ent.pos.pixel_y() - ly;
+            // Project onto Link's facing axis (`forward`) and perpendicular axis (`side`):
+            // Link must be facing the NPC directly (`forward` in 4..=20 px, `|side| <= 9` px).
+            let (forward, side) = match link.facing {
+                Facing::Up => (-dy, dx.abs()),
+                Facing::Down => (dy, dx.abs()),
+                Facing::Left => (-dx, dy.abs()),
+                Facing::Right => (dx, dy.abs()),
+            };
+            if (4..=20).contains(&forward) && side <= 9 {
+                let score = forward * forward + side * side;
+                if best.is_none_or(|(_, b)| score < b) {
+                    best = Some((ent.id, score));
+                }
+            }
+        }
+        best.map(|(id, _)| id)
+    }
+
+    /// Authentic solid NPC collision (`00:248D` `objectPreventLinkFromPassing`): pushes Link out
+    /// of solid NPCs/Shopkeepers/Shop Items so Link cannot walk straight through them.
+    fn push_link_out_of_solid_npcs(&self, link: &mut LinkState) {
+        // Link's 8×8 feet box is `[x-4..x+4, y-2..y+6]` (center `(x, y+2)`, half-size `4×4`).
+        for ent in &self.entities {
+            if !ent.alive || !ent.has_position || ent.kind != EntityKind::Interaction {
+                continue;
+            }
+            let is_solid_npc = self.scripts.contains_key(&ent.id)
+                || matches!(ent.rom_id, 0x46 | 0x47 | 0x89);
+            if !is_solid_npc {
+                continue;
+            }
+            let nx = ent.pos.pixel_x();
+            let ny = ent.pos.pixel_y();
+            let lx = link.pos.pixel_x();
+            let ly = link.pos.pixel_y() + 2;
+            let dx = lx - nx;
+            let dy = ly - ny;
+            let min_x = 10; // Link half-w (4) + NPC half-w (6)
+            let min_y = 10; // Link half-h (4) + NPC half-h (6)
+            if dx.abs() < min_x && dy.abs() < min_y {
+                let pen_x = min_x - dx.abs();
+                let pen_y = min_y - dy.abs();
+                if pen_x < pen_y {
+                    let push = if dx >= 0 { pen_x } else { -pen_x };
+                    link.pos.x_subpx += push << 8;
+                } else {
+                    let push = if dy >= 0 { pen_y } else { -pen_y };
+                    link.pos.y_subpx += push << 8;
+                }
+            }
+        }
+    }
+
+    /// Updates dialogue state visibility for active scripts (`checktext` / `jumpiftextopt`).
+    pub fn set_dialogue_state(&mut self, active: bool, selected_option: u8) {
+        self.script_text_active = active;
+        self.script_selected_option = selected_option;
+    }
+
+    /// Notifies `WorldSim` that a dialogue box just closed with `selected_option` (`0` = OK/Yes, `1` = No),
+    /// resolving any pending shop purchase (`Interaction 0x47`) and returning emitted `SimEvent`s.
+    pub fn on_dialogue_closed(
+        &mut self,
+        selected_option: u8,
+        link: &mut LinkState,
+        data: &dyn SimDataProvider,
+    ) -> Vec<SimEvent> {
+        self.script_text_active = false;
+        self.script_selected_option = selected_option;
+        let mut events = Vec::new();
+        if let Some(purchase) = self.pending_shop.take() {
+            if resolve_shop_purchase(purchase, selected_option, link.rupees, &mut events) {
+                link.rupees = link.rupees.saturating_sub(purchase.item.price);
+                // Apply immediate reward effects & hold-up pose from ROM `treasureObjectData`.
+                if purchase.item.treasure_id == 0x29 {
+                    // `TREASURE_HEART_REFILL` (`0x29`, subid `0x0C` = 3 Hearts = 12 quarter-hearts)
+                    link.hearts_quarter = (link.hearts_quarter + 12).min(link.max_hearts_quarter);
+                } else if purchase.item.treasure_id == 0x01 {
+                    link.has_shield = true;
+                }
+                if let Some(reward) =
+                    data.treasure_reward(purchase.item.treasure_id, purchase.item.treasure_subid)
+                {
+                    link.item_hold_timer = if reward.text_index.is_some() { 1 } else { 30 };
+                    link.item_hold_pose = reward.hold_up_pose.or(Some(false));
+                    link.item_hold_gfx_id = Some(reward.gfx_index);
+                    link.item_hold_world_pos = None;
+                    if let Some(ti) = reward.text_index {
+                        events.push(SimEvent::ShowText {
+                            group: oracle_rom::chests::TREASURE_TEXT_GROUP,
+                            index: ti,
+                            item_get: true,
+                        });
+                    }
+                }
+            }
+        }
+        events
+    }
+
+    /// Steps all attached NPC Oracle Scripts for one 60 Hz tick.
+    pub fn step_scripts(
+        &mut self,
+        region: WorldRegion,
+        link: &LinkState,
+        room_flags: &mut RoomFlagsStore,
+        global_flags: &mut GlobalFlags,
+        obtained_treasures: &[u8],
+        data: &dyn SimDataProvider,
+    ) -> Vec<SimEvent> {
+        let mut events = Vec::new();
+        let num_enemies = self
+            .entities
+            .iter()
+            .filter(|e| e.alive && e.is_damageable_enemy())
+            .count();
+        let mut host = ScriptHostContext {
+            game: region.game(),
+            group: region.group(),
+            region,
+            link_pos: link.pos,
+            link_rupees: link.rupees,
+            text_active: self.script_text_active,
+            selected_text_option: self.script_selected_option,
+            is_linked_game: false,
+            num_enemies,
+            obtained_treasures,
+            room_flags,
+            global_flags,
+            tmp_cfc0: &mut self.script_tmp_cfc0,
+            input_locked: &mut self.script_input_locked,
+            rng_state: &mut self.script_rng,
+        };
+        for entity in &mut self.entities {
+            if !entity.alive {
+                continue;
+            }
+            if let Some(script) = self.scripts.get_mut(&entity.id) {
+                step_entity_script(entity, script, &mut host, data, &mut events);
+            }
+        }
+        events
     }
 
     pub fn sliding_blocks(&self) -> &[SlidingBlock] {
@@ -176,10 +366,15 @@ impl WorldSim {
         let desired_set: HashSet<RoomCoord> = desired_rooms.iter().copied().collect();
 
         // Despawn entities whose home room AND current room have both left the streaming window.
+        let scripts = &mut self.scripts;
         self.entities.retain(|e| {
-            e.alive
+            let keep = e.alive
                 && (desired_set.contains(&e.home_room)
-                    || desired_set.contains(&e.current_room(region)))
+                    || desired_set.contains(&e.current_room(region)));
+            if !keep {
+                scripts.remove(&e.id);
+            }
+            keep
         });
 
         // Remove rooms no longer in the window from `active_rooms`.
@@ -377,6 +572,11 @@ impl WorldSim {
         };
         let behavior = self.registry.resolve(&entity);
         behavior.on_spawn(&mut entity, &ctx);
+        if matches!(entity.kind, EntityKind::Interaction) {
+            if let Some(binding) = data.resolve_npc_script(entity.rom_id, entity.subid) {
+                self.scripts.insert(id, ScriptState::from_binding(binding));
+            }
+        }
         self.entities.push(entity);
         id
     }
@@ -435,17 +635,27 @@ impl WorldSim {
         let action_a_pressed = input.action_a && !prev_action_a;
         link.prev_action_a = input.action_a;
 
-        // Check if rising A-press is interacting with a Chest (`0xF1`) or Signpost (`0xF2`)
-        // BEFORE stepping Link so he never starts a sword swing on the interaction frame.
-        let mut step_input = input;
+        // Check if rising A-press is interacting with a Chest (`0xF1`), Signpost (`0xF2`),
+        // scripted NPC, Shopkeeper (`0x46`), or Shop Item (`0x47`) BEFORE stepping Link so he
+        // never starts a sword swing on the interaction frame.
+        let mut step_input = if self.script_input_locked {
+            PlayerInput::default()
+        } else {
+            input
+        };
+        let mut talk_target: Option<EntityId> = None;
         if action_a_pressed
+            && !self.script_input_locked
             && link.death_timer == 0
             && link.pit_fall_timer == 0
             && link.drown_timer == 0
             && link.item_hold_timer == 0
         {
             let (pdx, pdy) = facing_tile_probe(link.facing);
-            if let Some((_, _, _, tid)) =
+            if let Some(npc_id) = self.find_talkable_npc_in_front(link) {
+                talk_target = Some(npc_id);
+                step_input.action_a = false;
+            } else if let Some((_, _, _, tid)) =
                 world.tile_at_world_px(link.pos.pixel_x() + pdx, link.pos.pixel_y() + pdy)
             {
                 if tid == 0xF1 || tid == 0xF2 {
@@ -456,12 +666,61 @@ impl WorldSim {
 
         // 1. Step Link physics & timers (with full tile/water/pit/ROM cliff-ledge awareness).
         link.step_with_sim_data(step_input, world, data);
+        self.push_link_out_of_solid_npcs(link);
         if link.sword_timer == 0 {
             self.cut_tiles_this_swing.clear();
         }
 
         let mut emitted: Vec<SimEvent> = Vec::new();
         let active_game = region.game();
+
+        // 1-pre. Trigger live NPC dialogue / script / shop interaction if A was pressed facing an NPC.
+        if let Some(npc_id) = talk_target {
+            link.sword_timer = 0;
+            if let Some(ent) = self.entities.iter_mut().find(|e| e.id == npc_id && e.alive) {
+                // Face the NPC toward Link (`turntofacelink`)
+                let dx = link.pos.pixel_x() - ent.pos.pixel_x();
+                let dy = link.pos.pixel_y() - ent.pos.pixel_y();
+                ent.facing = if dx.abs() > dy.abs() {
+                    if dx >= 0 { Facing::Right } else { Facing::Left }
+                } else if dy >= 0 {
+                    Facing::Down
+                } else {
+                    Facing::Up
+                };
+
+                if let Some(script) = self.scripts.get_mut(&npc_id) {
+                    script.a_pressed = true;
+                } else if ent.rom_id == 0x46 {
+                    // Shopkeeper (`Interaction 0x46`, Horon Village `g3 rA6` & Lynna Shop `g2 r5E`)
+                    emitted.push(SimEvent::ShowText {
+                        group: 0x0E,
+                        index: 0x00,
+                        item_get: false,
+                    });
+                } else if ent.rom_id == 0x47 {
+                    // Shop Item (`Interaction 0x47`): authentic ROM price & Yes/No purchase prompt!
+                    if let Some(item) = data.shop_item(ent.subid) {
+                        self.pending_shop = Some(PendingShopPurchase {
+                            item,
+                            entity_room: ent.home_room,
+                        });
+                        emitted.push(SimEvent::ShowText {
+                            group: item.text_group,
+                            index: item.text_index,
+                            item_get: false,
+                        });
+                    }
+                } else if ent.rom_id == 0x89 {
+                    // Vasu & Snakes (`g3 r91` Seasons)
+                    emitted.push(SimEvent::ShowText {
+                        group: 0x30,
+                        index: 0x00,
+                        item_get: false,
+                    });
+                }
+            }
+        }
 
         // 1a. Advance any active 16-tick smooth-sliding pushable blocks and settle completed ones.
         let mut finished_blocks = Vec::new();
@@ -941,6 +1200,17 @@ impl WorldSim {
                 }
                 SimEvent::GiveLinkKeys(amount) => {
                     link.keys = link.keys.saturating_add(amount).min(99);
+                }
+                SimEvent::SpendRupees(amount) => {
+                    link.rupees = link.rupees.saturating_sub(amount);
+                }
+                SimEvent::GiveTreasure { treasure_id, .. } => {
+                    link.inventory.grant_treasure(treasure_id, region.game());
+                    host_events.push(ev);
+                }
+                SimEvent::SetInputLock(locked) => {
+                    self.script_input_locked = locked;
+                    host_events.push(ev);
                 }
                 other @ (SimEvent::ReplaceTile { .. }
                 | SimEvent::SetRoomFlag { .. }

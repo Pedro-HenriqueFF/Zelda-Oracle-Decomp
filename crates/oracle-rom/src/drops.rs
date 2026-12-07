@@ -227,6 +227,14 @@ pub fn part01_pickup_info(rom: &OracleRom, subid: u8) -> Result<PickupInfo, RomE
     })
 }
 
+/// Decodes a 2-byte BCD rupee amount from Bank `00` `rupeeValuesTable` (`00:176A` S / `00:1791` A).
+pub fn load_rupee_value(rom: &OracleRom, rupee_val_idx: u8) -> Result<u16, RomError> {
+    let spec = tables_for(rom.game_id());
+    let addr = spec.rupee_values_table.offset(u16::from(rupee_val_idx) * 2);
+    let b = rom.slice(addr, 2)?;
+    decode_bcd_u16(b[0], b[1])
+}
+
 fn decode_bcd_u16(lo: u8, hi: u8) -> Result<u16, RomError> {
     let d0 = lo & 0x0F;
     let d1 = (lo >> 4) & 0x0F;

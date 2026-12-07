@@ -5,11 +5,13 @@
 pub mod compositor;
 pub mod dialogue;
 pub mod entity_sprites;
+pub mod inventory;
 pub mod world_renderer;
 
 use oracle_world::WorldRect;
 pub use compositor::{PointLightGpu, SceneCompositor, VisualSettings, MAX_POINT_LIGHTS};
 pub use dialogue::{DialoguePage, DialogueState, DIALOGUE_BOX_H, DIALOGUE_BOX_W};
+pub use inventory::{InventoryIcons, InventorySubscreen, INVENTORY_H, INVENTORY_W};
 pub use entity_sprites::{
     apply_tile_replacement, resolve_entity_sprite_frame, EntityDrawInfo, EntitySpriteCache,
     GpuEntitySprite,

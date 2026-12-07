@@ -157,6 +157,15 @@ pub enum SimEvent {
         index: u8,
         item_get: bool,
     },
+    /// Deducts Rupees from Link (e.g., shop purchase flow).
+    SpendRupees(u16),
+    /// Grants an authentic ROM treasure `(treasure_id, subid)` to Link (script `giveitem` / shop).
+    GiveTreasure {
+        treasure_id: u8,
+        subid: u8,
+    },
+    /// Locks or unlocks player movement/menu input during scripted cutscenes (`0xB8..=0xBE`).
+    SetInputLock(bool),
 }
 
 /// Live entity instance simulated at 60 Hz across active widescreen rooms.

@@ -339,26 +339,8 @@ pub fn decode_text(
                 pos += 1;
             }
             0x0F => {
-                if pos >= bytes.len() {
-                    break;
-                }
-                let mut sub_idx = bytes[pos];
-                pos += 1;
-                if sub_idx >= 0xFC {
-                    let slot = usize::from(0xFF - sub_idx);
-                    sub_idx = subs.subtext_slots[slot.min(3)];
-                }
-                if stack.len() < 8 {
-                    let sub_raw_group = if subs.subtext_group == 0 {
-                        raw_group
-                    } else {
-                        subs.subtext_group.saturating_add(4)
-                    };
-                    let target = resolve_text_file_offset(rom, sub_raw_group, sub_idx)?;
-                    stack.push((pos, cur_group));
-                    pos = target;
-                    cur_group = sub_raw_group;
-                }
+                // Verified against `1E:50F0` (`TX_0E02` = `... 08 0F 00`, 19 bytes exact):
+                // `0x0F` is a 0-operand control code (preceding `0x00` is the string terminator).
             }
             0x10..=0xFF => {
                 tokens.push(TextToken::Char(b));

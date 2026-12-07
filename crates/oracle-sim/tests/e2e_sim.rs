@@ -2171,3 +2171,195 @@ fn b1_signpost_reading_and_real_rom_chest_opening_both_roms() {
         "Ages Overworld brick path 0x0C must NEVER be replaced with 0x0B right ledge!"
     );
 }
+
+#[test]
+fn b2_script_vm_executes_real_rom_npcs_and_shop_purchase_both_roms() {
+    use oracle_rom::text::{decode_text, TextSubstitutions};
+    use oracle_world::{GlobalFlags, RoomFlagsStore};
+
+    let subs = TextSubstitutions::default();
+    for rom in load_both_roms() {
+        let game = rom.game_id();
+        let region = overworld_region(game);
+        let provider = RomSimProvider::new(&rom);
+        let world = TestTileWorld::new(region);
+        let mut room_flags = RoomFlagsStore::new();
+        let mut global_flags = GlobalFlags::new();
+
+        // 1. Spawn a real Horon Village (Seasons 0x3D) / Lynna City (Ages 0x44) NPC in WorldSim
+        let (npc_id, npc_subid) = match game {
+            GameId::Seasons => (0x3Du8, 0x80u8),
+            GameId::Ages => (0x44u8, 0x03u8),
+        };
+        let mut sim = WorldSim::new();
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(80, 76));
+        link.facing = Facing::Up;
+        sim.spawn_entity_with_data(
+            EntitySpawnRequest {
+                kind: EntityKind::Interaction,
+                game,
+                rom_id: npc_id,
+                subid: npc_subid,
+                var03: 0,
+                home_room: RoomCoord::new(0, 0),
+                pos: WorldPos::from_pixels(80, 62),
+                facing: Facing::Down,
+                flags: EnemySpawnFlags::default(),
+            },
+            region,
+            &link,
+            &world,
+            &provider,
+        );
+        assert_eq!(sim.active_script_count(), 1, "{game}: NPC script must attach on spawn");
+
+        // Step script once so NPC initializes (`settextid`/`makeabuttonsensitive`/`runscript_settext`)
+        let _ = sim.step_scripts(
+            region,
+            &link,
+            &mut room_flags,
+            &mut global_flags,
+            &link.inventory.obtained_treasures,
+            &provider,
+        );
+
+        // Link facing AWAY from the NPC must NOT talk to them (tight facing cone check!)
+        link.facing = Facing::Down;
+        let away_ev = sim.step_with_world(
+            &mut link,
+            PlayerInput {
+                action_a: true,
+                ..Default::default()
+            },
+            region,
+            &world,
+            &provider,
+        );
+        assert!(
+            !away_ev.iter().any(|e| matches!(e, SimEvent::ShowText { .. })),
+            "{game}: Link facing away from NPC must not trigger dialogue"
+        );
+        link.sword_timer = 0;
+        link.prev_action_a = false;
+
+        // Solid NPC collision check: trying to walk Up directly into the NPC at y=62 pushes Link back!
+        link.facing = Facing::Up;
+        for _ in 0..20 {
+            sim.step_with_world(
+                &mut link,
+                PlayerInput {
+                    up: true,
+                    ..Default::default()
+                },
+                region,
+                &world,
+                &provider,
+            );
+        }
+        assert!(
+            link.pos.pixel_y() >= 68,
+            "{game}: solid NPC collision must prevent Link from walking through NPC (y={})",
+            link.pos.pixel_y()
+        );
+
+        // Press A facing the NPC -> Link must NOT swing sword, and script must emit real ROM dialogue!
+        let step_ev = sim.step_with_world(
+            &mut link,
+            PlayerInput {
+                action_a: true,
+                ..Default::default()
+            },
+            region,
+            &world,
+            &provider,
+        );
+        assert_eq!(link.sword_timer, 0, "{game}: talking to NPC must not swing sword");
+        let script_ev = sim.step_scripts(
+            region,
+            &link,
+            &mut room_flags,
+            &mut global_flags,
+            &link.inventory.obtained_treasures,
+            &provider,
+        );
+        let show = step_ev
+            .into_iter()
+            .chain(script_ev)
+            .find_map(|e| match e {
+                SimEvent::ShowText { group, index, .. } => Some((group, index)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{game}: talking to NPC 0x{npc_id:02X} must emit ShowText"));
+        let decoded = decode_text(&rom, show.0, show.1, &subs).unwrap();
+        assert!(
+            !decoded.plain_text.trim().is_empty(),
+            "{game}: NPC dialogue TX_{:02X}{:02X} must be non-empty",
+            show.0,
+            show.1
+        );
+
+        // 2. Shop Item (`Interaction 0x47`, subid 0x01 = 3 Hearts, 10 Rupees -> TX_0E02) purchase flow:
+        //    - Insufficient rupees -> TX_0E06 ("You don't have enough Rupees.")
+        //    - Sufficient rupees -> deducts exact ROM price (10R) & heals Link!
+        let mut shop_sim = WorldSim::new();
+        let mut buyer = LinkState::spawn_at(WorldPos::from_pixels(80, 54));
+        buyer.facing = Facing::Up;
+        buyer.rupees = 5; // too poor
+        buyer.hearts_quarter = 4;
+        shop_sim.spawn_entity_with_data(
+            EntitySpawnRequest {
+                kind: EntityKind::Interaction,
+                game,
+                rom_id: 0x47,
+                subid: 0x01,
+                var03: 0,
+                home_room: RoomCoord::new(0, 0),
+                pos: WorldPos::from_pixels(80, 40),
+                facing: Facing::Down,
+                flags: EnemySpawnFlags::default(),
+            },
+            region,
+            &buyer,
+            &world,
+            &provider,
+        );
+        let prompt_ev = shop_sim.step_with_world(
+            &mut buyer,
+            PlayerInput {
+                action_a: true,
+                ..Default::default()
+            },
+            region,
+            &world,
+            &provider,
+        );
+        assert!(prompt_ev.iter().any(|e| matches!(e, SimEvent::ShowText { group: 0x0E, index: 0x02, .. })));
+        let fail_ev = shop_sim.on_dialogue_closed(0, &mut buyer, &provider);
+        assert!(
+            fail_ev.iter().any(|e| matches!(e, SimEvent::ShowText { group: 0x0E, index: 0x06, .. })),
+            "{game}: insufficient rupees must show TX_0E06"
+        );
+        assert_eq!(buyer.rupees, 5);
+
+        // Now give Link enough rupees and buy it!
+        buyer.rupees = 100;
+        buyer.prev_action_a = false;
+        let _ = shop_sim.step_with_world(
+            &mut buyer,
+            PlayerInput {
+                action_a: true,
+                ..Default::default()
+            },
+            region,
+            &world,
+            &provider,
+        );
+        let ok_ev = shop_sim.on_dialogue_closed(0, &mut buyer, &provider);
+        assert!(
+            ok_ev.iter().any(|e| matches!(e, SimEvent::SpendRupees(p) if *p > 0)),
+            "{game}: successful shop purchase must emit SpendRupees"
+        );
+        assert!(buyer.rupees < 100);
+        assert_eq!(buyer.hearts_quarter, buyer.max_hearts_quarter);
+    }
+}
