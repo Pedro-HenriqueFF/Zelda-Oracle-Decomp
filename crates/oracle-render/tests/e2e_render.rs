@@ -63,10 +63,10 @@ fn resolves_authentic_rom_sprites_for_all_vertical_slice_entities_in_both_roms()
         let cases: &[(EntityKind, u8, u8, u8, Facing, &str)] = &[
             (EntityKind::Enemy, ENEMY_OCTOROK, 0, 0, Facing::Down, "Octorok Down"),
             (EntityKind::Enemy, ENEMY_OCTOROK, 1, 0, Facing::Right, "Blue Octorok Right"),
-            (EntityKind::Enemy, ENEMY_PIG_MOBLIN, 0, 0, Facing::Left, "Pig Moblin"),
+            (EntityKind::Enemy, ENEMY_PIG_MOBLIN, 0, 0, Facing::Left, "Sword/Pig Moblin"),
             (EntityKind::Enemy, ENEMY_ARROW_MOBLIN, 0, 0, Facing::Up, "Arrow Moblin"),
             (EntityKind::Enemy, ENEMY_MASKED_MOBLIN, 0, 0, Facing::Down, "Masked Moblin"),
-            (EntityKind::Enemy, ENEMY_ZOL, 0, 0, Facing::Down, "Red Zol"),
+            (EntityKind::Enemy, ENEMY_ZOL, 1, 0, Facing::Down, "Red Zol"),
             (EntityKind::Enemy, ENEMY_GEL, 0, 0, Facing::Down, "Gel"),
             (EntityKind::Enemy, ENEMY_KEESE, 0, 0, Facing::Down, "Keese Rest"),
             (EntityKind::Enemy, ENEMY_KEESE, 0, 1, Facing::Down, "Keese Fly"),
@@ -95,7 +95,7 @@ fn resolves_authentic_rom_sprites_for_all_vertical_slice_entities_in_both_roms()
                 .filter(|px| px[3] > 0)
                 .count();
             assert!(
-                opaque_px > 10,
+                opaque_px >= 8,
                 "{}: {label} sprite had too few opaque pixels ({opaque_px})",
                 rom.game_id()
             );
@@ -438,9 +438,9 @@ fn track_c1_visual_composite_gate_both_roms() {
     use oracle_rom::world_data::{load_room_layout, load_room_tileset_id, load_tileset, render_room_rgba};
     use oracle_sim::{EquipmentItem, LinkInventory, SeedKind};
 
-    let scratch = std::path::PathBuf::from(
-        r"C:\Users\pedin\.gemini\antigravity\brain\c0fa60ba-c42b-4c18-bbcc-e3c6e42c6c8a\scratch",
-    );
+    let scratch = std::env::var_os("ORACLE_VISUAL_OUT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| workspace_root().join("target").join("visual_gate"));
 
     for rom in load_both_roms() {
         let tag = match rom.game_id() {

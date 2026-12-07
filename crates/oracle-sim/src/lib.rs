@@ -5,6 +5,7 @@
 
 pub mod behaviors;
 pub mod entity;
+pub mod rng;
 pub mod script_vm;
 pub mod tile_world;
 pub mod world_sim;
@@ -14,17 +15,20 @@ pub use entity::{
     BehaviorRegistry, DamageEvent, DamageSource, Entity, EntityBehavior, EntityId, EntityKind,
     EntitySpawnRequest, Hitbox, SimContext, SimEvent,
 };
+pub use rng::OracleRng;
 pub use script_vm::{
     resolve_shop_purchase, step_entity_script, PendingShopPurchase, ScriptHostContext, ScriptState,
 };
 pub use tile_world::{
     ChestRewardInfo, DefaultSimProvider, RomSimProvider, SimDataProvider, TileWorld,
 };
-pub use world_sim::{RoomObjectProvider, SlidingBlock, WorldSim};
+pub use world_sim::{ParityMode, RoomObjectProvider, SlidingBlock, WorldSim};
 
 use oracle_rom::sprites::Facing;
 use oracle_rom::warps::{ResolvedWarp, TileHazard, WarpChoreography, WarpTrigger};
-use oracle_world::{is_quadrant_solid_for_link, RoomCoord, WorldRegion};
+use oracle_world::{
+    is_quadrant_solid_for_link, is_wall_probe_solid_for_link, RoomCoord, WorldRegion,
+};
 
 /// Fixed simulation step matching original 60 Hz feel (with interpolated rendering at any refresh rate).
 pub const FIXED_DT_SECS: f64 = 1.0 / 60.0;
@@ -43,14 +47,14 @@ pub const CLIFF_JUMP_DURATION_TICKS: u8 = 24;
 pub const ROCS_FEATHER_SPEED_Z_SUBPX: i32 = 0x1E0;
 /// Pegasus Seed cardinal walk speed (`1.5x` normal = `384` subpx/tick).
 pub const PEGASUS_WALK_SPEED_SUBPX: i32 = 384;
-/// Pegasus Seed diagonal walk speed (`~1.5x` normal = `272` subpx/tick).
-pub const PEGASUS_DIAG_SPEED_SUBPX: i32 = 272;
+/// Pegasus Seed diagonal walk speed (`03:440B`: `0x010F = 271` subpx/tick).
+pub const PEGASUS_DIAG_SPEED_SUBPX: i32 = 271;
 /// Exact SM83 Pegasus Seed boost duration (`06:4DA0`: `480` ticks = 8 seconds).
 pub const PEGASUS_DURATION_TICKS: u16 = 480;
-/// Exact SM83 Bomb fuse duration (`07:6515` S: 80 steady + 40 flash = 120 ticks).
-pub const BOMB_FUSE_TICKS: u8 = 120;
-/// Exact SM83 Bomb explosion active duration (`07:6536` S: 4+4+3+7+8+8 = 34 ticks).
-pub const BOMB_EXPLOSION_TICKS: u8 = 34;
+/// Exact SM83 Bomb fuse duration (`itemAnimationTable`: `79 + 1` init + `9 * 4` flash = 116 ticks).
+pub const BOMB_FUSE_TICKS: u8 = 116;
+/// Exact SM83 Bomb explosion active duration (`07:545A` / `itemAnimationTable`: 35 ticks `f117..=f151`).
+pub const BOMB_EXPLOSION_TICKS: u8 = 35;
 /// Power Bracelet grab hold duration (`12` ticks) before lifting a tile.
 pub const BRACELET_GRAB_TICKS: u8 = 12;
 /// Exact SM83 3-frame pit-fall duration (`06:5C59`: `16 + 10 + 10 = 36` ticks).
@@ -469,6 +473,10 @@ pub struct LinkState {
     pub last_safe_pos: WorldPos,
     /// Safe spawn anchor for 0-heart respawn (updated on room spawn/warp).
     pub respawn_pos: WorldPos,
+    /// Link's 8-point adjacent wall bitmask (`$D033`, `05:5D53` S / `05:5E62` A).
+    pub adjacent_walls: u8,
+    /// Link's current 32-direction movement angle (`$D009`, `0xFF` = stationary).
+    pub angle: u8,
     pub hearts_quarter: u8,
     pub max_hearts_quarter: u8,
     pub rupees: u16,
@@ -526,6 +534,8 @@ impl LinkState {
             death_timer: 0,
             last_safe_pos: pos,
             respawn_pos: pos,
+            adjacent_walls: 0,
+            angle: 0xFF,
             hearts_quarter: 12,     // 3 full hearts
             max_hearts_quarter: 12, // 3 heart containers
             rupees: 0,
@@ -1122,14 +1132,24 @@ impl LinkState {
             speed /= 2;
         }
 
-        // Move X axis with corner-nudge assist and ROM cliff-ledge hopping (`05:4717`).
+        // Exact Bank 05 `updateLinkPosition` (`05:5C88` S / `05:5D97` A):
+        // 1) Compute 8-point adjacent wall mask `$D033` (`05:5D53` S / `05:5E62` A).
+        // 2) Map D-pad `(dx, dy)` to 32-direction angle (`05:40E2`).
+        // 3) Check one-way cliff-ledge hop (`05:4717`), else exact `checkCornerNudge` (`05:5D00`),
+        //    which redirects at full `speed` with `eff_walls = 0`.
+        // 4) Otherwise apply `wallMaskTable[angle]` (`05:5CE0`) and step Y/X axes.
+        let walls = compute_link_adjacent_walls_for_game(self.pos, world, data.game_id());
+        self.adjacent_walls = walls;
+        let angle = input_delta_to_angle(dx, dy);
+        self.angle = angle;
+
         let mut pushed_ledge = false;
         let mut pushed_wall = false;
-        if dx != 0 {
+        let eff_walls = walls & wall_mask_for_angle(angle);
+
+        if dx != 0 && dy == 0 {
             let next_x = self.pos.x_subpx + dx * speed;
-            if !collides_link_world(next_x, self.pos.y_subpx, world) {
-                self.pos.x_subpx = next_x;
-            } else if dy == 0 {
+            if (eff_walls & 0x0F) != 0 || collides_link_world(next_x, self.pos.y_subpx, world) {
                 let push_dir = if dx < 0 { Facing::Left } else { Facing::Right };
                 if let Some((hop_vx, hop_vy)) = try_cliff_ledge_hop(self.pos, push_dir, world, data) {
                     pushed_ledge = true;
@@ -1142,29 +1162,10 @@ impl LinkState {
                         self.ledge_push_timer = 0;
                     }
                 }
-                if !pushed_ledge {
-                    let nudge = 160;
-                    if !collides_link_world(next_x, self.pos.y_subpx - (5 << 8), world)
-                        && !collides_link_world(self.pos.x_subpx, self.pos.y_subpx - nudge, world)
-                    {
-                        self.pos.y_subpx -= nudge;
-                    } else if !collides_link_world(next_x, self.pos.y_subpx + (5 << 8), world)
-                        && !collides_link_world(self.pos.x_subpx, self.pos.y_subpx + nudge, world)
-                    {
-                        self.pos.y_subpx += nudge;
-                    } else {
-                        pushed_wall = true;
-                    }
-                }
             }
-        }
-
-        // Move Y axis with corner-nudge assist and ROM cliff-ledge hopping (`05:4717`).
-        if dy != 0 {
+        } else if dy != 0 && dx == 0 {
             let next_y = self.pos.y_subpx + dy * speed;
-            if !collides_link_world(self.pos.x_subpx, next_y, world) {
-                self.pos.y_subpx = next_y;
-            } else if dx == 0 {
+            if (eff_walls & 0xF0) != 0 || collides_link_world(self.pos.x_subpx, next_y, world) {
                 let push_dir = if dy < 0 { Facing::Up } else { Facing::Down };
                 if let Some((hop_vx, hop_vy)) = try_cliff_ledge_hop(self.pos, push_dir, world, data) {
                     pushed_ledge = true;
@@ -1177,22 +1178,39 @@ impl LinkState {
                         self.ledge_push_timer = 0;
                     }
                 }
-                if !pushed_ledge {
-                    let nudge = 160;
-                    if !collides_link_world(self.pos.x_subpx - (5 << 8), next_y, world)
-                        && !collides_link_world(self.pos.x_subpx - nudge, self.pos.y_subpx, world)
-                    {
-                        self.pos.x_subpx -= nudge;
-                    } else if !collides_link_world(self.pos.x_subpx + (5 << 8), next_y, world)
-                        && !collides_link_world(self.pos.x_subpx + nudge, self.pos.y_subpx, world)
-                    {
-                        self.pos.x_subpx += nudge;
-                    } else {
+            }
+        }
+
+        if !pushed_ledge {
+            if let Some(nudge_angle) = check_corner_nudge(angle, walls) {
+                let (ndx, ndy) = angle_cardinal_delta(nudge_angle);
+                // `05:5C9D` S / `05:5DAC` A: corner-nudge uses full `speed` with `eff_walls = 0`.
+                if ndx != 0 {
+                    self.pos.x_subpx += ndx * speed;
+                }
+                if ndy != 0 {
+                    self.pos.y_subpx += ndy * speed;
+                }
+            } else {
+                if dy != 0 {
+                    let next_y = self.pos.y_subpx + dy * speed;
+                    if (eff_walls & 0xF0) == 0 {
+                        self.pos.y_subpx = next_y;
+                    } else if dx == 0 {
+                        pushed_wall = true;
+                    }
+                }
+                if dx != 0 {
+                    let next_x = self.pos.x_subpx + dx * speed;
+                    if (eff_walls & 0x0F) == 0 {
+                        self.pos.x_subpx = next_x;
+                    } else if dy == 0 {
                         pushed_wall = true;
                     }
                 }
             }
         }
+
         self.pushing = pushed_wall && !self.shield_active;
         if !pushed_ledge {
             self.ledge_push_timer = 0;
@@ -1395,6 +1413,144 @@ fn collides_link_world(x_subpx: i32, y_subpx: i32, world: &impl TileWorld) -> bo
         }
     }
     false
+}
+
+/// Maps `(dx, dy)` input direction (`-1..=1`) to Capcom's 32-direction angle (`05:40E2` S / `05:40FE` A).
+#[inline]
+pub const fn input_delta_to_angle(dx: i32, dy: i32) -> u8 {
+    match (dx, dy) {
+        (0, -1) => 0x00,
+        (1, -1) => 0x04,
+        (1, 0) => 0x08,
+        (1, 1) => 0x0C,
+        (0, 1) => 0x10,
+        (-1, 1) => 0x14,
+        (-1, 0) => 0x18,
+        (-1, -1) => 0x1C,
+        _ => 0xFF,
+    }
+}
+
+#[inline]
+const fn angle_cardinal_delta(angle: u8) -> (i32, i32) {
+    match angle {
+        0x00 => (0, -1),
+        0x08 => (1, 0),
+        0x10 => (0, 1),
+        0x18 => (-1, 0),
+        _ => (0, 0),
+    }
+}
+
+/// Exact Bank `05` `wallMaskTable[angle]` (`05:5CE0..05:5CFF` S / `05:5DEF..05:5E0E` A).
+#[inline]
+const fn wall_mask_for_angle(angle: u8) -> u8 {
+    match angle & 0x1F {
+        0x00 => 0xCF,
+        0x01..=0x07 => 0xC3,
+        0x08 => 0xF3,
+        0x09..=0x0F => 0x33,
+        0x10 => 0x3F,
+        0x11..=0x17 => 0x3C,
+        0x18 => 0xFC,
+        _ => 0xCC,
+    }
+}
+
+/// Computes Link's 8-point adjacent wall bitmask (`$D033`) via `05:5D53..05:5DC8` (S) /
+/// `05:5E62..05:5EF1` (A) and `00:14BF`/`00:14D6` (`is_wall_probe_solid_for_link`).
+pub fn compute_link_adjacent_walls(pos: WorldPos, world: &impl TileWorld) -> u8 {
+    compute_link_adjacent_walls_for_game(pos, world, oracle_rom::GameId::Seasons)
+}
+
+/// Computes Link's 8-point adjacent wall bitmask (`$D033`), applying Ages' `05:5E8D`
+/// post-filter (`0xDB => 0xC3`, `0xEE => 0xCC`) when `game == GameId::Ages`.
+pub fn compute_link_adjacent_walls_for_game(
+    pos: WorldPos,
+    world: &impl TileWorld,
+    game: oracle_rom::GameId,
+) -> u8 {
+    const PROBES: [(i32, i32, u8); 8] = [
+        (-3, -3, 0x80), // Top-Left
+        (2, -3, 0x40),  // Top-Right
+        (-3, 7, 0x20),  // Bottom-Left
+        (2, 7, 0x10),   // Bottom-Right
+        (-5, 0, 0x08),  // Left-Top
+        (-5, 5, 0x04),  // Left-Bottom
+        (4, 0, 0x02),   // Right-Top
+        (4, 5, 0x01),   // Right-Bottom
+    ];
+    let cx = pos.pixel_x();
+    let cy = pos.pixel_y();
+    let mut mask = 0u8;
+    for (dx, dy, bit) in PROBES {
+        let sx = cx + dx;
+        let sy = cy + dy;
+        let col_byte = world.collision_at_world_px(sx, sy);
+        if is_wall_probe_solid_for_link(col_byte, sx.rem_euclid(16), sy.rem_euclid(16)) {
+            mask |= bit;
+        }
+    }
+    if game == oracle_rom::GameId::Ages {
+        apply_ages_wall_post_filter(mask)
+    } else {
+        mask
+    }
+}
+
+/// Exact Ages `05:5E8D` wall-mask post-filter (`0xDB => 0xC3`, `0xEE => 0xCC`).
+#[inline]
+pub const fn apply_ages_wall_post_filter(mask: u8) -> u8 {
+    match mask {
+        0xDB => 0xC3,
+        0xEE => 0xCC,
+        other => other,
+    }
+}
+
+/// Exact Bank `05` `checkCornerNudge` (`05:5D00..05:5D52` S / `05:5E0F..05:5E61` A).
+/// Only angles within ±1 of a cardinal (`00, 08, 10, 18`) can corner-nudge; pure diagonals never nudge.
+#[inline]
+pub const fn check_corner_nudge(angle: u8, walls: u8) -> Option<u8> {
+    match angle & 0x1F {
+        0x1F | 0x00 | 0x01 => {
+            if (walls & 0xC3) == 0x80 {
+                Some(0x08) // Nudge Right
+            } else if (walls & 0xCC) == 0x40 {
+                Some(0x18) // Nudge Left
+            } else {
+                None
+            }
+        }
+        0x0F..=0x11 => {
+            if (walls & 0x33) == 0x20 {
+                Some(0x08) // Nudge Right
+            } else if (walls & 0x3C) == 0x10 {
+                Some(0x18) // Nudge Left
+            } else {
+                None
+            }
+        }
+        0x07..=0x09 => {
+            if (walls & 0xC3) == 0x01 {
+                Some(0x00) // Nudge Up
+            } else if (walls & 0x33) == 0x02 {
+                Some(0x10) // Nudge Down
+            } else {
+                None
+            }
+        }
+        0x17..=0x19 => {
+            if (walls & 0xCC) == 0x04 {
+                Some(0x00) // Nudge Up
+            } else if (walls & 0x3C) == 0x08 {
+                Some(0x10) // Nudge Down
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 /// Checks if Link is currently standing on a matching tile or room-edge warp trigger.
@@ -1811,5 +1967,12 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    #[test]
+    fn ages_wall_post_filter_05_5e8d() {
+        assert_eq!(apply_ages_wall_post_filter(0xDB), 0xC3);
+        assert_eq!(apply_ages_wall_post_filter(0xEE), 0xCC);
+        assert_eq!(apply_ages_wall_post_filter(0x80), 0x80);
     }
 }

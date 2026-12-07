@@ -1,0 +1,5357 @@
+# Unified Zelda Oracle Engine — ROM-Generated Coverage Ledger
+# Generated from AZ7E (Seasons) and AZ8E (Ages) via `oracle-inspect coverage --init`.
+# Statuses: "todo" | "implemented" | "trace-verified" (PyBoy WRAM/OAM diffed).
+# Note: script_opcode_table (0B:4009 S / 0C:4009 A) has 125 entries (0x80..=0xFC) plus 0x00 and 0x01..=0x7F.
+
+[[items]]
+id = "0x00"
+name = "ITEM_NONE"
+status = "todo"
+seasons_addr = "07:5cae"
+ages_addr = "07:5f2a"
+notes = ""
+
+[[items]]
+id = "0x01"
+name = "ITEM_SHIELD"
+status = "implemented"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = "Implemented in Track A/C1"
+
+[[items]]
+id = "0x02"
+name = "ITEM_PUNCH"
+status = "todo"
+seasons_addr = "07:5cae"
+ages_addr = "07:5f2a"
+notes = ""
+
+[[items]]
+id = "0x03"
+name = "ITEM_BOMB"
+status = "trace-verified"
+seasons_addr = "07:533d"
+ages_addr = "07:54a0"
+notes = "PyBoy tick-by-tick diffed: auto-lift, 116t fuse, bounce/wall probe & 0x0C/0x0A explosion"
+
+[[items]]
+id = "0x04"
+name = "ITEM_CANE_OF_SOMARIA"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "07:5c49"
+notes = ""
+
+[[items]]
+id = "0x05"
+name = "ITEM_SWORD"
+status = "implemented"
+seasons_addr = "07:5c13"
+ages_addr = "07:5e8f"
+notes = "Implemented in Track A/C1"
+
+[[items]]
+id = "0x06"
+name = "ITEM_BOOMERANG"
+status = "todo"
+seasons_addr = "07:553a"
+ages_addr = "07:569d"
+notes = ""
+
+[[items]]
+id = "0x07"
+name = "ITEM_ROD_OF_SEASONS"
+status = "todo"
+seasons_addr = "07:5b49"
+ages_addr = "00:2ce2"
+notes = ""
+
+[[items]]
+id = "0x08"
+name = "ITEM_MAGNET_GLOVES"
+status = "todo"
+seasons_addr = "07:5bc1"
+ages_addr = "00:2ce2"
+notes = ""
+
+[[items]]
+id = "0x09"
+name = "ITEM_0x09"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "07:5ac0"
+notes = ""
+
+[[items]]
+id = "0x0A"
+name = "ITEM_0x0A"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "07:5800"
+notes = ""
+
+[[items]]
+id = "0x0B"
+name = "ITEM_0x0B"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "07:57dc"
+notes = ""
+
+[[items]]
+id = "0x0C"
+name = "ITEM_BIGGORON_SWORD"
+status = "todo"
+seasons_addr = "07:5bfb"
+ages_addr = "07:5e77"
+notes = ""
+
+[[items]]
+id = "0x0D"
+name = "ITEM_BOMBCHU"
+status = "todo"
+seasons_addr = "07:5031"
+ages_addr = "07:5194"
+notes = ""
+
+[[items]]
+id = "0x0E"
+name = "ITEM_0x0E"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = ""
+
+[[items]]
+id = "0x0F"
+name = "ITEM_0x0F"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "07:5b51"
+notes = ""
+
+[[items]]
+id = "0x10"
+name = "ITEM_0x10"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = ""
+
+[[items]]
+id = "0x11"
+name = "ITEM_HARP_OF_AGES"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = ""
+
+[[items]]
+id = "0x12"
+name = "ITEM_0x12"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = ""
+
+[[items]]
+id = "0x13"
+name = "ITEM_SLINGSHOT_OR_SHOOTER"
+status = "todo"
+seasons_addr = "07:5ba6"
+ages_addr = "07:5e76"
+notes = ""
+
+[[items]]
+id = "0x14"
+name = "ITEM_0x14"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = ""
+
+[[items]]
+id = "0x15"
+name = "ITEM_SHOVEL"
+status = "todo"
+seasons_addr = "07:5b1f"
+ages_addr = "07:5c1f"
+notes = ""
+
+[[items]]
+id = "0x16"
+name = "ITEM_BRACELET"
+status = "implemented"
+seasons_addr = "07:6048"
+ages_addr = "07:62c6"
+notes = "Implemented in Track A/C1"
+
+[[items]]
+id = "0x17"
+name = "ITEM_FEATHER"
+status = "trace-verified"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = "PyBoy diff-verified 30-frame 15px jump arc"
+
+[[items]]
+id = "0x18"
+name = "ITEM_0x18"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "07:5cac"
+notes = ""
+
+[[items]]
+id = "0x19"
+name = "ITEM_SEED_SATCHEL"
+status = "implemented"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = "Implemented in Track A/C1"
+
+[[items]]
+id = "0x1A"
+name = "ITEM_0x1A"
+status = "todo"
+seasons_addr = "07:62a2"
+ages_addr = "07:6504"
+notes = ""
+
+[[items]]
+id = "0x1B"
+name = "ITEM_0x1B"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = ""
+
+[[items]]
+id = "0x1C"
+name = "ITEM_0x1C"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = ""
+
+[[items]]
+id = "0x1D"
+name = "ITEM_0x1D"
+status = "todo"
+seasons_addr = "07:5b8a"
+ages_addr = "07:5e5a"
+notes = ""
+
+[[items]]
+id = "0x1E"
+name = "ITEM_0x1E"
+status = "todo"
+seasons_addr = "07:5be4"
+ages_addr = "07:5e77"
+notes = ""
+
+[[items]]
+id = "0x1F"
+name = "ITEM_0x1F"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = ""
+
+[[items]]
+id = "0x20"
+name = "ITEM_EMBER_SEED"
+status = "implemented"
+seasons_addr = "07:4cc3"
+ages_addr = "07:4ced"
+notes = "Implemented in Track A/C1"
+
+[[items]]
+id = "0x21"
+name = "ITEM_SCENT_SEED"
+status = "implemented"
+seasons_addr = "07:4cc3"
+ages_addr = "07:4ced"
+notes = "Implemented in Track A/C1"
+
+[[items]]
+id = "0x22"
+name = "ITEM_PEGASUS_SEED"
+status = "implemented"
+seasons_addr = "07:4cc3"
+ages_addr = "07:4ced"
+notes = "Implemented in Track A/C1"
+
+[[items]]
+id = "0x23"
+name = "ITEM_GALE_SEED"
+status = "implemented"
+seasons_addr = "07:4cc3"
+ages_addr = "07:4ced"
+notes = "Implemented in Track A/C1"
+
+[[items]]
+id = "0x24"
+name = "ITEM_MYSTERY_SEED"
+status = "implemented"
+seasons_addr = "07:4cc3"
+ages_addr = "07:4ced"
+notes = "Implemented in Track A/C1"
+
+[[items]]
+id = "0x25"
+name = "ITEM_0x25"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = ""
+
+[[items]]
+id = "0x26"
+name = "ITEM_0x26"
+status = "todo"
+seasons_addr = "00:2c29"
+ages_addr = "00:2ce2"
+notes = ""
+
+[[items]]
+id = "0x27"
+name = "ITEM_0x27"
+status = "todo"
+seasons_addr = "07:5ce5"
+ages_addr = "07:5f61"
+notes = ""
+
+[[items]]
+id = "0x28"
+name = "ITEM_0x28"
+status = "todo"
+seasons_addr = "07:5a8c"
+ages_addr = "07:5b8c"
+notes = ""
+
+[[items]]
+id = "0x29"
+name = "ITEM_0x29"
+status = "todo"
+seasons_addr = "07:56a6"
+ages_addr = "07:5b51"
+notes = ""
+
+[[items]]
+id = "0x2A"
+name = "ITEM_0x2A"
+status = "todo"
+seasons_addr = "07:5655"
+ages_addr = "07:5b00"
+notes = ""
+
+[[items]]
+id = "0x2B"
+name = "ITEM_0x2B"
+status = "todo"
+seasons_addr = "07:4fea"
+ages_addr = "07:514d"
+notes = ""
+
+[[enemies]]
+id = "0x00"
+name = "ENEMY_0x00"
+status = "todo"
+seasons_addr = "0f:5834"
+ages_addr = "10:5826"
+notes = ""
+
+[[enemies]]
+id = "0x01"
+name = "ENEMY_0x01"
+status = "todo"
+seasons_addr = "0f:45a2"
+ages_addr = "10:4594"
+notes = ""
+
+[[enemies]]
+id = "0x02"
+name = "ENEMY_0x02"
+status = "todo"
+seasons_addr = "0f:5835"
+ages_addr = "10:5827"
+notes = ""
+
+[[enemies]]
+id = "0x03"
+name = "ENEMY_0x03"
+status = "todo"
+seasons_addr = "0f:4a65"
+ages_addr = "10:4a57"
+notes = ""
+
+[[enemies]]
+id = "0x04"
+name = "ENEMY_0x04"
+status = "todo"
+seasons_addr = "0f:506b"
+ages_addr = "10:505d"
+notes = ""
+
+[[enemies]]
+id = "0x05"
+name = "ENEMY_0x05"
+status = "todo"
+seasons_addr = "0f:5c9b"
+ages_addr = "10:6047"
+notes = ""
+
+[[enemies]]
+id = "0x06"
+name = "ENEMY_0x06"
+status = "todo"
+seasons_addr = "0f:66d5"
+ages_addr = "10:640d"
+notes = ""
+
+[[enemies]]
+id = "0x07"
+name = "ENEMY_0x07"
+status = "todo"
+seasons_addr = "0f:6d54"
+ages_addr = "10:67ce"
+notes = ""
+
+[[enemies]]
+id = "0x08"
+name = "ENEMY_0x08"
+status = "todo"
+seasons_addr = "0c:450f"
+ages_addr = "0d:44f0"
+notes = ""
+
+[[enemies]]
+id = "0x09"
+name = "ENEMY_OCTOROK"
+status = "implemented"
+seasons_addr = "0c:45ab"
+ages_addr = "0d:458c"
+notes = "Registered behavior + Bank 3F stats & sprites"
+
+[[enemies]]
+id = "0x0A"
+name = "ENEMY_BOOMERANG_MOBLIN"
+status = "todo"
+seasons_addr = "0c:46e6"
+ages_addr = "0d:46c7"
+notes = ""
+
+[[enemies]]
+id = "0x0B"
+name = "ENEMY_LEEVER"
+status = "todo"
+seasons_addr = "0c:47ab"
+ages_addr = "0d:478c"
+notes = ""
+
+[[enemies]]
+id = "0x0C"
+name = "ENEMY_ARROW_MOBLIN"
+status = "implemented"
+seasons_addr = "0c:498a"
+ages_addr = "0d:496b"
+notes = "Registered behavior + Bank 3F stats & sprites"
+
+[[enemies]]
+id = "0x0D"
+name = "ENEMY_0x0D"
+status = "todo"
+seasons_addr = "0c:4a96"
+ages_addr = "0d:4a77"
+notes = ""
+
+[[enemies]]
+id = "0x0E"
+name = "ENEMY_0x0E"
+status = "todo"
+seasons_addr = "0c:4bbd"
+ages_addr = "0d:4b9e"
+notes = ""
+
+[[enemies]]
+id = "0x0F"
+name = "ENEMY_0x0F"
+status = "todo"
+seasons_addr = "0c:681c"
+ages_addr = "0d:67fd"
+notes = ""
+
+[[enemies]]
+id = "0x10"
+name = "ENEMY_0x10"
+status = "todo"
+seasons_addr = "0c:4e2a"
+ages_addr = "0d:4e0b"
+notes = ""
+
+[[enemies]]
+id = "0x11"
+name = "ENEMY_0x11"
+status = "todo"
+seasons_addr = "0c:6a14"
+ages_addr = "0d:6925"
+notes = ""
+
+[[enemies]]
+id = "0x12"
+name = "ENEMY_GIBDO"
+status = "todo"
+seasons_addr = "0c:5021"
+ages_addr = "0d:5002"
+notes = ""
+
+[[enemies]]
+id = "0x13"
+name = "ENEMY_0x13"
+status = "todo"
+seasons_addr = "0c:50a2"
+ages_addr = "0d:5083"
+notes = ""
+
+[[enemies]]
+id = "0x14"
+name = "ENEMY_0x14"
+status = "todo"
+seasons_addr = "0c:51f3"
+ages_addr = "0d:51d4"
+notes = ""
+
+[[enemies]]
+id = "0x15"
+name = "ENEMY_0x15"
+status = "todo"
+seasons_addr = "0c:5354"
+ages_addr = "0d:5335"
+notes = ""
+
+[[enemies]]
+id = "0x16"
+name = "ENEMY_0x16"
+status = "todo"
+seasons_addr = "0c:53ba"
+ages_addr = "0d:539b"
+notes = ""
+
+[[enemies]]
+id = "0x17"
+name = "ENEMY_0x17"
+status = "todo"
+seasons_addr = "0c:545c"
+ages_addr = "0d:543d"
+notes = ""
+
+[[enemies]]
+id = "0x18"
+name = "ENEMY_0x18"
+status = "todo"
+seasons_addr = "0c:565a"
+ages_addr = "0d:563b"
+notes = ""
+
+[[enemies]]
+id = "0x19"
+name = "ENEMY_0x19"
+status = "todo"
+seasons_addr = "0c:511b"
+ages_addr = "0d:50fc"
+notes = ""
+
+[[enemies]]
+id = "0x1A"
+name = "ENEMY_SAND_CRAB"
+status = "todo"
+seasons_addr = "0c:5734"
+ages_addr = "0d:5715"
+notes = ""
+
+[[enemies]]
+id = "0x1B"
+name = "ENEMY_SPINY_BEETLE"
+status = "todo"
+seasons_addr = "0c:57c9"
+ages_addr = "0d:57aa"
+notes = ""
+
+[[enemies]]
+id = "0x1C"
+name = "ENEMY_0x1C"
+status = "todo"
+seasons_addr = "0c:6c61"
+ages_addr = "0d:6b0b"
+notes = ""
+
+[[enemies]]
+id = "0x1D"
+name = "ENEMY_0x1D"
+status = "todo"
+seasons_addr = "0c:58cb"
+ages_addr = "0d:58ac"
+notes = ""
+
+[[enemies]]
+id = "0x1E"
+name = "ENEMY_HARDHAT_BEETLE"
+status = "todo"
+seasons_addr = "0c:5a8b"
+ages_addr = "0d:5a6c"
+notes = ""
+
+[[enemies]]
+id = "0x1F"
+name = "ENEMY_0x1F"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "0d:6c4c"
+notes = ""
+
+[[enemies]]
+id = "0x20"
+name = "ENEMY_ARROW_MASKED_MOBLIN"
+status = "implemented"
+seasons_addr = "0c:498a"
+ages_addr = "0d:496b"
+notes = "Registered behavior + Bank 3F stats & sprites"
+
+[[enemies]]
+id = "0x21"
+name = "ENEMY_ARROW_DARKNUT"
+status = "todo"
+seasons_addr = "0c:4a21"
+ages_addr = "0d:4a02"
+notes = ""
+
+[[enemies]]
+id = "0x22"
+name = "ENEMY_ARROW_SHROUDED_STALFOS"
+status = "todo"
+seasons_addr = "0c:498a"
+ages_addr = "0d:496b"
+notes = ""
+
+[[enemies]]
+id = "0x23"
+name = "ENEMY_0x23"
+status = "todo"
+seasons_addr = "0c:5c14"
+ages_addr = "0d:5bf5"
+notes = ""
+
+[[enemies]]
+id = "0x24"
+name = "ENEMY_0x24"
+status = "todo"
+seasons_addr = "0c:5cb8"
+ages_addr = "0d:5c99"
+notes = ""
+
+[[enemies]]
+id = "0x25"
+name = "ENEMY_0x25"
+status = "todo"
+seasons_addr = "0c:5f6a"
+ages_addr = "0d:5f4b"
+notes = ""
+
+[[enemies]]
+id = "0x26"
+name = "ENEMY_0x26"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "0d:6cb7"
+notes = ""
+
+[[enemies]]
+id = "0x27"
+name = "ENEMY_0x27"
+status = "todo"
+seasons_addr = "0c:5fe6"
+ages_addr = "0d:5fc7"
+notes = ""
+
+[[enemies]]
+id = "0x28"
+name = "ENEMY_0x28"
+status = "todo"
+seasons_addr = "0c:6139"
+ages_addr = "0d:611a"
+notes = ""
+
+[[enemies]]
+id = "0x29"
+name = "ENEMY_0x29"
+status = "todo"
+seasons_addr = "0c:62a4"
+ages_addr = "0d:6285"
+notes = ""
+
+[[enemies]]
+id = "0x2A"
+name = "ENEMY_0x2A"
+status = "todo"
+seasons_addr = "0c:639e"
+ages_addr = "0d:637f"
+notes = ""
+
+[[enemies]]
+id = "0x2B"
+name = "ENEMY_0x2B"
+status = "todo"
+seasons_addr = "0c:4bbd"
+ages_addr = "0d:6d3f"
+notes = ""
+
+[[enemies]]
+id = "0x2C"
+name = "ENEMY_0x2C"
+status = "todo"
+seasons_addr = "0c:6517"
+ages_addr = "0d:64f8"
+notes = ""
+
+[[enemies]]
+id = "0x2D"
+name = "ENEMY_0x2D"
+status = "todo"
+seasons_addr = "0c:65a4"
+ages_addr = "0d:6585"
+notes = ""
+
+[[enemies]]
+id = "0x2E"
+name = "ENEMY_0x2E"
+status = "todo"
+seasons_addr = "0c:6699"
+ages_addr = "0d:667a"
+notes = ""
+
+[[enemies]]
+id = "0x2F"
+name = "ENEMY_0x2F"
+status = "todo"
+seasons_addr = "0c:6726"
+ages_addr = "0d:6707"
+notes = ""
+
+[[enemies]]
+id = "0x30"
+name = "ENEMY_0x30"
+status = "todo"
+seasons_addr = "0d:450f"
+ages_addr = "0e:44f0"
+notes = ""
+
+[[enemies]]
+id = "0x31"
+name = "ENEMY_STALFOS"
+status = "implemented"
+seasons_addr = "0d:45e4"
+ages_addr = "0e:45c5"
+notes = "Registered behavior + Bank 3F stats & sprites"
+
+[[enemies]]
+id = "0x32"
+name = "ENEMY_KEESE"
+status = "implemented"
+seasons_addr = "0d:473b"
+ages_addr = "0e:471c"
+notes = "Registered behavior + Bank 3F stats & sprites"
+
+[[enemies]]
+id = "0x33"
+name = "ENEMY_0x33"
+status = "todo"
+seasons_addr = "0d:488d"
+ages_addr = "0e:486e"
+notes = ""
+
+[[enemies]]
+id = "0x34"
+name = "ENEMY_ZOL"
+status = "implemented"
+seasons_addr = "0d:494c"
+ages_addr = "0e:492d"
+notes = "Registered behavior + Bank 3F stats & sprites"
+
+[[enemies]]
+id = "0x35"
+name = "ENEMY_0x35"
+status = "todo"
+seasons_addr = "0d:4b26"
+ages_addr = "0e:4b07"
+notes = ""
+
+[[enemies]]
+id = "0x36"
+name = "ENEMY_0x36"
+status = "todo"
+seasons_addr = "0d:4dc3"
+ages_addr = "0e:4da4"
+notes = ""
+
+[[enemies]]
+id = "0x37"
+name = "ENEMY_0x37"
+status = "todo"
+seasons_addr = "0d:4ff8"
+ages_addr = "0e:4fd9"
+notes = ""
+
+[[enemies]]
+id = "0x38"
+name = "ENEMY_0x38"
+status = "todo"
+seasons_addr = "0d:502a"
+ages_addr = "0e:5004"
+notes = ""
+
+[[enemies]]
+id = "0x39"
+name = "ENEMY_0x39"
+status = "todo"
+seasons_addr = "0d:5175"
+ages_addr = "0e:514f"
+notes = ""
+
+[[enemies]]
+id = "0x3A"
+name = "ENEMY_0x3A"
+status = "todo"
+seasons_addr = "0d:549c"
+ages_addr = "0e:5476"
+notes = ""
+
+[[enemies]]
+id = "0x3B"
+name = "ENEMY_0x3B"
+status = "todo"
+seasons_addr = "0d:4ecb"
+ages_addr = "0e:4eac"
+notes = ""
+
+[[enemies]]
+id = "0x3C"
+name = "ENEMY_0x3C"
+status = "todo"
+seasons_addr = "0d:6bbd"
+ages_addr = "0e:6be9"
+notes = ""
+
+[[enemies]]
+id = "0x3D"
+name = "ENEMY_SWORD_MOBLIN"
+status = "implemented"
+seasons_addr = "0d:5586"
+ages_addr = "0e:5560"
+notes = "Registered behavior + Bank 3F stats & sprites"
+
+[[enemies]]
+id = "0x3E"
+name = "ENEMY_0x3E"
+status = "todo"
+seasons_addr = "0d:57cd"
+ages_addr = "0e:57a7"
+notes = ""
+
+[[enemies]]
+id = "0x3F"
+name = "ENEMY_0x3F"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "0e:6d4f"
+notes = ""
+
+[[enemies]]
+id = "0x40"
+name = "ENEMY_0x40"
+status = "todo"
+seasons_addr = "0d:58d8"
+ages_addr = "0e:58b2"
+notes = ""
+
+[[enemies]]
+id = "0x41"
+name = "ENEMY_0x41"
+status = "todo"
+seasons_addr = "0d:5b5a"
+ages_addr = "0e:5b34"
+notes = ""
+
+[[enemies]]
+id = "0x42"
+name = "ENEMY_0x42"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "0e:6e8c"
+notes = ""
+
+[[enemies]]
+id = "0x43"
+name = "ENEMY_GEL"
+status = "implemented"
+seasons_addr = "0d:5d6a"
+ages_addr = "0e:5d44"
+notes = "Registered behavior + Bank 3F stats & sprites"
+
+[[enemies]]
+id = "0x44"
+name = "ENEMY_0x44"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x45"
+name = "ENEMY_0x45"
+status = "todo"
+seasons_addr = "0d:5e80"
+ages_addr = "0e:5e5a"
+notes = ""
+
+[[enemies]]
+id = "0x46"
+name = "ENEMY_0x46"
+status = "todo"
+seasons_addr = "0d:6d8a"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x47"
+name = "ENEMY_0x47"
+status = "todo"
+seasons_addr = "0d:6fa5"
+ages_addr = "0e:6f2d"
+notes = ""
+
+[[enemies]]
+id = "0x48"
+name = "ENEMY_SWORD_DARKNUT"
+status = "todo"
+seasons_addr = "0d:5665"
+ages_addr = "0e:563f"
+notes = ""
+
+[[enemies]]
+id = "0x49"
+name = "ENEMY_SWORD_SHROUDED_STALFOS"
+status = "todo"
+seasons_addr = "0d:5586"
+ages_addr = "0e:5560"
+notes = ""
+
+[[enemies]]
+id = "0x4A"
+name = "ENEMY_SWORD_MASKED_MOBLIN"
+status = "todo"
+seasons_addr = "0d:5586"
+ages_addr = "0e:5560"
+notes = ""
+
+[[enemies]]
+id = "0x4B"
+name = "ENEMY_0x4B"
+status = "todo"
+seasons_addr = "0d:6008"
+ages_addr = "0e:5ff4"
+notes = ""
+
+[[enemies]]
+id = "0x4C"
+name = "ENEMY_0x4C"
+status = "todo"
+seasons_addr = "0d:5b5a"
+ages_addr = "0e:5b34"
+notes = ""
+
+[[enemies]]
+id = "0x4D"
+name = "ENEMY_0x4D"
+status = "todo"
+seasons_addr = "0d:60cf"
+ages_addr = "0e:60bb"
+notes = ""
+
+[[enemies]]
+id = "0x4E"
+name = "ENEMY_0x4E"
+status = "todo"
+seasons_addr = "0d:6104"
+ages_addr = "0e:612f"
+notes = ""
+
+[[enemies]]
+id = "0x4F"
+name = "ENEMY_0x4F"
+status = "todo"
+seasons_addr = "0d:616c"
+ages_addr = "0e:6197"
+notes = ""
+
+[[enemies]]
+id = "0x50"
+name = "ENEMY_0x50"
+status = "todo"
+seasons_addr = "0d:6320"
+ages_addr = "0e:633a"
+notes = ""
+
+[[enemies]]
+id = "0x51"
+name = "ENEMY_0x51"
+status = "todo"
+seasons_addr = "0d:63c8"
+ages_addr = "0e:63e2"
+notes = ""
+
+[[enemies]]
+id = "0x52"
+name = "ENEMY_0x52"
+status = "todo"
+seasons_addr = "0d:6562"
+ages_addr = "0e:657c"
+notes = ""
+
+[[enemies]]
+id = "0x53"
+name = "ENEMY_0x53"
+status = "todo"
+seasons_addr = "0d:669d"
+ages_addr = "0e:669e"
+notes = ""
+
+[[enemies]]
+id = "0x54"
+name = "ENEMY_0x54"
+status = "todo"
+seasons_addr = "0d:7099"
+ages_addr = "0e:709e"
+notes = ""
+
+[[enemies]]
+id = "0x55"
+name = "ENEMY_0x55"
+status = "todo"
+seasons_addr = "0d:73e9"
+ages_addr = "0e:760a"
+notes = ""
+
+[[enemies]]
+id = "0x56"
+name = "ENEMY_0x56"
+status = "todo"
+seasons_addr = "0d:7552"
+ages_addr = "0e:76f2"
+notes = ""
+
+[[enemies]]
+id = "0x57"
+name = "ENEMY_0x57"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x58"
+name = "ENEMY_0x58"
+status = "todo"
+seasons_addr = "0d:6777"
+ages_addr = "0e:6770"
+notes = ""
+
+[[enemies]]
+id = "0x59"
+name = "ENEMY_DROP_WATCHER"
+status = "implemented"
+seasons_addr = "0d:6866"
+ages_addr = "0e:685f"
+notes = "Invisible drop watcher skipped in render/combat"
+
+[[enemies]]
+id = "0x5A"
+name = "ENEMY_0x5A"
+status = "todo"
+seasons_addr = "0d:689a"
+ages_addr = "0e:6893"
+notes = ""
+
+[[enemies]]
+id = "0x5B"
+name = "ENEMY_0x5B"
+status = "todo"
+seasons_addr = "0d:761e"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x5C"
+name = "ENEMY_0x5C"
+status = "todo"
+seasons_addr = "0d:7642"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x5D"
+name = "ENEMY_0x5D"
+status = "todo"
+seasons_addr = "0d:691d"
+ages_addr = "0e:690f"
+notes = ""
+
+[[enemies]]
+id = "0x5E"
+name = "ENEMY_0x5E"
+status = "todo"
+seasons_addr = "0d:69e7"
+ages_addr = "0e:69d9"
+notes = ""
+
+[[enemies]]
+id = "0x5F"
+name = "ENEMY_0x5F"
+status = "todo"
+seasons_addr = "0d:7671"
+ages_addr = "0e:60bb"
+notes = ""
+
+[[enemies]]
+id = "0x60"
+name = "ENEMY_0x60"
+status = "todo"
+seasons_addr = "0d:6a5f"
+ages_addr = "0e:6a51"
+notes = ""
+
+[[enemies]]
+id = "0x61"
+name = "ENEMY_0x61"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "0e:76fa"
+notes = ""
+
+[[enemies]]
+id = "0x62"
+name = "ENEMY_0x62"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "0e:7b89"
+notes = ""
+
+[[enemies]]
+id = "0x63"
+name = "ENEMY_0x63"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "0e:7d79"
+notes = ""
+
+[[enemies]]
+id = "0x64"
+name = "ENEMY_0x64"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "0e:60fa"
+notes = ""
+
+[[enemies]]
+id = "0x65"
+name = "ENEMY_0x65"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x66"
+name = "ENEMY_0x66"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x67"
+name = "ENEMY_0x67"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x68"
+name = "ENEMY_0x68"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x69"
+name = "ENEMY_0x69"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x6A"
+name = "ENEMY_0x6A"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x6B"
+name = "ENEMY_0x6B"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x6C"
+name = "ENEMY_0x6C"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x6D"
+name = "ENEMY_0x6D"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x6E"
+name = "ENEMY_0x6E"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x6F"
+name = "ENEMY_0x6F"
+status = "todo"
+seasons_addr = "00:3016"
+ages_addr = "00:3034"
+notes = ""
+
+[[enemies]]
+id = "0x70"
+name = "ENEMY_0x70"
+status = "todo"
+seasons_addr = "0e:45a2"
+ages_addr = "0f:4594"
+notes = ""
+
+[[enemies]]
+id = "0x71"
+name = "ENEMY_0x71"
+status = "todo"
+seasons_addr = "0e:4834"
+ages_addr = "0f:4742"
+notes = ""
+
+[[enemies]]
+id = "0x72"
+name = "ENEMY_0x72"
+status = "todo"
+seasons_addr = "0e:49fd"
+ages_addr = "0f:49ac"
+notes = ""
+
+[[enemies]]
+id = "0x73"
+name = "ENEMY_0x73"
+status = "todo"
+seasons_addr = "0e:4d66"
+ages_addr = "0f:4c8f"
+notes = ""
+
+[[enemies]]
+id = "0x74"
+name = "ENEMY_0x74"
+status = "todo"
+seasons_addr = "0e:5150"
+ages_addr = "0f:5172"
+notes = ""
+
+[[enemies]]
+id = "0x75"
+name = "ENEMY_0x75"
+status = "todo"
+seasons_addr = "0e:55d3"
+ages_addr = "0f:555c"
+notes = ""
+
+[[enemies]]
+id = "0x76"
+name = "ENEMY_0x76"
+status = "todo"
+seasons_addr = "0e:5beb"
+ages_addr = "0f:5b72"
+notes = ""
+
+[[enemies]]
+id = "0x77"
+name = "ENEMY_0x77"
+status = "todo"
+seasons_addr = "0e:6084"
+ages_addr = "0f:5d9c"
+notes = ""
+
+[[enemies]]
+id = "0x78"
+name = "ENEMY_0x78"
+status = "todo"
+seasons_addr = "0e:634e"
+ages_addr = "0f:6192"
+notes = ""
+
+[[enemies]]
+id = "0x79"
+name = "ENEMY_0x79"
+status = "todo"
+seasons_addr = "0e:6725"
+ages_addr = "0f:67b3"
+notes = ""
+
+[[enemies]]
+id = "0x7A"
+name = "ENEMY_0x7A"
+status = "todo"
+seasons_addr = "0e:6a73"
+ages_addr = "0f:6b6b"
+notes = ""
+
+[[enemies]]
+id = "0x7B"
+name = "ENEMY_0x7B"
+status = "todo"
+seasons_addr = "0e:6ce3"
+ages_addr = "0f:6e4f"
+notes = ""
+
+[[enemies]]
+id = "0x7C"
+name = "ENEMY_0x7C"
+status = "todo"
+seasons_addr = "0e:732c"
+ages_addr = "0f:7085"
+notes = ""
+
+[[enemies]]
+id = "0x7D"
+name = "ENEMY_0x7D"
+status = "todo"
+seasons_addr = "0e:77a9"
+ages_addr = "0f:740f"
+notes = ""
+
+[[enemies]]
+id = "0x7E"
+name = "ENEMY_0x7E"
+status = "todo"
+seasons_addr = "0e:5d6f"
+ages_addr = "0f:7a5c"
+notes = ""
+
+[[enemies]]
+id = "0x7F"
+name = "ENEMY_0x7F"
+status = "todo"
+seasons_addr = "0e:7b41"
+ages_addr = "0f:7c60"
+notes = ""
+
+[[parts]]
+id = "0x00"
+name = "PART_0x00"
+status = "todo"
+seasons_addr = "10:62cc"
+ages_addr = "11:5f56"
+notes = ""
+
+[[parts]]
+id = "0x01"
+name = "PART_ITEM_DROP"
+status = "implemented"
+seasons_addr = "10:4113"
+ages_addr = "11:4113"
+notes = "Implemented pickup/projectile"
+
+[[parts]]
+id = "0x02"
+name = "PART_0x02"
+status = "todo"
+seasons_addr = "10:4499"
+ages_addr = "11:4441"
+notes = ""
+
+[[parts]]
+id = "0x03"
+name = "PART_0x03"
+status = "todo"
+seasons_addr = "10:44de"
+ages_addr = "11:4486"
+notes = ""
+
+[[parts]]
+id = "0x04"
+name = "PART_0x04"
+status = "todo"
+seasons_addr = "10:4524"
+ages_addr = "11:44cc"
+notes = ""
+
+[[parts]]
+id = "0x05"
+name = "PART_0x05"
+status = "todo"
+seasons_addr = "10:4558"
+ages_addr = "11:4500"
+notes = ""
+
+[[parts]]
+id = "0x06"
+name = "PART_0x06"
+status = "todo"
+seasons_addr = "10:45a8"
+ages_addr = "11:4550"
+notes = ""
+
+[[parts]]
+id = "0x07"
+name = "PART_0x07"
+status = "todo"
+seasons_addr = "10:469a"
+ages_addr = "11:4642"
+notes = ""
+
+[[parts]]
+id = "0x08"
+name = "PART_0x08"
+status = "todo"
+seasons_addr = "10:4700"
+ages_addr = "11:46a8"
+notes = ""
+
+[[parts]]
+id = "0x09"
+name = "PART_0x09"
+status = "todo"
+seasons_addr = "10:477c"
+ages_addr = "11:4724"
+notes = ""
+
+[[parts]]
+id = "0x0A"
+name = "PART_0x0A"
+status = "todo"
+seasons_addr = "10:62cf"
+ages_addr = "11:5f55"
+notes = ""
+
+[[parts]]
+id = "0x0B"
+name = "PART_0x0B"
+status = "todo"
+seasons_addr = "10:4833"
+ages_addr = "11:47d3"
+notes = ""
+
+[[parts]]
+id = "0x0C"
+name = "PART_0x0C"
+status = "todo"
+seasons_addr = "10:48bb"
+ages_addr = "11:485b"
+notes = ""
+
+[[parts]]
+id = "0x0D"
+name = "PART_0x0D"
+status = "todo"
+seasons_addr = "10:641a"
+ages_addr = "11:5f55"
+notes = ""
+
+[[parts]]
+id = "0x0E"
+name = "PART_0x0E"
+status = "todo"
+seasons_addr = "10:4918"
+ages_addr = "11:48b8"
+notes = ""
+
+[[parts]]
+id = "0x0F"
+name = "PART_0x0F"
+status = "todo"
+seasons_addr = "10:49f5"
+ages_addr = "11:4995"
+notes = ""
+
+[[parts]]
+id = "0x10"
+name = "PART_0x10"
+status = "todo"
+seasons_addr = "10:4a64"
+ages_addr = "11:4a04"
+notes = ""
+
+[[parts]]
+id = "0x11"
+name = "PART_0x11"
+status = "todo"
+seasons_addr = "10:4b47"
+ages_addr = "11:4ae7"
+notes = ""
+
+[[parts]]
+id = "0x12"
+name = "PART_0x12"
+status = "todo"
+seasons_addr = "10:4c93"
+ages_addr = "11:4c33"
+notes = ""
+
+[[parts]]
+id = "0x13"
+name = "PART_0x13"
+status = "todo"
+seasons_addr = "10:4cf4"
+ages_addr = "11:4c94"
+notes = ""
+
+[[parts]]
+id = "0x14"
+name = "PART_0x14"
+status = "todo"
+seasons_addr = "10:4d76"
+ages_addr = "11:4d13"
+notes = ""
+
+[[parts]]
+id = "0x15"
+name = "PART_0x15"
+status = "todo"
+seasons_addr = "10:4d76"
+ages_addr = "11:4d13"
+notes = ""
+
+[[parts]]
+id = "0x16"
+name = "PART_0x16"
+status = "todo"
+seasons_addr = "10:6457"
+ages_addr = "11:5f59"
+notes = ""
+
+[[parts]]
+id = "0x17"
+name = "PART_0x17"
+status = "todo"
+seasons_addr = "10:4fbc"
+ages_addr = "11:4f59"
+notes = ""
+
+[[parts]]
+id = "0x18"
+name = "PART_OCTOROK_PROJECTILE"
+status = "implemented"
+seasons_addr = "10:5089"
+ages_addr = "11:5026"
+notes = "Implemented pickup/projectile"
+
+[[parts]]
+id = "0x19"
+name = "PART_0x19"
+status = "todo"
+seasons_addr = "10:50d0"
+ages_addr = "11:506d"
+notes = ""
+
+[[parts]]
+id = "0x1A"
+name = "PART_ENEMY_ARROW"
+status = "implemented"
+seasons_addr = "10:5124"
+ages_addr = "11:50c1"
+notes = "Implemented pickup/projectile"
+
+[[parts]]
+id = "0x1B"
+name = "PART_0x1B"
+status = "todo"
+seasons_addr = "10:51af"
+ages_addr = "11:514c"
+notes = ""
+
+[[parts]]
+id = "0x1C"
+name = "PART_STALFOS_BONE"
+status = "todo"
+seasons_addr = "10:51f3"
+ages_addr = "11:5190"
+notes = ""
+
+[[parts]]
+id = "0x1D"
+name = "PART_ENEMY_SWORD"
+status = "todo"
+seasons_addr = "10:5249"
+ages_addr = "11:51e6"
+notes = ""
+
+[[parts]]
+id = "0x1E"
+name = "PART_0x1E"
+status = "todo"
+seasons_addr = "10:52ff"
+ages_addr = "11:529c"
+notes = ""
+
+[[parts]]
+id = "0x1F"
+name = "PART_0x1F"
+status = "todo"
+seasons_addr = "10:53b6"
+ages_addr = "11:5353"
+notes = ""
+
+[[parts]]
+id = "0x20"
+name = "PART_0x20"
+status = "todo"
+seasons_addr = "10:53df"
+ages_addr = "11:537c"
+notes = ""
+
+[[parts]]
+id = "0x21"
+name = "PART_0x21"
+status = "todo"
+seasons_addr = "10:53f8"
+ages_addr = "11:5395"
+notes = ""
+
+[[parts]]
+id = "0x22"
+name = "PART_0x22"
+status = "todo"
+seasons_addr = "10:549c"
+ages_addr = "11:5439"
+notes = ""
+
+[[parts]]
+id = "0x23"
+name = "PART_0x23"
+status = "todo"
+seasons_addr = "10:5541"
+ages_addr = "11:54de"
+notes = ""
+
+[[parts]]
+id = "0x24"
+name = "PART_0x24"
+status = "todo"
+seasons_addr = "10:6523"
+ages_addr = "11:5ff6"
+notes = ""
+
+[[parts]]
+id = "0x25"
+name = "PART_0x25"
+status = "todo"
+seasons_addr = "10:65c8"
+ages_addr = "11:6033"
+notes = ""
+
+[[parts]]
+id = "0x26"
+name = "PART_0x26"
+status = "todo"
+seasons_addr = "10:6671"
+ages_addr = "11:6088"
+notes = ""
+
+[[parts]]
+id = "0x27"
+name = "PART_0x27"
+status = "todo"
+seasons_addr = "10:55b6"
+ages_addr = "11:5553"
+notes = ""
+
+[[parts]]
+id = "0x28"
+name = "PART_0x28"
+status = "todo"
+seasons_addr = "10:5673"
+ages_addr = "11:560d"
+notes = ""
+
+[[parts]]
+id = "0x29"
+name = "PART_0x29"
+status = "todo"
+seasons_addr = "10:576b"
+ages_addr = "11:5705"
+notes = ""
+
+[[parts]]
+id = "0x2A"
+name = "PART_0x2A"
+status = "todo"
+seasons_addr = "10:57cf"
+ages_addr = "11:5769"
+notes = ""
+
+[[parts]]
+id = "0x2B"
+name = "PART_0x2B"
+status = "todo"
+seasons_addr = "10:6712"
+ages_addr = "11:6124"
+notes = ""
+
+[[parts]]
+id = "0x2C"
+name = "PART_0x2C"
+status = "todo"
+seasons_addr = "10:65ff"
+ages_addr = "11:615a"
+notes = ""
+
+[[parts]]
+id = "0x2D"
+name = "PART_0x2D"
+status = "todo"
+seasons_addr = "10:6733"
+ages_addr = "11:62a7"
+notes = ""
+
+[[parts]]
+id = "0x2E"
+name = "PART_0x2E"
+status = "todo"
+seasons_addr = "10:6822"
+ages_addr = "11:62de"
+notes = ""
+
+[[parts]]
+id = "0x2F"
+name = "PART_0x2F"
+status = "todo"
+seasons_addr = "10:6867"
+ages_addr = "11:6455"
+notes = ""
+
+[[parts]]
+id = "0x30"
+name = "PART_0x30"
+status = "todo"
+seasons_addr = "10:5959"
+ages_addr = "11:58f3"
+notes = ""
+
+[[parts]]
+id = "0x31"
+name = "PART_0x31"
+status = "todo"
+seasons_addr = "10:50d0"
+ages_addr = "11:506d"
+notes = ""
+
+[[parts]]
+id = "0x32"
+name = "PART_0x32"
+status = "todo"
+seasons_addr = "10:687b"
+ages_addr = "11:64bf"
+notes = ""
+
+[[parts]]
+id = "0x33"
+name = "PART_0x33"
+status = "todo"
+seasons_addr = "10:68f8"
+ages_addr = "11:64dd"
+notes = ""
+
+[[parts]]
+id = "0x34"
+name = "PART_0x34"
+status = "todo"
+seasons_addr = "10:62cb"
+ages_addr = "11:65e9"
+notes = ""
+
+[[parts]]
+id = "0x35"
+name = "PART_0x35"
+status = "todo"
+seasons_addr = "10:62cb"
+ages_addr = "11:6686"
+notes = ""
+
+[[parts]]
+id = "0x36"
+name = "PART_0x36"
+status = "todo"
+seasons_addr = "10:62cb"
+ages_addr = "11:69ac"
+notes = ""
+
+[[parts]]
+id = "0x37"
+name = "PART_0x37"
+status = "todo"
+seasons_addr = "10:62cb"
+ages_addr = "11:69ed"
+notes = ""
+
+[[parts]]
+id = "0x38"
+name = "PART_0x38"
+status = "todo"
+seasons_addr = "10:6955"
+ages_addr = "11:6a86"
+notes = ""
+
+[[parts]]
+id = "0x39"
+name = "PART_0x39"
+status = "todo"
+seasons_addr = "10:69e9"
+ages_addr = "11:6c2f"
+notes = ""
+
+[[parts]]
+id = "0x3A"
+name = "PART_0x3A"
+status = "todo"
+seasons_addr = "10:6a5d"
+ages_addr = "11:6cca"
+notes = ""
+
+[[parts]]
+id = "0x3B"
+name = "PART_0x3B"
+status = "todo"
+seasons_addr = "10:6c09"
+ages_addr = "11:6e76"
+notes = ""
+
+[[parts]]
+id = "0x3C"
+name = "PART_0x3C"
+status = "todo"
+seasons_addr = "10:6c6b"
+ages_addr = "11:6f2c"
+notes = ""
+
+[[parts]]
+id = "0x3D"
+name = "PART_0x3D"
+status = "todo"
+seasons_addr = "10:6c9d"
+ages_addr = "11:6f6f"
+notes = ""
+
+[[parts]]
+id = "0x3E"
+name = "PART_0x3E"
+status = "todo"
+seasons_addr = "10:6d15"
+ages_addr = "11:70ed"
+notes = ""
+
+[[parts]]
+id = "0x3F"
+name = "PART_0x3F"
+status = "todo"
+seasons_addr = "10:6e7e"
+ages_addr = "11:7153"
+notes = ""
+
+[[parts]]
+id = "0x40"
+name = "PART_0x40"
+status = "todo"
+seasons_addr = "10:7037"
+ages_addr = "11:72dd"
+notes = ""
+
+[[parts]]
+id = "0x41"
+name = "PART_0x41"
+status = "todo"
+seasons_addr = "10:70aa"
+ages_addr = "11:7338"
+notes = ""
+
+[[parts]]
+id = "0x42"
+name = "PART_0x42"
+status = "todo"
+seasons_addr = "10:70f7"
+ages_addr = "11:73ba"
+notes = ""
+
+[[parts]]
+id = "0x43"
+name = "PART_0x43"
+status = "todo"
+seasons_addr = "10:7204"
+ages_addr = "11:7443"
+notes = ""
+
+[[parts]]
+id = "0x44"
+name = "PART_0x44"
+status = "todo"
+seasons_addr = "10:7352"
+ages_addr = "11:74d6"
+notes = ""
+
+[[parts]]
+id = "0x45"
+name = "PART_0x45"
+status = "todo"
+seasons_addr = "10:73ee"
+ages_addr = "11:7530"
+notes = ""
+
+[[parts]]
+id = "0x46"
+name = "PART_0x46"
+status = "todo"
+seasons_addr = "10:7452"
+ages_addr = "11:75b7"
+notes = ""
+
+[[parts]]
+id = "0x47"
+name = "PART_0x47"
+status = "todo"
+seasons_addr = "10:7532"
+ages_addr = "11:75e5"
+notes = ""
+
+[[parts]]
+id = "0x48"
+name = "PART_0x48"
+status = "todo"
+seasons_addr = "10:77a5"
+ages_addr = "11:7642"
+notes = ""
+
+[[parts]]
+id = "0x49"
+name = "PART_0x49"
+status = "todo"
+seasons_addr = "10:7938"
+ages_addr = "11:7735"
+notes = ""
+
+[[parts]]
+id = "0x4A"
+name = "PART_0x4A"
+status = "todo"
+seasons_addr = "10:796f"
+ages_addr = "11:79e5"
+notes = ""
+
+[[parts]]
+id = "0x4B"
+name = "PART_0x4B"
+status = "todo"
+seasons_addr = "10:5995"
+ages_addr = "11:592f"
+notes = ""
+
+[[parts]]
+id = "0x4C"
+name = "PART_0x4C"
+status = "todo"
+seasons_addr = "10:5a54"
+ages_addr = "11:59ee"
+notes = ""
+
+[[parts]]
+id = "0x4D"
+name = "PART_0x4D"
+status = "todo"
+seasons_addr = "10:5995"
+ages_addr = "11:592f"
+notes = ""
+
+[[parts]]
+id = "0x4E"
+name = "PART_0x4E"
+status = "todo"
+seasons_addr = "10:5aec"
+ages_addr = "11:5a86"
+notes = ""
+
+[[parts]]
+id = "0x4F"
+name = "PART_0x4F"
+status = "todo"
+seasons_addr = "10:79ba"
+ages_addr = "11:7a5f"
+notes = ""
+
+[[parts]]
+id = "0x50"
+name = "PART_0x50"
+status = "todo"
+seasons_addr = "10:5b46"
+ages_addr = "11:5ae0"
+notes = ""
+
+[[parts]]
+id = "0x51"
+name = "PART_0x51"
+status = "todo"
+seasons_addr = "10:5bcd"
+ages_addr = "11:5b67"
+notes = ""
+
+[[parts]]
+id = "0x52"
+name = "PART_0x52"
+status = "todo"
+seasons_addr = "10:5cc2"
+ages_addr = "11:5c5c"
+notes = ""
+
+[[parts]]
+id = "0x53"
+name = "PART_0x53"
+status = "todo"
+seasons_addr = "10:5deb"
+ages_addr = "11:5d85"
+notes = ""
+
+[[parts]]
+id = "0x54"
+name = "PART_0x54"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "11:7ab3"
+notes = ""
+
+[[parts]]
+id = "0x55"
+name = "PART_0x55"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "11:7b1f"
+notes = ""
+
+[[parts]]
+id = "0x56"
+name = "PART_0x56"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "11:7bab"
+notes = ""
+
+[[parts]]
+id = "0x57"
+name = "PART_0x57"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "11:7d6c"
+notes = ""
+
+[[parts]]
+id = "0x58"
+name = "PART_0x58"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "11:7e1c"
+notes = ""
+
+[[parts]]
+id = "0x59"
+name = "PART_0x59"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "11:7e9a"
+notes = ""
+
+[[parts]]
+id = "0x5A"
+name = "PART_0x5A"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "11:7f3b"
+notes = ""
+
+[[interactions]]
+id = "0x00"
+name = "INTERAC_BUSH_LEAVES"
+status = "implemented"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = "Implemented in Track A/B"
+
+[[interactions]]
+id = "0x01"
+name = "INTERAC_0x01"
+status = "todo"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = ""
+
+[[interactions]]
+id = "0x02"
+name = "INTERAC_KILLENEMYPUFF"
+status = "implemented"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = "Implemented in Track A/B"
+
+[[interactions]]
+id = "0x03"
+name = "INTERAC_0x03"
+status = "todo"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = ""
+
+[[interactions]]
+id = "0x04"
+name = "INTERAC_0x04"
+status = "todo"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = ""
+
+[[interactions]]
+id = "0x05"
+name = "INTERAC_0x05"
+status = "todo"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = ""
+
+[[interactions]]
+id = "0x06"
+name = "INTERAC_0x06"
+status = "todo"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = ""
+
+[[interactions]]
+id = "0x07"
+name = "INTERAC_0x07"
+status = "todo"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = ""
+
+[[interactions]]
+id = "0x08"
+name = "INTERAC_0x08"
+status = "todo"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = ""
+
+[[interactions]]
+id = "0x09"
+name = "INTERAC_0x09"
+status = "todo"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = ""
+
+[[interactions]]
+id = "0x0A"
+name = "INTERAC_0x0A"
+status = "todo"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = ""
+
+[[interactions]]
+id = "0x0B"
+name = "INTERAC_0x0B"
+status = "todo"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = ""
+
+[[interactions]]
+id = "0x0C"
+name = "INTERAC_0x0C"
+status = "todo"
+seasons_addr = "08:4000"
+ages_addr = "08:4000"
+notes = ""
+
+[[interactions]]
+id = "0x0D"
+name = "INTERAC_0x0D"
+status = "todo"
+seasons_addr = "00:3ad9"
+ages_addr = "00:3b05"
+notes = ""
+
+[[interactions]]
+id = "0x0E"
+name = "INTERAC_0x0E"
+status = "todo"
+seasons_addr = "00:3ad9"
+ages_addr = "00:3b05"
+notes = ""
+
+[[interactions]]
+id = "0x0F"
+name = "INTERAC_0x0F"
+status = "todo"
+seasons_addr = "08:40a0"
+ages_addr = "08:40ab"
+notes = ""
+
+[[interactions]]
+id = "0x10"
+name = "INTERAC_0x10"
+status = "todo"
+seasons_addr = "08:4110"
+ages_addr = "08:4155"
+notes = ""
+
+[[interactions]]
+id = "0x11"
+name = "INTERAC_0x11"
+status = "todo"
+seasons_addr = "08:4147"
+ages_addr = "08:418c"
+notes = ""
+
+[[interactions]]
+id = "0x12"
+name = "INTERAC_0x12"
+status = "todo"
+seasons_addr = "08:414f"
+ages_addr = "08:42d0"
+notes = ""
+
+[[interactions]]
+id = "0x13"
+name = "INTERAC_0x13"
+status = "todo"
+seasons_addr = "08:427e"
+ages_addr = "08:43cd"
+notes = ""
+
+[[interactions]]
+id = "0x14"
+name = "INTERAC_0x14"
+status = "todo"
+seasons_addr = "08:42e1"
+ages_addr = "08:4430"
+notes = ""
+
+[[interactions]]
+id = "0x15"
+name = "INTERAC_0x15"
+status = "todo"
+seasons_addr = "08:5138"
+ages_addr = "08:4868"
+notes = ""
+
+[[interactions]]
+id = "0x16"
+name = "INTERAC_0x16"
+status = "todo"
+seasons_addr = "08:443b"
+ages_addr = "08:4581"
+notes = ""
+
+[[interactions]]
+id = "0x17"
+name = "INTERAC_0x17"
+status = "todo"
+seasons_addr = "08:44e3"
+ages_addr = "08:4629"
+notes = ""
+
+[[interactions]]
+id = "0x18"
+name = "INTERAC_0x18"
+status = "todo"
+seasons_addr = "08:4548"
+ages_addr = "08:468c"
+notes = ""
+
+[[interactions]]
+id = "0x19"
+name = "INTERAC_0x19"
+status = "todo"
+seasons_addr = "00:3ad9"
+ages_addr = "08:4907"
+notes = ""
+
+[[interactions]]
+id = "0x1A"
+name = "INTERAC_0x1A"
+status = "todo"
+seasons_addr = "00:3ad9"
+ages_addr = "08:4a35"
+notes = ""
+
+[[interactions]]
+id = "0x1B"
+name = "INTERAC_0x1B"
+status = "todo"
+seasons_addr = "00:3ad9"
+ages_addr = "08:4a6f"
+notes = ""
+
+[[interactions]]
+id = "0x1C"
+name = "INTERAC_0x1C"
+status = "todo"
+seasons_addr = "08:457e"
+ages_addr = "08:46c2"
+notes = ""
+
+[[interactions]]
+id = "0x1D"
+name = "INTERAC_0x1D"
+status = "todo"
+seasons_addr = "08:45a0"
+ages_addr = "00:3b05"
+notes = ""
+
+[[interactions]]
+id = "0x1E"
+name = "INTERAC_0x1E"
+status = "todo"
+seasons_addr = "08:4627"
+ages_addr = "08:46e4"
+notes = ""
+
+[[interactions]]
+id = "0x1F"
+name = "INTERAC_0x1F"
+status = "todo"
+seasons_addr = "08:516c"
+ages_addr = "08:4b2a"
+notes = ""
+
+[[interactions]]
+id = "0x20"
+name = "INTERAC_0x20"
+status = "todo"
+seasons_addr = "08:52d4"
+ages_addr = "08:4bef"
+notes = ""
+
+[[interactions]]
+id = "0x21"
+name = "INTERAC_0x21"
+status = "todo"
+seasons_addr = "08:53c3"
+ages_addr = "08:4c9a"
+notes = ""
+
+[[interactions]]
+id = "0x22"
+name = "INTERAC_0x22"
+status = "todo"
+seasons_addr = "08:54e8"
+ages_addr = "08:50b9"
+notes = ""
+
+[[interactions]]
+id = "0x23"
+name = "INTERAC_0x23"
+status = "todo"
+seasons_addr = "08:5665"
+ages_addr = "08:518e"
+notes = ""
+
+[[interactions]]
+id = "0x24"
+name = "INTERAC_0x24"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "08:52c7"
+notes = ""
+
+[[interactions]]
+id = "0x25"
+name = "INTERAC_0x25"
+status = "todo"
+seasons_addr = "08:5a0e"
+ages_addr = "08:531c"
+notes = ""
+
+[[interactions]]
+id = "0x26"
+name = "INTERAC_0x26"
+status = "todo"
+seasons_addr = "08:5a0e"
+ages_addr = "00:3b05"
+notes = ""
+
+[[interactions]]
+id = "0x27"
+name = "INTERAC_0x27"
+status = "todo"
+seasons_addr = "08:5afc"
+ages_addr = "00:3b05"
+notes = ""
+
+[[interactions]]
+id = "0x28"
+name = "INTERAC_0x28"
+status = "todo"
+seasons_addr = "08:5beb"
+ages_addr = "08:5385"
+notes = ""
+
+[[interactions]]
+id = "0x29"
+name = "INTERAC_0x29"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "08:5443"
+notes = ""
+
+[[interactions]]
+id = "0x2A"
+name = "INTERAC_0x2A"
+status = "todo"
+seasons_addr = "08:5c9b"
+ages_addr = "08:5485"
+notes = ""
+
+[[interactions]]
+id = "0x2B"
+name = "INTERAC_0x2B"
+status = "todo"
+seasons_addr = "08:5e2f"
+ages_addr = "08:54b8"
+notes = ""
+
+[[interactions]]
+id = "0x2C"
+name = "INTERAC_0x2C"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "08:5523"
+notes = ""
+
+[[interactions]]
+id = "0x2D"
+name = "INTERAC_0x2D"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "08:5597"
+notes = ""
+
+[[interactions]]
+id = "0x2E"
+name = "INTERAC_0x2E"
+status = "todo"
+seasons_addr = "08:5e9a"
+ages_addr = "08:55cf"
+notes = ""
+
+[[interactions]]
+id = "0x2F"
+name = "INTERAC_0x2F"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "08:55fe"
+notes = ""
+
+[[interactions]]
+id = "0x30"
+name = "INTERAC_0x30"
+status = "todo"
+seasons_addr = "08:5f88"
+ages_addr = "08:561a"
+notes = ""
+
+[[interactions]]
+id = "0x31"
+name = "INTERAC_0x31"
+status = "todo"
+seasons_addr = "08:60cd"
+ages_addr = "08:5a29"
+notes = ""
+
+[[interactions]]
+id = "0x32"
+name = "INTERAC_0x32"
+status = "todo"
+seasons_addr = "08:6316"
+ages_addr = "08:600d"
+notes = ""
+
+[[interactions]]
+id = "0x33"
+name = "INTERAC_0x33"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "08:6104"
+notes = ""
+
+[[interactions]]
+id = "0x34"
+name = "INTERAC_0x34"
+status = "todo"
+seasons_addr = "08:6379"
+ages_addr = "08:641f"
+notes = ""
+
+[[interactions]]
+id = "0x35"
+name = "INTERAC_0x35"
+status = "todo"
+seasons_addr = "08:6392"
+ages_addr = "08:650f"
+notes = ""
+
+[[interactions]]
+id = "0x36"
+name = "INTERAC_0x36"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "08:687b"
+notes = ""
+
+[[interactions]]
+id = "0x37"
+name = "INTERAC_0x37"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "08:6d81"
+notes = ""
+
+[[interactions]]
+id = "0x38"
+name = "INTERAC_0x38"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "08:73e6"
+notes = ""
+
+[[interactions]]
+id = "0x39"
+name = "INTERAC_0x39"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "08:7441"
+notes = ""
+
+[[interactions]]
+id = "0x3A"
+name = "INTERAC_0x3A"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "08:7449"
+notes = ""
+
+[[interactions]]
+id = "0x3B"
+name = "INTERAC_0x3B"
+status = "todo"
+seasons_addr = "08:66fe"
+ages_addr = "08:7728"
+notes = ""
+
+[[interactions]]
+id = "0x3C"
+name = "INTERAC_0x3C"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "08:78cc"
+notes = ""
+
+[[interactions]]
+id = "0x3D"
+name = "INTERAC_VILLAGER_0x3D"
+status = "implemented"
+seasons_addr = "08:56b5"
+ages_addr = "08:7e31"
+notes = "Implemented in Track A/B"
+
+[[interactions]]
+id = "0x3E"
+name = "INTERAC_0x3E"
+status = "todo"
+seasons_addr = "08:6828"
+ages_addr = "09:4cae"
+notes = ""
+
+[[interactions]]
+id = "0x3F"
+name = "INTERAC_0x3F"
+status = "todo"
+seasons_addr = "08:56b5"
+ages_addr = "09:4e8c"
+notes = ""
+
+[[interactions]]
+id = "0x40"
+name = "INTERAC_0x40"
+status = "todo"
+seasons_addr = "08:6b1d"
+ages_addr = "09:4f66"
+notes = ""
+
+[[interactions]]
+id = "0x41"
+name = "INTERAC_0x41"
+status = "todo"
+seasons_addr = "08:6b1d"
+ages_addr = "09:5223"
+notes = ""
+
+[[interactions]]
+id = "0x42"
+name = "INTERAC_0x42"
+status = "todo"
+seasons_addr = "08:6cdd"
+ages_addr = "09:52b7"
+notes = ""
+
+[[interactions]]
+id = "0x43"
+name = "INTERAC_0x43"
+status = "todo"
+seasons_addr = "08:6d18"
+ages_addr = "09:5310"
+notes = ""
+
+[[interactions]]
+id = "0x44"
+name = "INTERAC_VILLAGER_0x44"
+status = "implemented"
+seasons_addr = "08:6dec"
+ages_addr = "09:5484"
+notes = "Implemented in Track A/B"
+
+[[interactions]]
+id = "0x45"
+name = "INTERAC_0x45"
+status = "todo"
+seasons_addr = "08:6eb7"
+ages_addr = "09:5646"
+notes = ""
+
+[[interactions]]
+id = "0x46"
+name = "INTERAC_SHOPKEEPER"
+status = "implemented"
+seasons_addr = "08:47b0"
+ages_addr = "09:4016"
+notes = "Implemented in Track A/B"
+
+[[interactions]]
+id = "0x47"
+name = "INTERAC_SHOP_ITEM"
+status = "implemented"
+seasons_addr = "08:4ac1"
+ages_addr = "09:42dc"
+notes = "Implemented in Track A/B"
+
+[[interactions]]
+id = "0x48"
+name = "INTERAC_0x48"
+status = "todo"
+seasons_addr = "08:6f59"
+ages_addr = "09:56bf"
+notes = ""
+
+[[interactions]]
+id = "0x49"
+name = "INTERAC_0x49"
+status = "todo"
+seasons_addr = "08:7075"
+ages_addr = "09:5c5f"
+notes = ""
+
+[[interactions]]
+id = "0x4A"
+name = "INTERAC_0x4A"
+status = "todo"
+seasons_addr = "08:4d5a"
+ages_addr = "09:4591"
+notes = ""
+
+[[interactions]]
+id = "0x4B"
+name = "INTERAC_0x4B"
+status = "todo"
+seasons_addr = "08:71cb"
+ages_addr = "09:5fe8"
+notes = ""
+
+[[interactions]]
+id = "0x4C"
+name = "INTERAC_0x4C"
+status = "todo"
+seasons_addr = "08:7280"
+ages_addr = "09:5ff0"
+notes = ""
+
+[[interactions]]
+id = "0x4D"
+name = "INTERAC_0x4D"
+status = "todo"
+seasons_addr = "08:736e"
+ages_addr = "09:610e"
+notes = ""
+
+[[interactions]]
+id = "0x4E"
+name = "INTERAC_0x4E"
+status = "todo"
+seasons_addr = "08:7518"
+ages_addr = "09:6354"
+notes = ""
+
+[[interactions]]
+id = "0x4F"
+name = "INTERAC_0x4F"
+status = "todo"
+seasons_addr = "08:7720"
+ages_addr = "09:642e"
+notes = ""
+
+[[interactions]]
+id = "0x50"
+name = "INTERAC_0x50"
+status = "todo"
+seasons_addr = "08:4f64"
+ages_addr = "00:3b05"
+notes = ""
+
+[[interactions]]
+id = "0x51"
+name = "INTERAC_0x51"
+status = "todo"
+seasons_addr = "08:7a3d"
+ages_addr = "09:65a5"
+notes = ""
+
+[[interactions]]
+id = "0x52"
+name = "INTERAC_0x52"
+status = "todo"
+seasons_addr = "08:7b05"
+ages_addr = "09:65d9"
+notes = ""
+
+[[interactions]]
+id = "0x53"
+name = "INTERAC_0x53"
+status = "todo"
+seasons_addr = "08:7b2a"
+ages_addr = "09:66bc"
+notes = ""
+
+[[interactions]]
+id = "0x54"
+name = "INTERAC_0x54"
+status = "todo"
+seasons_addr = "08:7bdc"
+ages_addr = "09:66ed"
+notes = ""
+
+[[interactions]]
+id = "0x55"
+name = "INTERAC_0x55"
+status = "todo"
+seasons_addr = "08:7c2b"
+ages_addr = "09:68f0"
+notes = ""
+
+[[interactions]]
+id = "0x56"
+name = "INTERAC_0x56"
+status = "todo"
+seasons_addr = "08:5115"
+ages_addr = "09:4950"
+notes = ""
+
+[[interactions]]
+id = "0x57"
+name = "INTERAC_0x57"
+status = "todo"
+seasons_addr = "08:7d22"
+ages_addr = "09:692b"
+notes = ""
+
+[[interactions]]
+id = "0x58"
+name = "INTERAC_0x58"
+status = "todo"
+seasons_addr = "08:7d9f"
+ages_addr = "09:6aec"
+notes = ""
+
+[[interactions]]
+id = "0x59"
+name = "INTERAC_0x59"
+status = "todo"
+seasons_addr = "08:7e4b"
+ages_addr = "09:6b9c"
+notes = ""
+
+[[interactions]]
+id = "0x5A"
+name = "INTERAC_0x5A"
+status = "todo"
+seasons_addr = "08:7e90"
+ages_addr = "09:6c20"
+notes = ""
+
+[[interactions]]
+id = "0x5B"
+name = "INTERAC_0x5B"
+status = "todo"
+seasons_addr = "08:7f25"
+ages_addr = "09:6c54"
+notes = ""
+
+[[interactions]]
+id = "0x5C"
+name = "INTERAC_0x5C"
+status = "todo"
+seasons_addr = "08:7f6e"
+ages_addr = "09:6d0e"
+notes = ""
+
+[[interactions]]
+id = "0x5D"
+name = "INTERAC_0x5D"
+status = "todo"
+seasons_addr = "08:7f9b"
+ages_addr = "09:6d3d"
+notes = ""
+
+[[interactions]]
+id = "0x5E"
+name = "INTERAC_0x5E"
+status = "todo"
+seasons_addr = "09:4bce"
+ages_addr = "09:6e55"
+notes = ""
+
+[[interactions]]
+id = "0x5F"
+name = "INTERAC_0x5F"
+status = "todo"
+seasons_addr = "09:4d04"
+ages_addr = "09:6e96"
+notes = ""
+
+[[interactions]]
+id = "0x60"
+name = "INTERAC_TREASURE"
+status = "implemented"
+seasons_addr = "09:4000"
+ages_addr = "09:4973"
+notes = "Implemented in Track A/B"
+
+[[interactions]]
+id = "0x61"
+name = "INTERAC_0x61"
+status = "todo"
+seasons_addr = "00:3ad9"
+ages_addr = "09:6f65"
+notes = ""
+
+[[interactions]]
+id = "0x62"
+name = "INTERAC_0x62"
+status = "todo"
+seasons_addr = "09:4f4e"
+ages_addr = "09:7132"
+notes = ""
+
+[[interactions]]
+id = "0x63"
+name = "INTERAC_0x63"
+status = "todo"
+seasons_addr = "09:5081"
+ages_addr = "09:7352"
+notes = ""
+
+[[interactions]]
+id = "0x64"
+name = "INTERAC_0x64"
+status = "todo"
+seasons_addr = "09:50eb"
+ages_addr = "09:73ce"
+notes = ""
+
+[[interactions]]
+id = "0x65"
+name = "INTERAC_0x65"
+status = "todo"
+seasons_addr = "09:5160"
+ages_addr = "09:7506"
+notes = ""
+
+[[interactions]]
+id = "0x66"
+name = "INTERAC_0x66"
+status = "todo"
+seasons_addr = "09:556c"
+ages_addr = "09:754e"
+notes = ""
+
+[[interactions]]
+id = "0x67"
+name = "INTERAC_0x67"
+status = "todo"
+seasons_addr = "09:56cc"
+ages_addr = "0a:4a5d"
+notes = ""
+
+[[interactions]]
+id = "0x68"
+name = "INTERAC_0x68"
+status = "todo"
+seasons_addr = "09:5804"
+ages_addr = "0a:4c84"
+notes = ""
+
+[[interactions]]
+id = "0x69"
+name = "INTERAC_0x69"
+status = "todo"
+seasons_addr = "09:591d"
+ages_addr = "0a:4d2d"
+notes = ""
+
+[[interactions]]
+id = "0x6A"
+name = "INTERAC_0x6A"
+status = "todo"
+seasons_addr = "09:5be6"
+ages_addr = "0a:4dbd"
+notes = ""
+
+[[interactions]]
+id = "0x6B"
+name = "INTERAC_0x6B"
+status = "todo"
+seasons_addr = "09:60ee"
+ages_addr = "0a:4df4"
+notes = ""
+
+[[interactions]]
+id = "0x6C"
+name = "INTERAC_0x6C"
+status = "todo"
+seasons_addr = "09:6785"
+ages_addr = "0a:529e"
+notes = ""
+
+[[interactions]]
+id = "0x6D"
+name = "INTERAC_0x6D"
+status = "todo"
+seasons_addr = "09:678d"
+ages_addr = "0a:53fd"
+notes = ""
+
+[[interactions]]
+id = "0x6E"
+name = "INTERAC_0x6E"
+status = "todo"
+seasons_addr = "09:6b22"
+ages_addr = "0a:54ca"
+notes = ""
+
+[[interactions]]
+id = "0x6F"
+name = "INTERAC_0x6F"
+status = "todo"
+seasons_addr = "09:4340"
+ages_addr = "0a:4000"
+notes = ""
+
+[[interactions]]
+id = "0x70"
+name = "INTERAC_0x70"
+status = "todo"
+seasons_addr = "09:6c3a"
+ages_addr = "0a:56e8"
+notes = ""
+
+[[interactions]]
+id = "0x71"
+name = "INTERAC_0x71"
+status = "todo"
+seasons_addr = "09:6c8e"
+ages_addr = "0a:5908"
+notes = ""
+
+[[interactions]]
+id = "0x72"
+name = "INTERAC_0x72"
+status = "todo"
+seasons_addr = "09:6f8c"
+ages_addr = "0a:5cbc"
+notes = ""
+
+[[interactions]]
+id = "0x73"
+name = "INTERAC_0x73"
+status = "todo"
+seasons_addr = "09:705f"
+ages_addr = "0a:5db5"
+notes = ""
+
+[[interactions]]
+id = "0x74"
+name = "INTERAC_0x74"
+status = "todo"
+seasons_addr = "09:71e5"
+ages_addr = "0a:5e29"
+notes = ""
+
+[[interactions]]
+id = "0x75"
+name = "INTERAC_0x75"
+status = "todo"
+seasons_addr = "09:7299"
+ages_addr = "0a:5e45"
+notes = ""
+
+[[interactions]]
+id = "0x76"
+name = "INTERAC_0x76"
+status = "todo"
+seasons_addr = "09:7326"
+ages_addr = "0a:5f02"
+notes = ""
+
+[[interactions]]
+id = "0x77"
+name = "INTERAC_0x77"
+status = "todo"
+seasons_addr = "09:7498"
+ages_addr = "0a:6017"
+notes = ""
+
+[[interactions]]
+id = "0x78"
+name = "INTERAC_0x78"
+status = "todo"
+seasons_addr = "09:4416"
+ages_addr = "0a:4003"
+notes = ""
+
+[[interactions]]
+id = "0x79"
+name = "INTERAC_0x79"
+status = "todo"
+seasons_addr = "09:4478"
+ages_addr = "0a:4065"
+notes = ""
+
+[[interactions]]
+id = "0x7A"
+name = "INTERAC_0x7A"
+status = "todo"
+seasons_addr = "09:4528"
+ages_addr = "0a:4115"
+notes = ""
+
+[[interactions]]
+id = "0x7B"
+name = "INTERAC_0x7B"
+status = "todo"
+seasons_addr = "09:74f2"
+ages_addr = "0a:6082"
+notes = ""
+
+[[interactions]]
+id = "0x7C"
+name = "INTERAC_0x7C"
+status = "todo"
+seasons_addr = "09:75fa"
+ages_addr = "0a:6167"
+notes = ""
+
+[[interactions]]
+id = "0x7D"
+name = "INTERAC_0x7D"
+status = "todo"
+seasons_addr = "09:46bf"
+ages_addr = "0a:42ac"
+notes = ""
+
+[[interactions]]
+id = "0x7E"
+name = "INTERAC_0x7E"
+status = "todo"
+seasons_addr = "09:4865"
+ages_addr = "0a:4452"
+notes = ""
+
+[[interactions]]
+id = "0x7F"
+name = "INTERAC_0x7F"
+status = "todo"
+seasons_addr = "09:49ad"
+ages_addr = "0a:459d"
+notes = ""
+
+[[interactions]]
+id = "0x80"
+name = "INTERAC_0x80"
+status = "todo"
+seasons_addr = "09:76eb"
+ages_addr = "0a:618a"
+notes = ""
+
+[[interactions]]
+id = "0x81"
+name = "INTERAC_0x81"
+status = "todo"
+seasons_addr = "09:772d"
+ages_addr = "0a:6218"
+notes = ""
+
+[[interactions]]
+id = "0x82"
+name = "INTERAC_0x82"
+status = "todo"
+seasons_addr = "09:79b2"
+ages_addr = "0a:62f6"
+notes = ""
+
+[[interactions]]
+id = "0x83"
+name = "INTERAC_0x83"
+status = "todo"
+seasons_addr = "09:7aba"
+ages_addr = "0a:63ae"
+notes = ""
+
+[[interactions]]
+id = "0x84"
+name = "INTERAC_0x84"
+status = "todo"
+seasons_addr = "09:7b61"
+ages_addr = "0a:653f"
+notes = ""
+
+[[interactions]]
+id = "0x85"
+name = "INTERAC_0x85"
+status = "todo"
+seasons_addr = "09:7c1f"
+ages_addr = "00:3b05"
+notes = ""
+
+[[interactions]]
+id = "0x86"
+name = "INTERAC_0x86"
+status = "todo"
+seasons_addr = "09:7c57"
+ages_addr = "0a:6647"
+notes = ""
+
+[[interactions]]
+id = "0x87"
+name = "INTERAC_0x87"
+status = "todo"
+seasons_addr = "09:7d14"
+ages_addr = "0a:66a1"
+notes = ""
+
+[[interactions]]
+id = "0x88"
+name = "INTERAC_0x88"
+status = "todo"
+seasons_addr = "09:7e26"
+ages_addr = "0a:6855"
+notes = ""
+
+[[interactions]]
+id = "0x89"
+name = "INTERAC_VASU"
+status = "implemented"
+seasons_addr = "0a:4000"
+ages_addr = "0a:47b5"
+notes = "Implemented in Track A/B"
+
+[[interactions]]
+id = "0x8A"
+name = "INTERAC_0x8A"
+status = "todo"
+seasons_addr = "0a:4bda"
+ages_addr = "0a:694f"
+notes = ""
+
+[[interactions]]
+id = "0x8B"
+name = "INTERAC_0x8B"
+status = "todo"
+seasons_addr = "0a:4bda"
+ages_addr = "0a:6a6d"
+notes = ""
+
+[[interactions]]
+id = "0x8C"
+name = "INTERAC_0x8C"
+status = "todo"
+seasons_addr = "0a:4c6a"
+ages_addr = "0a:6abc"
+notes = ""
+
+[[interactions]]
+id = "0x8D"
+name = "INTERAC_0x8D"
+status = "todo"
+seasons_addr = "0a:4bda"
+ages_addr = "0a:6b58"
+notes = ""
+
+[[interactions]]
+id = "0x8E"
+name = "INTERAC_0x8E"
+status = "todo"
+seasons_addr = "0a:4f29"
+ages_addr = "0a:6c39"
+notes = ""
+
+[[interactions]]
+id = "0x8F"
+name = "INTERAC_0x8F"
+status = "todo"
+seasons_addr = "0a:4f58"
+ages_addr = "0a:6c5a"
+notes = ""
+
+[[interactions]]
+id = "0x90"
+name = "INTERAC_0x90"
+status = "todo"
+seasons_addr = "0a:4f91"
+ages_addr = "0a:6cae"
+notes = ""
+
+[[interactions]]
+id = "0x91"
+name = "INTERAC_0x91"
+status = "todo"
+seasons_addr = "0a:41e7"
+ages_addr = "0a:499c"
+notes = ""
+
+[[interactions]]
+id = "0x92"
+name = "INTERAC_0x92"
+status = "todo"
+seasons_addr = "0a:523f"
+ages_addr = "0a:7413"
+notes = ""
+
+[[interactions]]
+id = "0x93"
+name = "INTERAC_0x93"
+status = "todo"
+seasons_addr = "0a:525f"
+ages_addr = "0a:75fc"
+notes = ""
+
+[[interactions]]
+id = "0x94"
+name = "INTERAC_0x94"
+status = "todo"
+seasons_addr = "0a:5346"
+ages_addr = "0a:787e"
+notes = ""
+
+[[interactions]]
+id = "0x95"
+name = "INTERAC_0x95"
+status = "todo"
+seasons_addr = "0a:5421"
+ages_addr = "0a:7c81"
+notes = ""
+
+[[interactions]]
+id = "0x96"
+name = "INTERAC_0x96"
+status = "todo"
+seasons_addr = "0a:55c5"
+ages_addr = "0a:7d0a"
+notes = ""
+
+[[interactions]]
+id = "0x97"
+name = "INTERAC_0x97"
+status = "todo"
+seasons_addr = "0a:57e4"
+ages_addr = "0a:7d49"
+notes = ""
+
+[[interactions]]
+id = "0x98"
+name = "INTERAC_0x98"
+status = "todo"
+seasons_addr = "0a:42a8"
+ages_addr = "0b:4000"
+notes = ""
+
+[[interactions]]
+id = "0x99"
+name = "INTERAC_0x99"
+status = "todo"
+seasons_addr = "0a:5850"
+ages_addr = "0b:501c"
+notes = ""
+
+[[interactions]]
+id = "0x9A"
+name = "INTERAC_0x9A"
+status = "todo"
+seasons_addr = "0a:588b"
+ages_addr = "0b:50d7"
+notes = ""
+
+[[interactions]]
+id = "0x9B"
+name = "INTERAC_0x9B"
+status = "todo"
+seasons_addr = "0a:5b12"
+ages_addr = "0b:52d6"
+notes = ""
+
+[[interactions]]
+id = "0x9C"
+name = "INTERAC_0x9C"
+status = "todo"
+seasons_addr = "0a:5bec"
+ages_addr = "0b:5407"
+notes = ""
+
+[[interactions]]
+id = "0x9D"
+name = "INTERAC_0x9D"
+status = "todo"
+seasons_addr = "0a:5d2e"
+ages_addr = "0b:54d8"
+notes = ""
+
+[[interactions]]
+id = "0x9E"
+name = "INTERAC_0x9E"
+status = "todo"
+seasons_addr = "0a:5ee2"
+ages_addr = "0b:5575"
+notes = ""
+
+[[interactions]]
+id = "0x9F"
+name = "INTERAC_0x9F"
+status = "todo"
+seasons_addr = "0a:42f0"
+ages_addr = "0b:4048"
+notes = ""
+
+[[interactions]]
+id = "0xA0"
+name = "INTERAC_0xA0"
+status = "todo"
+seasons_addr = "0a:433d"
+ages_addr = "0b:4095"
+notes = ""
+
+[[interactions]]
+id = "0xA1"
+name = "INTERAC_0xA1"
+status = "todo"
+seasons_addr = "0a:6075"
+ages_addr = "0b:5817"
+notes = ""
+
+[[interactions]]
+id = "0xA2"
+name = "INTERAC_0xA2"
+status = "todo"
+seasons_addr = "0a:6129"
+ages_addr = "0b:58cb"
+notes = ""
+
+[[interactions]]
+id = "0xA3"
+name = "INTERAC_0xA3"
+status = "todo"
+seasons_addr = "0a:61d6"
+ages_addr = "0b:5978"
+notes = ""
+
+[[interactions]]
+id = "0xA4"
+name = "INTERAC_0xA4"
+status = "todo"
+seasons_addr = "0a:63ea"
+ages_addr = "0b:59ee"
+notes = ""
+
+[[interactions]]
+id = "0xA5"
+name = "INTERAC_0xA5"
+status = "todo"
+seasons_addr = "0a:6440"
+ages_addr = "0b:5c11"
+notes = ""
+
+[[interactions]]
+id = "0xA6"
+name = "INTERAC_0xA6"
+status = "todo"
+seasons_addr = "0a:671d"
+ages_addr = "0b:5d31"
+notes = ""
+
+[[interactions]]
+id = "0xA7"
+name = "INTERAC_0xA7"
+status = "todo"
+seasons_addr = "0a:676f"
+ages_addr = "0b:5dcb"
+notes = ""
+
+[[interactions]]
+id = "0xA8"
+name = "INTERAC_0xA8"
+status = "todo"
+seasons_addr = "0a:67e7"
+ages_addr = "0b:5e43"
+notes = ""
+
+[[interactions]]
+id = "0xA9"
+name = "INTERAC_0xA9"
+status = "todo"
+seasons_addr = "0a:68b5"
+ages_addr = "0b:5f4e"
+notes = ""
+
+[[interactions]]
+id = "0xAA"
+name = "INTERAC_0xAA"
+status = "todo"
+seasons_addr = "0a:6943"
+ages_addr = "0b:5fb0"
+notes = ""
+
+[[interactions]]
+id = "0xAB"
+name = "INTERAC_0xAB"
+status = "todo"
+seasons_addr = "0a:696f"
+ages_addr = "0b:6067"
+notes = ""
+
+[[interactions]]
+id = "0xAC"
+name = "INTERAC_0xAC"
+status = "todo"
+seasons_addr = "0a:43a0"
+ages_addr = "0b:40f8"
+notes = ""
+
+[[interactions]]
+id = "0xAD"
+name = "INTERAC_0xAD"
+status = "todo"
+seasons_addr = "0a:6a39"
+ages_addr = "0b:62a9"
+notes = ""
+
+[[interactions]]
+id = "0xAE"
+name = "INTERAC_0xAE"
+status = "todo"
+seasons_addr = "0a:6af3"
+ages_addr = "0b:63dd"
+notes = ""
+
+[[interactions]]
+id = "0xAF"
+name = "INTERAC_0xAF"
+status = "todo"
+seasons_addr = "0a:6d5a"
+ages_addr = "0b:6644"
+notes = ""
+
+[[interactions]]
+id = "0xB0"
+name = "INTERAC_0xB0"
+status = "todo"
+seasons_addr = "0a:6df3"
+ages_addr = "0b:66df"
+notes = ""
+
+[[interactions]]
+id = "0xB1"
+name = "INTERAC_0xB1"
+status = "todo"
+seasons_addr = "0a:6e6c"
+ages_addr = "0b:6771"
+notes = ""
+
+[[interactions]]
+id = "0xB2"
+name = "INTERAC_0xB2"
+status = "todo"
+seasons_addr = "0a:6e7e"
+ages_addr = "0b:6779"
+notes = ""
+
+[[interactions]]
+id = "0xB3"
+name = "INTERAC_0xB3"
+status = "todo"
+seasons_addr = "0a:6f89"
+ages_addr = "0b:680b"
+notes = ""
+
+[[interactions]]
+id = "0xB4"
+name = "INTERAC_0xB4"
+status = "todo"
+seasons_addr = "0a:702a"
+ages_addr = "0b:68b7"
+notes = ""
+
+[[interactions]]
+id = "0xB5"
+name = "INTERAC_0xB5"
+status = "todo"
+seasons_addr = "0a:7329"
+ages_addr = "0b:6a44"
+notes = ""
+
+[[interactions]]
+id = "0xB6"
+name = "INTERAC_GASHA_SPOT"
+status = "todo"
+seasons_addr = "0a:469d"
+ages_addr = "0b:43f5"
+notes = ""
+
+[[interactions]]
+id = "0xB7"
+name = "INTERAC_0xB7"
+status = "todo"
+seasons_addr = "0a:4b24"
+ages_addr = "0b:48a7"
+notes = ""
+
+[[interactions]]
+id = "0xB8"
+name = "INTERAC_0xB8"
+status = "todo"
+seasons_addr = "0a:73a6"
+ages_addr = "0b:6abf"
+notes = ""
+
+[[interactions]]
+id = "0xB9"
+name = "INTERAC_0xB9"
+status = "todo"
+seasons_addr = "0a:743c"
+ages_addr = "0b:6c5a"
+notes = ""
+
+[[interactions]]
+id = "0xBA"
+name = "INTERAC_0xBA"
+status = "todo"
+seasons_addr = "0a:7582"
+ages_addr = "0b:6da0"
+notes = ""
+
+[[interactions]]
+id = "0xBB"
+name = "INTERAC_0xBB"
+status = "todo"
+seasons_addr = "0a:75b9"
+ages_addr = "0b:6dc3"
+notes = ""
+
+[[interactions]]
+id = "0xBC"
+name = "INTERAC_0xBC"
+status = "todo"
+seasons_addr = "0a:77f1"
+ages_addr = "0b:6deb"
+notes = ""
+
+[[interactions]]
+id = "0xBD"
+name = "INTERAC_0xBD"
+status = "todo"
+seasons_addr = "0a:77f1"
+ages_addr = "0b:706d"
+notes = ""
+
+[[interactions]]
+id = "0xBE"
+name = "INTERAC_0xBE"
+status = "todo"
+seasons_addr = "0a:77f1"
+ages_addr = "0b:70d5"
+notes = ""
+
+[[interactions]]
+id = "0xBF"
+name = "INTERAC_0xBF"
+status = "todo"
+seasons_addr = "0a:7907"
+ages_addr = "0b:7143"
+notes = ""
+
+[[interactions]]
+id = "0xC0"
+name = "INTERAC_0xC0"
+status = "todo"
+seasons_addr = "0a:4b35"
+ages_addr = "0b:48b8"
+notes = ""
+
+[[interactions]]
+id = "0xC1"
+name = "INTERAC_0xC1"
+status = "todo"
+seasons_addr = "0a:7962"
+ages_addr = "0b:71c0"
+notes = ""
+
+[[interactions]]
+id = "0xC2"
+name = "INTERAC_0xC2"
+status = "todo"
+seasons_addr = "0a:79de"
+ages_addr = "0b:723c"
+notes = ""
+
+[[interactions]]
+id = "0xC3"
+name = "INTERAC_0xC3"
+status = "todo"
+seasons_addr = "0a:79fb"
+ages_addr = "0b:7343"
+notes = ""
+
+[[interactions]]
+id = "0xC4"
+name = "INTERAC_0xC4"
+status = "todo"
+seasons_addr = "0a:7a32"
+ages_addr = "0b:736a"
+notes = ""
+
+[[interactions]]
+id = "0xC5"
+name = "INTERAC_0xC5"
+status = "todo"
+seasons_addr = "0a:7ab4"
+ages_addr = "0b:7446"
+notes = ""
+
+[[interactions]]
+id = "0xC6"
+name = "INTERAC_0xC6"
+status = "todo"
+seasons_addr = "0a:7b51"
+ages_addr = "0b:74c7"
+notes = ""
+
+[[interactions]]
+id = "0xC7"
+name = "INTERAC_0xC7"
+status = "todo"
+seasons_addr = "0a:4b89"
+ages_addr = "0b:490c"
+notes = ""
+
+[[interactions]]
+id = "0xC8"
+name = "INTERAC_0xC8"
+status = "todo"
+seasons_addr = "0f:7884"
+ages_addr = "0b:7542"
+notes = ""
+
+[[interactions]]
+id = "0xC9"
+name = "INTERAC_0xC9"
+status = "todo"
+seasons_addr = "0f:78ea"
+ages_addr = "0b:760a"
+notes = ""
+
+[[interactions]]
+id = "0xCA"
+name = "INTERAC_0xCA"
+status = "todo"
+seasons_addr = "0f:7945"
+ages_addr = "0b:7757"
+notes = ""
+
+[[interactions]]
+id = "0xCB"
+name = "INTERAC_0xCB"
+status = "todo"
+seasons_addr = "0f:7abd"
+ages_addr = "0b:779e"
+notes = ""
+
+[[interactions]]
+id = "0xCC"
+name = "INTERAC_0xCC"
+status = "todo"
+seasons_addr = "0f:7d1d"
+ages_addr = "0b:77e4"
+notes = ""
+
+[[interactions]]
+id = "0xCD"
+name = "INTERAC_0xCD"
+status = "todo"
+seasons_addr = "0f:7dcf"
+ages_addr = "0b:7819"
+notes = ""
+
+[[interactions]]
+id = "0xCE"
+name = "INTERAC_0xCE"
+status = "todo"
+seasons_addr = "0f:7400"
+ages_addr = "0b:495d"
+notes = ""
+
+[[interactions]]
+id = "0xCF"
+name = "INTERAC_0xCF"
+status = "todo"
+seasons_addr = "0f:75cf"
+ages_addr = "0b:4b0b"
+notes = ""
+
+[[interactions]]
+id = "0xD0"
+name = "INTERAC_0xD0"
+status = "todo"
+seasons_addr = "0f:75f8"
+ages_addr = "0b:4b34"
+notes = ""
+
+[[interactions]]
+id = "0xD1"
+name = "INTERAC_0xD1"
+status = "todo"
+seasons_addr = "0f:76dd"
+ages_addr = "0b:4c33"
+notes = ""
+
+[[interactions]]
+id = "0xD2"
+name = "INTERAC_0xD2"
+status = "todo"
+seasons_addr = "0f:76f7"
+ages_addr = "0b:4c4d"
+notes = ""
+
+[[interactions]]
+id = "0xD3"
+name = "INTERAC_0xD3"
+status = "todo"
+seasons_addr = "0f:776c"
+ages_addr = "0b:4cc2"
+notes = ""
+
+[[interactions]]
+id = "0xD4"
+name = "INTERAC_0xD4"
+status = "todo"
+seasons_addr = "0f:7821"
+ages_addr = "0b:4d77"
+notes = ""
+
+[[interactions]]
+id = "0xD5"
+name = "INTERAC_0xD5"
+status = "todo"
+seasons_addr = "0f:7e89"
+ages_addr = "0b:7856"
+notes = ""
+
+[[interactions]]
+id = "0xD6"
+name = "INTERAC_0xD6"
+status = "todo"
+seasons_addr = "0f:7f27"
+ages_addr = "0b:797b"
+notes = ""
+
+[[interactions]]
+id = "0xD7"
+name = "INTERAC_0xD7"
+status = "todo"
+seasons_addr = "0f:7f9a"
+ages_addr = "0b:79c2"
+notes = ""
+
+[[interactions]]
+id = "0xD8"
+name = "INTERAC_0xD8"
+status = "todo"
+seasons_addr = "15:65d2"
+ages_addr = "0b:7c65"
+notes = ""
+
+[[interactions]]
+id = "0xD9"
+name = "INTERAC_0xD9"
+status = "todo"
+seasons_addr = "15:49c4"
+ages_addr = "0b:4dda"
+notes = ""
+
+[[interactions]]
+id = "0xDA"
+name = "INTERAC_0xDA"
+status = "todo"
+seasons_addr = "15:4bac"
+ages_addr = "0b:4fc2"
+notes = ""
+
+[[interactions]]
+id = "0xDB"
+name = "INTERAC_0xDB"
+status = "todo"
+seasons_addr = "15:65fe"
+ages_addr = "0b:7f3d"
+notes = ""
+
+[[interactions]]
+id = "0xDC"
+name = "INTERAC_0xDC"
+status = "todo"
+seasons_addr = "15:6669"
+ages_addr = "10:7481"
+notes = ""
+
+[[interactions]]
+id = "0xDD"
+name = "INTERAC_0xDD"
+status = "todo"
+seasons_addr = "15:6a94"
+ages_addr = "10:79fa"
+notes = ""
+
+[[interactions]]
+id = "0xDE"
+name = "INTERAC_0xDE"
+status = "todo"
+seasons_addr = "15:6adf"
+ages_addr = "10:7b68"
+notes = ""
+
+[[interactions]]
+id = "0xDF"
+name = "INTERAC_0xDF"
+status = "todo"
+seasons_addr = "15:6cea"
+ages_addr = "10:7c10"
+notes = ""
+
+[[interactions]]
+id = "0xE0"
+name = "INTERAC_0xE0"
+status = "todo"
+seasons_addr = "15:4c06"
+ages_addr = "10:6f00"
+notes = ""
+
+[[interactions]]
+id = "0xE1"
+name = "INTERAC_0xE1"
+status = "todo"
+seasons_addr = "15:6ddc"
+ages_addr = "10:7d02"
+notes = ""
+
+[[interactions]]
+id = "0xE2"
+name = "INTERAC_0xE2"
+status = "todo"
+seasons_addr = "15:4c5c"
+ages_addr = "10:6f53"
+notes = ""
+
+[[interactions]]
+id = "0xE3"
+name = "INTERAC_0xE3"
+status = "todo"
+seasons_addr = "15:6e28"
+ages_addr = "10:7da8"
+notes = ""
+
+[[interactions]]
+id = "0xE4"
+name = "INTERAC_0xE4"
+status = "todo"
+seasons_addr = "15:6eea"
+ages_addr = "00:3b05"
+notes = ""
+
+[[interactions]]
+id = "0xE5"
+name = "INTERAC_0xE5"
+status = "todo"
+seasons_addr = "15:4d56"
+ages_addr = "10:704d"
+notes = ""
+
+[[interactions]]
+id = "0xE6"
+name = "INTERAC_0xE6"
+status = "todo"
+seasons_addr = "15:6f5e"
+ages_addr = "10:7e51"
+notes = ""
+
+[[interactions]]
+id = "0xE7"
+name = "INTERAC_0xE7"
+status = "todo"
+seasons_addr = "15:7166"
+ages_addr = "none"
+notes = ""
+
+[[script_opcodes]]
+id = "0x00"
+name = "OP_SCRIPT_END"
+status = "implemented"
+seasons_addr = "00:24d2"
+ages_addr = "00:2518"
+notes = ""
+
+[[script_opcodes]]
+id = "0x01..0x7F"
+name = "OP_JUMP_SHORT"
+status = "implemented"
+seasons_addr = "0b:419d"
+ages_addr = "0c:419d"
+notes = ""
+
+[[script_opcodes]]
+id = "0x80"
+name = "OP_0x80"
+status = "implemented"
+seasons_addr = "0b:4186"
+ages_addr = "0c:4186"
+notes = ""
+
+[[script_opcodes]]
+id = "0x81"
+name = "OP_0x81"
+status = "implemented"
+seasons_addr = "0b:4197"
+ages_addr = "0c:4197"
+notes = ""
+
+[[script_opcodes]]
+id = "0x82"
+name = "OP_0x82"
+status = "implemented"
+seasons_addr = "0b:419d"
+ages_addr = "0c:419d"
+notes = ""
+
+[[script_opcodes]]
+id = "0x83"
+name = "OP_0x83"
+status = "implemented"
+seasons_addr = "0b:258f"
+ages_addr = "0c:25ee"
+notes = ""
+
+[[script_opcodes]]
+id = "0x84"
+name = "OP_0x84"
+status = "implemented"
+seasons_addr = "0b:41a2"
+ages_addr = "0c:41ba"
+notes = ""
+
+[[script_opcodes]]
+id = "0x85"
+name = "OP_0x85"
+status = "implemented"
+seasons_addr = "0b:41ca"
+ages_addr = "0c:41e2"
+notes = ""
+
+[[script_opcodes]]
+id = "0x86"
+name = "OP_0x86"
+status = "todo"
+seasons_addr = "0b:411c"
+ages_addr = "0c:411c"
+notes = ""
+
+[[script_opcodes]]
+id = "0x87"
+name = "OP_0x87"
+status = "todo"
+seasons_addr = "0b:41f8"
+ages_addr = "0c:4210"
+notes = ""
+
+[[script_opcodes]]
+id = "0x88"
+name = "OP_0x88"
+status = "implemented"
+seasons_addr = "0b:4203"
+ages_addr = "0c:421b"
+notes = ""
+
+[[script_opcodes]]
+id = "0x89"
+name = "OP_0x89"
+status = "implemented"
+seasons_addr = "0b:4213"
+ages_addr = "0c:422b"
+notes = ""
+
+[[script_opcodes]]
+id = "0x8A"
+name = "OP_0x8A"
+status = "implemented"
+seasons_addr = "0b:4280"
+ages_addr = "0c:4298"
+notes = ""
+
+[[script_opcodes]]
+id = "0x8B"
+name = "OP_0x8B"
+status = "implemented"
+seasons_addr = "0b:421a"
+ages_addr = "0c:4232"
+notes = ""
+
+[[script_opcodes]]
+id = "0x8C"
+name = "OP_0x8C"
+status = "implemented"
+seasons_addr = "0b:422c"
+ages_addr = "0c:4244"
+notes = ""
+
+[[script_opcodes]]
+id = "0x8D"
+name = "OP_0x8D"
+status = "implemented"
+seasons_addr = "0b:4236"
+ages_addr = "0c:424e"
+notes = ""
+
+[[script_opcodes]]
+id = "0x8E"
+name = "OP_0x8E"
+status = "implemented"
+seasons_addr = "0b:4240"
+ages_addr = "0c:4258"
+notes = ""
+
+[[script_opcodes]]
+id = "0x8F"
+name = "OP_0x8F"
+status = "todo"
+seasons_addr = "0b:425e"
+ages_addr = "0c:4276"
+notes = ""
+
+[[script_opcodes]]
+id = "0x90"
+name = "OP_0x90"
+status = "implemented"
+seasons_addr = "0b:42fd"
+ages_addr = "0c:4315"
+notes = ""
+
+[[script_opcodes]]
+id = "0x91"
+name = "OP_0x91"
+status = "todo"
+seasons_addr = "0b:4319"
+ages_addr = "0c:4331"
+notes = ""
+
+[[script_opcodes]]
+id = "0x92"
+name = "OP_0x92"
+status = "todo"
+seasons_addr = "0b:43fc"
+ages_addr = "0c:4414"
+notes = ""
+
+[[script_opcodes]]
+id = "0x93"
+name = "OP_0x93"
+status = "implemented"
+seasons_addr = "0b:4252"
+ages_addr = "0c:426a"
+notes = ""
+
+[[script_opcodes]]
+id = "0x94"
+name = "OP_0x94"
+status = "implemented"
+seasons_addr = "0b:4247"
+ages_addr = "0c:425f"
+notes = ""
+
+[[script_opcodes]]
+id = "0x95"
+name = "OP_0x95"
+status = "implemented"
+seasons_addr = "0b:4221"
+ages_addr = "0c:4239"
+notes = ""
+
+[[script_opcodes]]
+id = "0x96"
+name = "OP_0x96"
+status = "implemented"
+seasons_addr = "0b:4290"
+ages_addr = "0c:42a8"
+notes = ""
+
+[[script_opcodes]]
+id = "0x97"
+name = "OP_0x97"
+status = "implemented"
+seasons_addr = "0b:42a0"
+ages_addr = "0c:42b8"
+notes = ""
+
+[[script_opcodes]]
+id = "0x98"
+name = "OP_0x98"
+status = "implemented"
+seasons_addr = "0b:42c1"
+ages_addr = "0c:42d9"
+notes = ""
+
+[[script_opcodes]]
+id = "0x99"
+name = "OP_0x99"
+status = "implemented"
+seasons_addr = "0b:42ed"
+ages_addr = "0c:4305"
+notes = ""
+
+[[script_opcodes]]
+id = "0x9A"
+name = "OP_0x9A"
+status = "implemented"
+seasons_addr = "0b:42e2"
+ages_addr = "0c:42fa"
+notes = ""
+
+[[script_opcodes]]
+id = "0x9B"
+name = "OP_0x9B"
+status = "implemented"
+seasons_addr = "0b:43c7"
+ages_addr = "0c:43df"
+notes = ""
+
+[[script_opcodes]]
+id = "0x9C"
+name = "OP_0x9C"
+status = "implemented"
+seasons_addr = "0b:43de"
+ages_addr = "0c:43f6"
+notes = ""
+
+[[script_opcodes]]
+id = "0x9D"
+name = "OP_0x9D"
+status = "implemented"
+seasons_addr = "0b:43d1"
+ages_addr = "0c:43e9"
+notes = ""
+
+[[script_opcodes]]
+id = "0x9E"
+name = "OP_0x9E"
+status = "implemented"
+seasons_addr = "0b:44e4"
+ages_addr = "0c:44f5"
+notes = ""
+
+[[script_opcodes]]
+id = "0x9F"
+name = "OP_0x9F"
+status = "implemented"
+seasons_addr = "0b:42cc"
+ages_addr = "0c:42e4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xA0"
+name = "OP_0xA0"
+status = "implemented"
+seasons_addr = "0b:432b"
+ages_addr = "0c:4343"
+notes = ""
+
+[[script_opcodes]]
+id = "0xA1"
+name = "OP_0xA1"
+status = "implemented"
+seasons_addr = "0b:432b"
+ages_addr = "0c:4343"
+notes = ""
+
+[[script_opcodes]]
+id = "0xA2"
+name = "OP_0xA2"
+status = "implemented"
+seasons_addr = "0b:432b"
+ages_addr = "0c:4343"
+notes = ""
+
+[[script_opcodes]]
+id = "0xA3"
+name = "OP_0xA3"
+status = "implemented"
+seasons_addr = "0b:432b"
+ages_addr = "0c:4343"
+notes = ""
+
+[[script_opcodes]]
+id = "0xA4"
+name = "OP_0xA4"
+status = "implemented"
+seasons_addr = "0b:432b"
+ages_addr = "0c:4343"
+notes = ""
+
+[[script_opcodes]]
+id = "0xA5"
+name = "OP_0xA5"
+status = "implemented"
+seasons_addr = "0b:432b"
+ages_addr = "0c:4343"
+notes = ""
+
+[[script_opcodes]]
+id = "0xA6"
+name = "OP_0xA6"
+status = "implemented"
+seasons_addr = "0b:432b"
+ages_addr = "0c:4343"
+notes = ""
+
+[[script_opcodes]]
+id = "0xA7"
+name = "OP_0xA7"
+status = "implemented"
+seasons_addr = "0b:432b"
+ages_addr = "0c:4343"
+notes = ""
+
+[[script_opcodes]]
+id = "0xA8"
+name = "OP_0xA8"
+status = "implemented"
+seasons_addr = "0b:433d"
+ages_addr = "0c:4355"
+notes = ""
+
+[[script_opcodes]]
+id = "0xA9"
+name = "OP_0xA9"
+status = "implemented"
+seasons_addr = "0b:433d"
+ages_addr = "0c:4355"
+notes = ""
+
+[[script_opcodes]]
+id = "0xAA"
+name = "OP_0xAA"
+status = "implemented"
+seasons_addr = "0b:433d"
+ages_addr = "0c:4355"
+notes = ""
+
+[[script_opcodes]]
+id = "0xAB"
+name = "OP_0xAB"
+status = "implemented"
+seasons_addr = "0b:433d"
+ages_addr = "0c:4355"
+notes = ""
+
+[[script_opcodes]]
+id = "0xAC"
+name = "OP_0xAC"
+status = "implemented"
+seasons_addr = "0b:433d"
+ages_addr = "0c:4355"
+notes = ""
+
+[[script_opcodes]]
+id = "0xAD"
+name = "OP_0xAD"
+status = "implemented"
+seasons_addr = "0b:433d"
+ages_addr = "0c:4355"
+notes = ""
+
+[[script_opcodes]]
+id = "0xAE"
+name = "OP_0xAE"
+status = "implemented"
+seasons_addr = "0b:433d"
+ages_addr = "0c:4355"
+notes = ""
+
+[[script_opcodes]]
+id = "0xAF"
+name = "OP_0xAF"
+status = "implemented"
+seasons_addr = "0b:433d"
+ages_addr = "0c:4355"
+notes = ""
+
+[[script_opcodes]]
+id = "0xB0"
+name = "OP_0xB0"
+status = "implemented"
+seasons_addr = "0b:43a7"
+ages_addr = "0c:43bf"
+notes = ""
+
+[[script_opcodes]]
+id = "0xB1"
+name = "OP_0xB1"
+status = "implemented"
+seasons_addr = "0b:43bb"
+ages_addr = "0c:43d3"
+notes = ""
+
+[[script_opcodes]]
+id = "0xB2"
+name = "OP_0xB2"
+status = "todo"
+seasons_addr = "0b:4103"
+ages_addr = "0c:4103"
+notes = ""
+
+[[script_opcodes]]
+id = "0xB3"
+name = "OP_0xB3"
+status = "todo"
+seasons_addr = "0b:435d"
+ages_addr = "0c:4375"
+notes = ""
+
+[[script_opcodes]]
+id = "0xB4"
+name = "OP_0xB4"
+status = "todo"
+seasons_addr = "0b:44ca"
+ages_addr = "0c:44db"
+notes = ""
+
+[[script_opcodes]]
+id = "0xB5"
+name = "OP_0xB5"
+status = "implemented"
+seasons_addr = "0b:4562"
+ages_addr = "0c:4573"
+notes = ""
+
+[[script_opcodes]]
+id = "0xB6"
+name = "OP_0xB6"
+status = "implemented"
+seasons_addr = "0b:4573"
+ages_addr = "0c:4584"
+notes = ""
+
+[[script_opcodes]]
+id = "0xB7"
+name = "OP_0xB7"
+status = "todo"
+seasons_addr = "0b:4103"
+ages_addr = "0c:4103"
+notes = ""
+
+[[script_opcodes]]
+id = "0xB8"
+name = "OP_0xB8"
+status = "implemented"
+seasons_addr = "0b:4168"
+ages_addr = "0c:4168"
+notes = ""
+
+[[script_opcodes]]
+id = "0xB9"
+name = "OP_0xB9"
+status = "implemented"
+seasons_addr = "0b:4170"
+ages_addr = "0c:4170"
+notes = ""
+
+[[script_opcodes]]
+id = "0xBA"
+name = "OP_0xBA"
+status = "todo"
+seasons_addr = "0b:4173"
+ages_addr = "0c:4173"
+notes = ""
+
+[[script_opcodes]]
+id = "0xBB"
+name = "OP_0xBB"
+status = "implemented"
+seasons_addr = "0b:414c"
+ages_addr = "0c:414c"
+notes = ""
+
+[[script_opcodes]]
+id = "0xBC"
+name = "OP_0xBC"
+status = "implemented"
+seasons_addr = "0b:4162"
+ages_addr = "0c:4162"
+notes = ""
+
+[[script_opcodes]]
+id = "0xBD"
+name = "OP_0xBD"
+status = "implemented"
+seasons_addr = "0b:4147"
+ages_addr = "0c:4147"
+notes = ""
+
+[[script_opcodes]]
+id = "0xBE"
+name = "OP_0xBE"
+status = "implemented"
+seasons_addr = "0b:415e"
+ages_addr = "0c:415e"
+notes = ""
+
+[[script_opcodes]]
+id = "0xBF"
+name = "OP_0xBF"
+status = "todo"
+seasons_addr = "0b:4103"
+ages_addr = "0c:4103"
+notes = ""
+
+[[script_opcodes]]
+id = "0xC0"
+name = "OP_0xC0"
+status = "implemented"
+seasons_addr = "0b:447e"
+ages_addr = "0c:4496"
+notes = ""
+
+[[script_opcodes]]
+id = "0xC1"
+name = "OP_0xC1"
+status = "implemented"
+seasons_addr = "0b:448e"
+ages_addr = "0c:44a6"
+notes = ""
+
+[[script_opcodes]]
+id = "0xC2"
+name = "OP_0xC2"
+status = "todo"
+seasons_addr = "0b:4103"
+ages_addr = "0c:4103"
+notes = ""
+
+[[script_opcodes]]
+id = "0xC3"
+name = "OP_0xC3"
+status = "implemented"
+seasons_addr = "0b:449b"
+ages_addr = "0c:44b3"
+notes = ""
+
+[[script_opcodes]]
+id = "0xC4"
+name = "OP_0xC4"
+status = "implemented"
+seasons_addr = "0b:44a6"
+ages_addr = "0c:44be"
+notes = ""
+
+[[script_opcodes]]
+id = "0xC5"
+name = "OP_0xC5"
+status = "todo"
+seasons_addr = "0b:4103"
+ages_addr = "0c:4103"
+notes = ""
+
+[[script_opcodes]]
+id = "0xC6"
+name = "OP_0xC6"
+status = "todo"
+seasons_addr = "0b:44b2"
+ages_addr = "0c:44c3"
+notes = ""
+
+[[script_opcodes]]
+id = "0xC7"
+name = "OP_0xC7"
+status = "todo"
+seasons_addr = "0b:44bb"
+ages_addr = "0c:44cc"
+notes = ""
+
+[[script_opcodes]]
+id = "0xC8"
+name = "OP_0xC8"
+status = "todo"
+seasons_addr = "0b:4446"
+ages_addr = "0c:445e"
+notes = ""
+
+[[script_opcodes]]
+id = "0xC9"
+name = "OP_0xC9"
+status = "implemented"
+seasons_addr = "0b:4351"
+ages_addr = "0c:4369"
+notes = ""
+
+[[script_opcodes]]
+id = "0xCA"
+name = "OP_0xCA"
+status = "todo"
+seasons_addr = "0b:437b"
+ages_addr = "0c:4393"
+notes = ""
+
+[[script_opcodes]]
+id = "0xCB"
+name = "OP_0xCB"
+status = "implemented"
+seasons_addr = "0b:4391"
+ages_addr = "0c:43a9"
+notes = ""
+
+[[script_opcodes]]
+id = "0xCC"
+name = "OP_0xCC"
+status = "implemented"
+seasons_addr = "0b:43a0"
+ages_addr = "0c:43b8"
+notes = ""
+
+[[script_opcodes]]
+id = "0xCD"
+name = "OP_0xCD"
+status = "implemented"
+seasons_addr = "0b:4105"
+ages_addr = "0c:4105"
+notes = ""
+
+[[script_opcodes]]
+id = "0xCE"
+name = "OP_0xCE"
+status = "implemented"
+seasons_addr = "0b:4109"
+ages_addr = "0c:4109"
+notes = ""
+
+[[script_opcodes]]
+id = "0xCF"
+name = "OP_0xCF"
+status = "implemented"
+seasons_addr = "0b:410d"
+ages_addr = "0c:410d"
+notes = ""
+
+[[script_opcodes]]
+id = "0xD0"
+name = "OP_0xD0"
+status = "implemented"
+seasons_addr = "0b:44da"
+ages_addr = "0c:44eb"
+notes = ""
+
+[[script_opcodes]]
+id = "0xD1"
+name = "OP_0xD1"
+status = "todo"
+seasons_addr = "0b:4323"
+ages_addr = "0c:433b"
+notes = ""
+
+[[script_opcodes]]
+id = "0xD2"
+name = "OP_0xD2"
+status = "todo"
+seasons_addr = "0b:44f2"
+ages_addr = "0c:4503"
+notes = ""
+
+[[script_opcodes]]
+id = "0xD3"
+name = "OP_0xD3"
+status = "todo"
+seasons_addr = "0b:44fa"
+ages_addr = "0c:450b"
+notes = ""
+
+[[script_opcodes]]
+id = "0xD4"
+name = "OP_0xD4"
+status = "todo"
+seasons_addr = "0b:450e"
+ages_addr = "0c:451f"
+notes = ""
+
+[[script_opcodes]]
+id = "0xD5"
+name = "OP_0xD5"
+status = "todo"
+seasons_addr = "0b:451d"
+ages_addr = "0c:452e"
+notes = ""
+
+[[script_opcodes]]
+id = "0xD6"
+name = "OP_0xD6"
+status = "implemented"
+seasons_addr = "0b:4552"
+ages_addr = "0c:4563"
+notes = ""
+
+[[script_opcodes]]
+id = "0xD7"
+name = "OP_0xD7"
+status = "implemented"
+seasons_addr = "0b:42f5"
+ages_addr = "0c:430d"
+notes = ""
+
+[[script_opcodes]]
+id = "0xD8"
+name = "OP_0xD8"
+status = "implemented"
+seasons_addr = "0b:4463"
+ages_addr = "0c:447b"
+notes = ""
+
+[[script_opcodes]]
+id = "0xD9"
+name = "OP_0xD9"
+status = "todo"
+seasons_addr = "0b:452e"
+ages_addr = "0c:453f"
+notes = ""
+
+[[script_opcodes]]
+id = "0xDA"
+name = "OP_0xDA"
+status = "todo"
+seasons_addr = "0b:453e"
+ages_addr = "0c:454f"
+notes = ""
+
+[[script_opcodes]]
+id = "0xDB"
+name = "OP_0xDB"
+status = "implemented"
+seasons_addr = "0b:44d3"
+ages_addr = "0c:44e4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xDC"
+name = "OP_0xDC"
+status = "todo"
+seasons_addr = "0b:4103"
+ages_addr = "0c:4103"
+notes = ""
+
+[[script_opcodes]]
+id = "0xDD"
+name = "OP_0xDD"
+status = "implemented"
+seasons_addr = "0b:4408"
+ages_addr = "0c:4420"
+notes = ""
+
+[[script_opcodes]]
+id = "0xDE"
+name = "OP_0xDE"
+status = "implemented"
+seasons_addr = "0b:4408"
+ages_addr = "0c:4420"
+notes = ""
+
+[[script_opcodes]]
+id = "0xDF"
+name = "OP_0xDF"
+status = "implemented"
+seasons_addr = "0b:4435"
+ages_addr = "0c:444d"
+notes = ""
+
+[[script_opcodes]]
+id = "0xE0"
+name = "OP_0xE0"
+status = "todo"
+seasons_addr = "0b:254a"
+ages_addr = "0c:2590"
+notes = ""
+
+[[script_opcodes]]
+id = "0xE1"
+name = "OP_0xE1"
+status = "todo"
+seasons_addr = "0b:2550"
+ages_addr = "0c:2596"
+notes = ""
+
+[[script_opcodes]]
+id = "0xE2"
+name = "OP_0xE2"
+status = "implemented"
+seasons_addr = "0b:455c"
+ages_addr = "0c:456d"
+notes = ""
+
+[[script_opcodes]]
+id = "0xE3"
+name = "OP_0xE3"
+status = "implemented"
+seasons_addr = "0b:436c"
+ages_addr = "0c:4384"
+notes = ""
+
+[[script_opcodes]]
+id = "0xE4"
+name = "OP_0xE4"
+status = "todo"
+seasons_addr = "0b:43e9"
+ages_addr = "0c:4401"
+notes = ""
+
+[[script_opcodes]]
+id = "0xE5"
+name = "OP_0xE5"
+status = "todo"
+seasons_addr = "0b:445c"
+ages_addr = "0c:4474"
+notes = ""
+
+[[script_opcodes]]
+id = "0xE6"
+name = "OP_0xE6"
+status = "implemented"
+seasons_addr = "0b:41dc"
+ages_addr = "0c:41f4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xE7"
+name = "OP_0xE7"
+status = "implemented"
+seasons_addr = "0b:446b"
+ages_addr = "0c:4483"
+notes = ""
+
+[[script_opcodes]]
+id = "0xE8"
+name = "OP_0xE8"
+status = "implemented"
+seasons_addr = "0b:4477"
+ages_addr = "0c:448f"
+notes = ""
+
+[[script_opcodes]]
+id = "0xE9"
+name = "OP_0xE9"
+status = "todo"
+seasons_addr = "0b:4375"
+ages_addr = "0c:438d"
+notes = ""
+
+[[script_opcodes]]
+id = "0xEA"
+name = "OP_0xEA"
+status = "todo"
+seasons_addr = "0b:4312"
+ages_addr = "0c:432a"
+notes = ""
+
+[[script_opcodes]]
+id = "0xEB"
+name = "OP_0xEB"
+status = "implemented"
+seasons_addr = "0b:458a"
+ages_addr = "0c:459b"
+notes = ""
+
+[[script_opcodes]]
+id = "0xEC"
+name = "OP_0xEC"
+status = "implemented"
+seasons_addr = "0b:459e"
+ages_addr = "0c:45b5"
+notes = ""
+
+[[script_opcodes]]
+id = "0xED"
+name = "OP_0xED"
+status = "implemented"
+seasons_addr = "0b:45b1"
+ages_addr = "0c:45c8"
+notes = ""
+
+[[script_opcodes]]
+id = "0xEE"
+name = "OP_0xEE"
+status = "implemented"
+seasons_addr = "0b:45b5"
+ages_addr = "0c:45cc"
+notes = ""
+
+[[script_opcodes]]
+id = "0xEF"
+name = "OP_0xEF"
+status = "implemented"
+seasons_addr = "0b:45b9"
+ages_addr = "0c:45d0"
+notes = ""
+
+[[script_opcodes]]
+id = "0xF0"
+name = "OP_0xF0"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xF1"
+name = "OP_0xF1"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xF2"
+name = "OP_0xF2"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xF3"
+name = "OP_0xF3"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xF4"
+name = "OP_0xF4"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xF5"
+name = "OP_0xF5"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xF6"
+name = "OP_0xF6"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xF7"
+name = "OP_0xF7"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xF8"
+name = "OP_0xF8"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xF9"
+name = "OP_0xF9"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xFA"
+name = "OP_0xFA"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xFB"
+name = "OP_0xFB"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[script_opcodes]]
+id = "0xFC"
+name = "OP_0xFC"
+status = "implemented"
+seasons_addr = "0b:45bd"
+ages_addr = "0c:45d4"
+notes = ""
+
+[[dungeons]]
+id = "S_D0"
+name = "Seasons D0 Hero's Cave"
+status = "todo"
+seasons_addr = "g4 r00"
+ages_addr = "none"
+notes = ""
+
+[[dungeons]]
+id = "S_D1"
+name = "Seasons D1 Gnarled Root Dungeon"
+status = "todo"
+seasons_addr = "g4 r06"
+ages_addr = "none"
+notes = ""
+
+[[dungeons]]
+id = "S_D2"
+name = "Seasons D2 Snake's Remains"
+status = "todo"
+seasons_addr = "g4 r24"
+ages_addr = "none"
+notes = ""
+
+[[dungeons]]
+id = "S_D3"
+name = "Seasons D3 Poison Moth's Lair"
+status = "todo"
+seasons_addr = "g4 r40"
+ages_addr = "none"
+notes = ""
+
+[[dungeons]]
+id = "S_D4"
+name = "Seasons D4 Dancing Dragon Dungeon"
+status = "todo"
+seasons_addr = "g4 r60"
+ages_addr = "none"
+notes = ""
+
+[[dungeons]]
+id = "S_D5"
+name = "Seasons D5 Unicorn's Cave"
+status = "todo"
+seasons_addr = "g4 r87"
+ages_addr = "none"
+notes = ""
+
+[[dungeons]]
+id = "S_D6"
+name = "Seasons D6 Ancient Ruins"
+status = "todo"
+seasons_addr = "g4 rA0"
+ages_addr = "none"
+notes = ""
+
+[[dungeons]]
+id = "S_D7"
+name = "Seasons D7 Explorer's Crypt"
+status = "todo"
+seasons_addr = "g4 rD0"
+ages_addr = "none"
+notes = ""
+
+[[dungeons]]
+id = "S_D8"
+name = "Seasons D8 Sword & Shield Maze"
+status = "todo"
+seasons_addr = "g5 r80"
+ages_addr = "none"
+notes = ""
+
+[[dungeons]]
+id = "S_ONOX"
+name = "Seasons Onox's Castle"
+status = "todo"
+seasons_addr = "g5 r90"
+ages_addr = "none"
+notes = ""
+
+[[dungeons]]
+id = "A_D0"
+name = "Ages D0 Maku Path"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "g4 r05"
+notes = ""
+
+[[dungeons]]
+id = "A_D1"
+name = "Ages D1 Spirit's Grave"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "g4 r10"
+notes = ""
+
+[[dungeons]]
+id = "A_D2"
+name = "Ages D2 Wing Dungeon"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "g4 r26"
+notes = ""
+
+[[dungeons]]
+id = "A_D3"
+name = "Ages D3 Moonlit Grotto"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "g4 r47"
+notes = ""
+
+[[dungeons]]
+id = "A_D4"
+name = "Ages D4 Skull Dungeon"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "g4 r67"
+notes = ""
+
+[[dungeons]]
+id = "A_D5"
+name = "Ages D5 Crown Dungeon"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "g4 r87"
+notes = ""
+
+[[dungeons]]
+id = "A_D6"
+name = "Ages D6 Mermaid's Cave"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "g4 rB0"
+notes = ""
+
+[[dungeons]]
+id = "A_D7"
+name = "Ages D7 Jabu-Jabu's Belly"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "g5 r24"
+notes = ""
+
+[[dungeons]]
+id = "A_D8"
+name = "Ages D8 Ancient Tomb"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "g5 r60"
+notes = ""
+
+[[dungeons]]
+id = "A_TOWER"
+name = "Ages Black Tower / Finale"
+status = "todo"
+seasons_addr = "none"
+ages_addr = "g5 rC0"
+notes = ""
+
+[[mechanics]]
+id = "bank00_rng"
+name = "Bank 00 HRAM RNG ($FF94/$FF95)"
+status = "trace-verified"
+seasons_addr = "00:041A"
+ages_addr = "00:043E"
+notes = "PyBoy live Shovel-dig & 3*HL diff-verified both ROMs"
+
+[[mechanics]]
+id = "link_walk_collision_corner_nudge"
+name = "Link Walk, 8-Point Wall Probe & Corner-Nudge"
+status = "trace-verified"
+seasons_addr = "05:5C88"
+ages_addr = "05:5D97"
+notes = "PyBoy diff-verified 4-dir, diag, X+Y nudge & $D033 both ROMs"
+
+[[mechanics]]
+id = "rocs_feather_jump"
+name = "Roc's Feather 30-Frame Jump Arc"
+status = "trace-verified"
+seasons_addr = "06:5134"
+ages_addr = "06:52F3"
+notes = "PyBoy diff-verified both ROMs"
+
+[[mechanics]]
+id = "bomb_throw_bounce_explosion"
+name = "Bomb Throw, Bounce & 0x0C/0x0A Explosion"
+status = "trace-verified"
+seasons_addr = "07:533D"
+ages_addr = "07:54A0"
+notes = "PyBoy tick-by-tick (x,y,z,vel_z), 116t fuse & 0x0C/0x0A diff-verified"
+
+[[mechanics]]
+id = "db00_quadrant_collisions"
+name = "$DB00 Link & Enemy Quadrant/Strip Collisions"
+status = "implemented"
+seasons_addr = "00:14FE"
+ages_addr = "00:1510"
+notes = "Link vs Enemy tables"
+
+[[mechanics]]
+id = "cliff_ledge_hop"
+name = "One-Way Cliff Ledge Jump"
+status = "implemented"
+seasons_addr = "05:4717"
+ages_addr = "05:4759"
+notes = "Bank 05 ledge tables"
+
+[[mechanics]]
+id = "pit_suction_fall"
+name = "Pit-Center Suction & 36-Tick Fall"
+status = "implemented"
+seasons_addr = "05:5DD9"
+ages_addr = "05:5EE8"
+notes = "Bank 05/1A fall"
+
+[[mechanics]]
+id = "deep_water_drowning"
+name = "Deep-Water Drowning & Shallow Wading"
+status = "implemented"
+seasons_addr = "05:436A"
+ages_addr = "05:43AC"
+notes = "Bank 05 hazard table"
+
+[[mechanics]]
+id = "pushable_blocks_switches"
+name = "Pushable Blocks & Floor Switches"
+status = "implemented"
+seasons_addr = "world_sim"
+ages_addr = "world_sim"
+notes = "16-tick slide + switch"
+
+[[mechanics]]
+id = "torches_braziers"
+name = "Torches & Braziers Ignition"
+status = "implemented"
+seasons_addr = "world_sim"
+ages_addr = "world_sim"
+notes = "Ember Seed ignition"
+
+[[mechanics]]
+id = "treasure_chests"
+name = "Treasure Chests & Hold-Up Poses"
+status = "implemented"
+seasons_addr = "06:402D"
+ages_addr = "06:402D"
+notes = "chestData + treasureObjectData"
+
+[[mechanics]]
+id = "signposts"
+name = "Signposts Reading"
+status = "implemented"
+seasons_addr = "06:40B4"
+ages_addr = "06:40B4"
+notes = "Bank 06 signpost tables"
+
+[[mechanics]]
+id = "locked_doors_keyblocks"
+name = "Locked Doors & Keyblocks"
+status = "implemented"
+seasons_addr = "world_sim"
+ages_addr = "world_sim"
+notes = "wRoomFlags persistence"
+
+[[mechanics]]
+id = "warps_choreography"
+name = "Warp Sources, Destinations & Arrival Choreography"
+status = "implemented"
+seasons_addr = "05:49DF"
+ages_addr = "05:4A26"
+notes = "WalkIn/Stairs/DropIn/WalkOut"
+
+[[mechanics]]
+id = "hit_flash_palette_cycling"
+name = "GBC OBJ[5]/OBJ[2] Hit-Flash Palette Cycling"
+status = "implemented"
+seasons_addr = "05:4237"
+ages_addr = "05:4279"
+notes = "4-tick cadence"
+
+[[mechanics]]
+id = "compressed_text_rom_font"
+name = "Compressed Text Decoder & Bank 1C ROM Font"
+status = "implemented"
+seasons_addr = "3F:4F88"
+ages_addr = "3F:4F59"
+notes = "Full control codes"
+
+[[mechanics]]
+id = "oracle_script_vm"
+name = "Oracle Script Bytecode VM"
+status = "implemented"
+seasons_addr = "0B:4000"
+ages_addr = "0C:4000"
+notes = "Headless NPC/shop scripts"
+
+[[mechanics]]
+id = "inventory_subscreen"
+name = "Interactive ROM Inventory Subscreen"
+status = "implemented"
+seasons_addr = "02:554B"
+ages_addr = "02:5581"
+notes = "A/B quick-equip"
+
+[[mechanics]]
+id = "save_slots"
+name = "Per-Game Save Slots & wRoomFlags"
+status = "implemented"
+seasons_addr = "00:09A8"
+ages_addr = "00:09CC"
+notes = "Binary SaveSlot"
+
+[[mechanics]]
+id = "linked_game_secrets"
+name = "Linked Game & Secret Password Codec"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = "Track F"
+
+[[mechanics]]
+id = "audio_apu_sequencer"
+name = "4-Channel GBC APU & Capcom Sound Sequencer"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = "Track D"
+
+[[mechanics]]
+id = "swimming_diving"
+name = "Flippers Swimming & Mermaid Diving"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = "Track E"
+
+[[mechanics]]
+id = "ice_physics"
+name = "Ice Tile Momentum & Sliding"
+status = "todo"
+seasons_addr = "05:5BE1"
+ages_addr = "05:5CE8"
+notes = "Track E"
+
+[[mechanics]]
+id = "conveyor_belts"
+name = "Conveyor Belt Directional Push"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = "Track E"
+
+[[mechanics]]
+id = "sidescrolling_ladders"
+name = "2D Side-Scrolling & Ladders"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = "Track C2/E"
+
+[[mechanics]]
+id = "season_switching"
+name = "Rod of Seasons Switching"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = "Track E"
+
+[[mechanics]]
+id = "time_travel_ages"
+name = "Harp of Ages Time Travel"
+status = "todo"
+seasons_addr = "todo"
+ages_addr = "todo"
+notes = "Track E"
+

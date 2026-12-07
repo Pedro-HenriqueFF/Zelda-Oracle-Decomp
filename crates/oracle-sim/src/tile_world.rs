@@ -68,6 +68,9 @@ pub struct ChestRewardInfo {
 /// breakable tile rules, and sword tile probes) so `oracle-sim` works both directly against live
 /// `.gbc` ROMs and in standalone synthetic unit tests.
 pub trait SimDataProvider {
+    fn game_id(&self) -> oracle_rom::GameId {
+        oracle_rom::GameId::Seasons
+    }
     fn enemy_stats(&self, enemy_id: u8, subid: u8) -> Option<EnemyStatEntry>;
     fn enemy_drop_spec(&self, enemy_id: u8) -> Option<DropSpec>;
     fn tile_drop_spec(&self, drop_category: u8) -> Option<DropSpec>;
@@ -152,6 +155,10 @@ impl<'a> RomSimProvider<'a> {
 }
 
 impl SimDataProvider for RomSimProvider<'_> {
+    fn game_id(&self) -> oracle_rom::GameId {
+        self.rom.game_id()
+    }
+
     fn enemy_stats(&self, enemy_id: u8, subid: u8) -> Option<EnemyStatEntry> {
         lookup_enemy_stats(self.rom, enemy_id, subid).ok()
     }
@@ -261,13 +268,16 @@ impl SimDataProvider for DefaultSimProvider {
     fn enemy_stats(&self, enemy_id: u8, _subid: u8) -> Option<EnemyStatEntry> {
         let (hp, dmg, rx, ry) = match enemy_id {
             0x09 => (1, 2, 6, 6), // Octorok
-            0x0B => (2, 2, 6, 6), // Pig/Sword Moblin
-            0x0C => (2, 2, 6, 6), // Arrow Moblin
-            0x20 => (3, 2, 6, 6), // Masked Moblin
-            0x12 => (2, 2, 6, 6), // Zol
-            0x31 => (1, 2, 5, 5), // Gel
-            0x32 => (1, 2, 6, 6), // Keese
-            0x1B => (2, 2, 6, 6), // Stalfos
+            0x0B => (3, 4, 6, 6), // Leever
+            0x0C => (3, 4, 6, 6), // Arrow Moblin
+            0x12 => (8, 8, 6, 6), // Gibdo
+            0x1B => (2, 4, 6, 6), // Spiny Beetle
+            0x20 => (2, 4, 6, 6), // Masked Moblin
+            0x31 => (2, 4, 6, 6), // Stalfos
+            0x32 => (1, 4, 6, 4), // Keese
+            0x34 => (2, 4, 6, 6), // Zol
+            0x3D => (3, 6, 6, 6), // Sword/Pig Moblin
+            0x43 => (1, 4, 2, 2), // Gel
             _ => (2, 2, 6, 6),
         };
         Some(EnemyStatEntry {

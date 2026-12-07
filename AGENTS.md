@@ -14,7 +14,8 @@ Clean-room, **bit-exact** native PC engine written in **Rust** hosting both *The
    - **Pre-Disassembled Bank Dumps & Headless GBC Oracle:** Core engine banks (`00`, `05`, `06`, `07`, `3F`) can be dumped to git-ignored `dumps/asm/{seasons,ages}_bankXX.asm` via `oracle-inspect dump-bank` for fast full-bank searching (`grep`/read), and `tools/gbc_oracle.py` (git-ignored `pyboy` runner) can capture ground-truth `160×144` GBC frames & WRAM/OAM traces (`$D000`, `$FE00`) for side-by-side verification.
    - **Never guess metatile, sprite, or table IDs:** always verify metatile IDs against real rooms (`oracle-inspect room`), Bank `05`/`06` tables, and visually inspect decoded tileset sheets (`oracle-inspect tileset --game <seasons|ages> --group <g> --room <r> --out <scratch.png>`) in **both** `AZ7E` and `AZ8E` before referencing any tile ID in code or tests.
    - **Zero-Synthetic-UI Rule:** Never hand-draw UI shapes, cursors, badges, or placeholder text (`draw_corner_cursor`, synthetic `"SAVE"`, etc.) whenever the ROM has a tilemap, tile, or OAM sprite for it — always disassemble the Bank `02`/`06` draw routine first and decode the authentic ROM tiles & palettes (`$8000` vs `$8800` VRAM addressing verified).
-   - **Mandatory Full-Composite Visual Gate:** Before reporting any UI, menu, HUD, or sprite change as complete, dump and visually inspect the **final composite rendered PNG** (with all items, badges, text, and cursors drawn together, not just backgrounds) for **both** `AZ7E` and `AZ8E` using `read_file` to catch mismatches before the user ever launches the app.
+   - **Mandatory Full-Composite Visual Gate:** Before reporting any UI, menu, HUD, or sprite change as complete, dump and visually inspect the **final composite rendered PNG** (with all items, badges, text, and cursors drawn together, not just backgrounds) to `target/visual_gate/` (or `ORACLE_VISUAL_OUT`) for **both** `AZ7E` and `AZ8E` using `read_file` to catch mismatches before the user ever launches the app.
+   - **Differential WRAM/OAM Verification:** Verify base-game mechanics against PyBoy traces (`tools/gbc_oracle.py`) using `WorldSim` in `ParityMode` for both `AZ7E` and `AZ8E` before marking any entry `trace-verified`.
    - Never substitute placeholder physics, animations, or hardcoded nudges when the real GBC ROM specifies exact tables/states.
    - External community specs may be consulted only to confirm tricky compression/bytecode formats—never copy third-party code verbatim.
 3. **Respect Crate Boundaries:**
@@ -26,16 +27,21 @@ Clean-room, **bit-exact** native PC engine written in **Rust** hosting both *The
    - `crates/oracle-app`: Desktop launcher (`winit` + `egui` F1 dev inspector) wiring everything together.
 4. **Always Test Against Real Data from Both ROMs:**
    - Every parser or simulation change must be verified with automated tests loading **actual rooms/tables** from **both** Oracle of Seasons (`AZ7E`) and Oracle of Ages (`AZ8E`)—do not rely solely on synthetic mocks.
-5. **Always Update Documentation After Changes:**
+5. **Coverage Ledger & Documentation Discipline:**
+   - Maintain `docs/coverage.toml` via `oracle-inspect coverage --status` and `oracle-inspect coverage --set <category>.<id> <todo|implemented|trace-verified> [--notes "..."]` (note: `--init` preserves existing statuses/notes unless `--force` is passed); only mark entries `trace-verified` after passing real-ROM PyBoy differential checks (otherwise `implemented` or `todo`).
    - Record every newly verified SM83 routine, table address, and invariant in `docs/ROM_SPEC.md`.
    - Keep `docs/ROADMAP.md` and `README.md` current after every completed session/milestone.
-6. **Multi-Session & Token-Efficiency Hygiene:**
+6. **Autonomy & Reviewer Hygiene (Unattended Runs):**
+   - Unattended orchestrator runs operate on `auto/<scope>` branches with one atomic, `clippy`- and test-clean commit per item/mechanic.
+   - Before merging or completing a milestone, run an independent adversarial review verifying SM83 citations against actual ROM bytes, both ROMs, visual gates (`target/visual_gate/`), and zero placeholder physics.
+7. **Multi-Session & Token-Efficiency Hygiene:**
    - Scope each conversation to **one focused session milestone** from `docs/ROADMAP.md` rather than compounding a single mega-session.
    - Batch ROM inspection commands and use quiet test output (`cargo test --workspace -q`) to keep context lean.
 
 ## Key Reference Docs
 - `docs/ROM_SPEC.md` — Verified SM83 routines, ROM table addresses, and hardware invariants for both `AZ7E` and `AZ8E`.
 - `docs/ROADMAP.md` — Track-based, session-sized decompilation roadmap (Tracks A–F).
+- `docs/coverage.toml` — Machine-readable ROM-generated coverage ledger (`oracle-inspect coverage --status`).
 
 ## Verification Commands
 - `cargo test --workspace -q` — Runs all unit & real-ROM E2E tests (quiet output).

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use oracle_rom::{chests, objects, sm83, text, ui_assets, warps, world_data};
+use oracle_rom::{chests, coverage, objects, sm83, text, ui_assets, warps, world_data};
 use oracle_rom::{BankAddr, GameId, OracleRom, RomSet, BANK_SIZE};
 
 fn print_usage() {
@@ -23,6 +23,9 @@ fn print_usage() {
     println!("  oracle-inspect room --game <seasons|ages> --group <0..5> --room <hex> [--season <0..3>] [--dir <path>]");
     println!("  oracle-inspect text --game <seasons|ages> --group <hex> --index <hex> [--dir <path>]");
     println!("  oracle-inspect font --game <seasons|ages> --out <file.png> [--dir <path>]");
+    println!("  oracle-inspect coverage --init [--force] [--out <docs/coverage.toml>] [--dir <path>] [--status]");
+    println!("  oracle-inspect coverage --set <category>.<id> <todo|implemented|trace-verified> [--notes \"...\"] [--file <docs/coverage.toml>] [--status]");
+    println!("  oracle-inspect coverage --status [--file <docs/coverage.toml>]");
 }
 
 fn parse_num(s: &str) -> Result<usize, String> {
@@ -728,6 +731,86 @@ fn cmd_inventory_bg(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_coverage(args: &[String]) -> Result<(), String> {
+    let has_init = args.iter().any(|a| a == "--init");
+    let has_force = args.iter().any(|a| a == "--force");
+    let has_status = args.iter().any(|a| a == "--status");
+    let set_pos = args.iter().position(|a| a == "--set");
+
+    if !has_init && !has_status && set_pos.is_none() {
+        return Err("specify --init, --set <category>.<id> <status>, or --status".into());
+    }
+
+    if has_init {
+        let dir = get_flag(args, "--dir")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let roms = RomSet::discover(&dir).map_err(|e| e.to_string())?;
+        let seasons = roms.seasons.as_ref().ok_or("Seasons (AZ7E) ROM not found")?;
+        let ages = roms.ages.as_ref().ok_or("Ages (AZ8E) ROM not found")?;
+        let mut toml = coverage::generate_coverage_toml(seasons, ages).map_err(|e| e.to_string())?;
+        let out_path = PathBuf::from(
+            get_flag(args, "--out").unwrap_or_else(|| "docs/coverage.toml".to_string()),
+        );
+        if !has_force && out_path.exists() {
+            let existing_raw = fs::read_to_string(&out_path)
+                .map_err(|e| format!("read {}: {e}", out_path.display()))?;
+            let existing = coverage::parse_coverage_toml(&existing_raw)?;
+            let mut ledger = coverage::parse_coverage_toml(&toml)?;
+            ledger.merge_existing(&existing);
+            toml = ledger.to_toml();
+        }
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
+        fs::write(&out_path, &toml).map_err(|e| e.to_string())?;
+        println!("Wrote {}", out_path.display());
+        if has_status {
+            let ledger = coverage::parse_coverage_toml(&toml)?;
+            print!("{}", coverage::format_coverage_dashboard(&ledger));
+        }
+        return Ok(());
+    }
+
+    if let Some(pos) = set_pos {
+        let key = args
+            .get(pos + 1)
+            .ok_or("missing <category>.<id> after --set")?;
+        let status_str = args
+            .get(pos + 2)
+            .ok_or("missing <todo|implemented|trace-verified> after --set <category>.<id>")?;
+        let (category, id) = key
+            .split_once('.')
+            .ok_or_else(|| format!("invalid --set key {key:?}: expected <category>.<id>"))?;
+        let status = coverage::CoverageStatus::parse(status_str)?;
+        let notes = get_flag(args, "--notes");
+        let file_path = PathBuf::from(
+            get_flag(args, "--file").unwrap_or_else(|| "docs/coverage.toml".to_string()),
+        );
+        let raw = fs::read_to_string(&file_path)
+            .map_err(|e| format!("read {}: {e}", file_path.display()))?;
+        let mut ledger = coverage::parse_coverage_toml(&raw)?;
+        ledger.set_entry(category, id, status, notes.as_deref())?;
+        fs::write(&file_path, ledger.to_toml()).map_err(|e| e.to_string())?;
+        println!("Updated {category}.{id} -> {}", status.as_str());
+        if has_status {
+            print!("{}", coverage::format_coverage_dashboard(&ledger));
+        }
+        return Ok(());
+    }
+
+    let file_path = PathBuf::from(
+        get_flag(args, "--file").unwrap_or_else(|| "docs/coverage.toml".to_string()),
+    );
+    let raw = fs::read_to_string(&file_path)
+        .map_err(|e| format!("read {}: {e}", file_path.display()))?;
+    let ledger = coverage::parse_coverage_toml(&raw)?;
+    print!("{}", coverage::format_coverage_dashboard(&ledger));
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let Some(cmd) = args.get(1).map(String::as_str) else {
@@ -751,6 +834,7 @@ fn main() -> ExitCode {
         "font" => cmd_font(&args[2..]),
         "chests" => cmd_chests_and_signs(&args[2..]),
         "inventory-bg" => cmd_inventory_bg(&args[2..]),
+        "coverage" => cmd_coverage(&args[2..]),
         "-h" | "--help" | "help" => {
             print_usage();
             Ok(())

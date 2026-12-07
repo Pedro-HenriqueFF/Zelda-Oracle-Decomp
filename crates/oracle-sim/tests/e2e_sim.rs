@@ -452,7 +452,7 @@ fn moblins_fire_arrows_and_pig_moblin_charges_in_both_roms() {
             );
         }
 
-        // Pig/Sword Moblin (`0x0B`) transitions into charge state (`state == 2`) when spotting Link.
+        // Sword/Pig Moblin (`0x3D`) transitions into charge state (`state == 2`) when spotting Link.
         let mut sim = WorldSim::new();
         let mut link = LinkState::spawn_at(WorldPos::from_pixels(112, 64));
         let pig_id = sim.spawn_entity_with_data(
@@ -482,7 +482,7 @@ fn moblins_fire_arrows_and_pig_moblin_charges_in_both_roms() {
                 }
             }
         }
-        assert!(saw_charge, "{}: Pig Moblin 0x0B should enter charge state 2", rom.game_id());
+        assert!(saw_charge, "{}: Sword/Pig Moblin 0x3D should enter charge state 2", rom.game_id());
     }
 }
 
@@ -494,7 +494,7 @@ fn red_zol_splits_into_two_gels_and_green_zol_hops_in_both_roms() {
         let world = TestTileWorld::new(region);
         let room = RoomCoord::new(0, 0);
 
-        // Red Zol (`subid = 0`) splits into 2 Gels (`0x31`) after sword hit!
+        // Red Zol (`0x34`, `subid = 1`) splits into 2 Gels (`0x43`) after sword hit!
         let mut sim = WorldSim::new();
         let mut link = LinkState::spawn_at(WorldPos::from_pixels(52, 64));
         link.facing = Facing::Right;
@@ -504,7 +504,7 @@ fn red_zol_splits_into_two_gels_and_green_zol_hops_in_both_roms() {
                 kind: EntityKind::Enemy,
                 game: rom.game_id(),
                 rom_id: ENEMY_ZOL,
-                subid: 0,
+                subid: 1,
                 var03: 0,
                 home_room: room,
                 pos: WorldPos::from_pixels(64, 64),
@@ -538,11 +538,11 @@ fn red_zol_splits_into_two_gels_and_green_zol_hops_in_both_roms() {
             .count();
         assert_eq!(
             gel_count, 2,
-            "{}: Red Zol split must spawn exactly 2 Gels (0x31)",
+            "{}: Red Zol split must spawn exactly 2 Gels (0x43)",
             rom.game_id()
         );
 
-        // Green Zol (`subid = 1`) hops into the air (`z_subpx > 0`).
+        // Green Zol (`0x34`, `subid = 0`) hops into the air (`z_subpx > 0`).
         let mut sim2 = WorldSim::new();
         let mut link2 = LinkState::spawn_at(WorldPos::from_pixels(120, 64));
         let green_id = sim2.spawn_entity_with_data(
@@ -550,7 +550,7 @@ fn red_zol_splits_into_two_gels_and_green_zol_hops_in_both_roms() {
                 kind: EntityKind::Enemy,
                 game: rom.game_id(),
                 rom_id: ENEMY_ZOL,
-                subid: 1,
+                subid: 0,
                 var03: 0,
                 home_room: room,
                 pos: WorldPos::from_pixels(64, 64),
@@ -626,7 +626,7 @@ fn keese_flies_across_solid_walls_and_stalfos_dodges_sword_in_both_roms() {
             rom.game_id()
         );
 
-        // Verify Stalfos (`0x1B`) leaps into the air (`state == 1`, `z_subpx > 0`) when Link swings nearby.
+        // Verify Stalfos (`0x31`) leaps into the air (`state == 1`, `z_subpx > 0`) when Link swings nearby.
         let open_world = TestTileWorld::new(region);
         let mut sim_s = WorldSim::new();
         let mut link_s = LinkState::spawn_at(WorldPos::from_pixels(48, 64));
@@ -664,7 +664,7 @@ fn keese_flies_across_solid_walls_and_stalfos_dodges_sword_in_both_roms() {
         }
         assert!(
             saw_dodge_jump,
-            "{}: Stalfos 0x1B must dodge-jump when Link swings sword nearby",
+            "{}: Stalfos 0x31 must dodge-jump when Link swings sword nearby",
             rom.game_id()
         );
     }
@@ -1903,8 +1903,8 @@ fn f6_and_f7_enemy_spawns_avoid_solid_walls_and_cliffs_in_both_roms() {
                 }
             }
         }
-        // Spawn a `$F7` exact-position Leever (`0x1A`) overlapping the cliff wall at `(5, 3)`,
-        // plus two `$F6` random-position Leevers. None may end up inside a solid tile!
+        // Spawn a `$F7` exact-position Sand Crab (`0x1A`) overlapping the cliff wall at `(5, 3)`,
+        // plus two `$F6` random-position Sand Crabs. None may end up inside a solid tile!
         let provider = SingleListProvider {
             game: rom.game_id(),
             list: RoomObjectList {
@@ -2710,17 +2710,7 @@ fn track_c1_thrown_bomb_bounce_and_throw_anim_both_roms() {
         link.inventory.bombs = 5;
         link.inventory.assign_slot_a(oracle_sim::EquipmentItem::Bombs);
 
-        // Place bomb on A
-        let _ = sim.step_with_world(
-            &mut link,
-            PlayerInput { action_a: true, ..Default::default() },
-            region,
-            &world,
-            &data,
-        );
-        let _ = sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
-
-        // Lift bomb with A
+        // Pull out & auto-lift bomb on A (`07:5386`)
         let _ = sim.step_with_world(
             &mut link,
             PlayerInput { action_a: true, ..Default::default() },

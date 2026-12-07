@@ -3,6 +3,7 @@
 //! entities deterministically at 60 Hz, resolves Wooden Sword tile cutting & enemy/projectile
 //! combat, rolls authentic ROM item drops, and processes `SimEvent` commands.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use oracle_rom::objects::{ObjectPosition, RoomObjectList, RoomObjectSpawn};
@@ -21,6 +22,7 @@ use crate::entity::{
     BehaviorRegistry, DamageEvent, DamageSource, Entity, EntityId, EntityKind, EntitySpawnRequest,
     SimContext, SimEvent,
 };
+use crate::rng::OracleRng;
 use crate::script_vm::{
     resolve_shop_purchase, step_entity_script, PendingShopPurchase, ScriptHostContext, ScriptState,
 };
@@ -68,11 +70,39 @@ impl SlidingBlock {
     }
 }
 
+/// Single-room GBC parity mode (`160×128` overworld or `240×176` dungeon): disables widescreen
+/// multi-room streaming and clamps Link inside the active room so differential tests match GBC 1:1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParityMode {
+    pub room: RoomCoord,
+    pub room_width_px: i32,
+    pub room_height_px: i32,
+}
+
+impl ParityMode {
+    pub const fn gbc_overworld(room: RoomCoord) -> Self {
+        Self {
+            room,
+            room_width_px: 160,
+            room_height_px: 128,
+        }
+    }
+
+    pub const fn gbc_dungeon(room: RoomCoord) -> Self {
+        Self {
+            room,
+            room_width_px: 240,
+            room_height_px: 176,
+        }
+    }
+}
+
 /// Deterministic, multi-room entity & combat coordinator for a single active game world/region.
 pub struct WorldSim {
     pub tick: u64,
     next_entity_id: u32,
-    drop_rng: u64,
+    rng: Cell<OracleRng>,
+    pub parity_mode: Option<ParityMode>,
     active_rooms: HashSet<RoomCoord>,
     cut_tiles_this_swing: HashSet<(RoomCoord, u8, u8)>,
     sliding_blocks: Vec<SlidingBlock>,
@@ -83,7 +113,6 @@ pub struct WorldSim {
     pub script_input_locked: bool,
     pub script_text_active: bool,
     pub script_selected_option: u8,
-    script_rng: u64,
     /// World position of an active Scent Seed (`0x21`) attracting nearby enemies.
     pub scent_seed_pos: Option<WorldPos>,
     pub registry: BehaviorRegistry,
@@ -102,7 +131,8 @@ impl WorldSim {
         Self {
             tick: 0,
             next_entity_id: 1,
-            drop_rng: splitmix_seed(0x00A2_7E8E),
+            rng: Cell::new(OracleRng::boot_default()),
+            parity_mode: None,
             active_rooms: HashSet::new(),
             cut_tiles_this_swing: HashSet::new(),
             sliding_blocks: Vec::new(),
@@ -113,15 +143,49 @@ impl WorldSim {
             script_input_locked: false,
             script_text_active: false,
             script_selected_option: 0,
-            script_rng: splitmix_seed(0x5C81_B202),
             scent_seed_pos: None,
             registry,
         }
     }
 
+    /// Creates a `WorldSim` locked to single-room GBC `ParityMode` for differential verification.
+    pub fn new_parity(mode: ParityMode) -> Self {
+        let mut sim = Self::new();
+        sim.parity_mode = Some(mode);
+        sim
+    }
+
+    /// Enables or disables single-room GBC `ParityMode`.
+    pub fn set_parity_mode(&mut self, mode: Option<ParityMode>) {
+        self.parity_mode = mode;
+    }
+
+    /// Returns the current Bank `00` HRAM RNG (`$FF94/$FF95`) state.
+    pub fn rng_state(&self) -> OracleRng {
+        self.rng.get()
+    }
+
+    /// Sets the Bank `00` RNG state directly.
+    pub fn set_rng(&mut self, rng: OracleRng) {
+        self.rng.set(rng);
+    }
+
+    /// Sets the Bank `00` RNG state from captured GBC HRAM bytes `($FF94, $FF95)`.
+    pub fn set_rng_hram(&mut self, lo: u8, hi: u8) {
+        self.rng.set(OracleRng::from_hram(lo, hi));
+    }
+
+    /// Advances the Bank `00` RNG once and returns the new `$FF94` byte.
+    pub fn next_random_byte(&self) -> u8 {
+        let mut r = self.rng.get();
+        let out = r.next_byte();
+        self.rng.set(r);
+        out
+    }
+
     /// Sets the deterministic RNG seed used for item drop rolls (useful in headless tests).
     pub fn set_drop_rng_seed(&mut self, seed: u64) {
-        self.drop_rng = splitmix_seed(seed);
+        self.rng.set(OracleRng::from_seed_u64(seed));
     }
 
     /// Clears all streamed rooms and live entities (called when switching games, groups, or seasons).
@@ -292,7 +356,7 @@ impl WorldSim {
             global_flags,
             tmp_cfc0: &mut self.script_tmp_cfc0,
             input_locked: &mut self.script_input_locked,
-            rng_state: &mut self.script_rng,
+            rng_state: &self.rng,
         };
         for entity in &mut self.entities {
             if !entity.alive {
@@ -367,7 +431,14 @@ impl WorldSim {
         world: &impl TileWorld,
         data: &dyn SimDataProvider,
     ) {
-        let desired_set: HashSet<RoomCoord> = desired_rooms.iter().copied().collect();
+        let parity_rooms;
+        let effective_desired = if let Some(pm) = self.parity_mode {
+            parity_rooms = [pm.room];
+            &parity_rooms[..]
+        } else {
+            desired_rooms
+        };
+        let desired_set: HashSet<RoomCoord> = effective_desired.iter().copied().collect();
 
         // Despawn entities whose home room AND current room have both left the streaming window.
         let scripts = &mut self.scripts;
@@ -385,7 +456,7 @@ impl WorldSim {
         self.active_rooms.retain(|r| desired_set.contains(r));
 
         // Spawn objects for newly entered rooms in deterministic sorted order.
-        let mut newly_entered: Vec<RoomCoord> = desired_rooms
+        let mut newly_entered: Vec<RoomCoord> = effective_desired
             .iter()
             .copied()
             .filter(|r| !self.active_rooms.contains(r))
@@ -405,11 +476,10 @@ impl WorldSim {
             let origin_x = i32::from(room.col) * rw;
             let origin_y = i32::from(room.row) * rh;
 
-            // Deterministic room-seeded PRNG for `$F6` random-position enemies.
-            let mut rng = splitmix_seed(
-                (u64::from(room.to_room_index()) << 16)
-                    | (u64::from(room_state) << 8)
-                    | u64::from(list.group),
+            // Deterministic room-seeded Bank `00` RNG for `$F6` random-position enemies.
+            let mut rng = OracleRng::from_hram(
+                room.to_room_index() ^ list.group,
+                room_state.wrapping_add(0x0D),
             );
 
             for spawn in list.active_spawns(room_state, after_event) {
@@ -438,7 +508,7 @@ impl WorldSim {
         origin_x: i32,
         origin_y: i32,
         spawn: &RoomObjectSpawn,
-        rng: &mut u64,
+        rng: &mut OracleRng,
         link: &LinkState,
         world: &impl TileWorld,
         data: &dyn SimDataProvider,
@@ -573,6 +643,7 @@ impl WorldSim {
             link,
             world,
             data,
+            rng: &self.rng,
         };
         let behavior = self.registry.resolve(&entity);
         behavior.on_spawn(&mut entity, &ctx);
@@ -671,8 +742,34 @@ impl WorldSim {
             }
         }
 
+        // Plant Link on throw tick (`07:53A3`): update facing if directional input held, but suppress
+        // walking for this frame so Link stays planted while throwing.
+        if !self.script_input_locked && link.carrying.is_some() && (action_a_pressed || action_b_pressed) {
+            if step_input.left {
+                link.facing = Facing::Left;
+            } else if step_input.right {
+                link.facing = Facing::Right;
+            } else if step_input.up {
+                link.facing = Facing::Up;
+            } else if step_input.down {
+                link.facing = Facing::Down;
+            }
+            step_input.up = false;
+            step_input.down = false;
+            step_input.left = false;
+            step_input.right = false;
+        }
+
         // 1. Step Link physics & timers (with full tile/water/pit/ROM cliff-ledge awareness).
         link.step_with_sim_data(step_input, world, data);
+        if let Some(pm) = self.parity_mode {
+            let min_x = i32::from(pm.room.col) * pm.room_width_px + 5;
+            let max_x = i32::from(pm.room.col) * pm.room_width_px + pm.room_width_px - 5;
+            let min_y = i32::from(pm.room.row) * pm.room_height_px + 6;
+            let max_y = i32::from(pm.room.row) * pm.room_height_px + pm.room_height_px - 6;
+            link.pos.x_subpx = link.pos.x_subpx.clamp(min_x << 8, max_x << 8);
+            link.pos.y_subpx = link.pos.y_subpx.clamp(min_y << 8, max_y << 8);
+        }
         self.push_link_out_of_solid_npcs(link);
         if link.sword_timer == 0 {
             self.cut_tiles_this_swing.clear();
@@ -1028,8 +1125,8 @@ impl WorldSim {
 
                 // Roll authentic ROM tile drop (Heart / Rupee / Seeds).
                 if let Some(spec) = data.tile_drop_spec(rule.drop_category) {
-                    let r0 = (next_u32(&mut self.drop_rng) & 0x3F) as u8;
-                    let r1 = (next_u32(&mut self.drop_rng) & 0x1F) as u8;
+                    let r0 = self.next_random_byte() & 0x3F;
+                    let r1 = self.next_random_byte() & 0x1F;
                     if let Some(pickup_subid) = spec.resolve_roll(r0, r1) {
                         emitted.push(SimEvent::SpawnEntity(EntitySpawnRequest {
                             kind: EntityKind::Pickup,
@@ -1072,6 +1169,7 @@ impl WorldSim {
                 link,
                 world,
                 data,
+                rng: &self.rng,
             };
             for entity in &mut self.entities {
                 if !entity.alive {
@@ -1138,8 +1236,8 @@ impl WorldSim {
                     flags: Default::default(),
                 }));
                 if let Some(spec) = data.enemy_drop_spec(enemy_id) {
-                    let r0 = (next_u32(&mut self.drop_rng) & 0x3F) as u8;
-                    let r1 = (next_u32(&mut self.drop_rng) & 0x1F) as u8;
+                    let r0 = self.next_random_byte() & 0x3F;
+                    let r1 = self.next_random_byte() & 0x1F;
                     if let Some(pickup_subid) = spec.resolve_roll(r0, r1) {
                         emitted.push(SimEvent::SpawnEntity(EntitySpawnRequest {
                             kind: EntityKind::Pickup,
@@ -1308,6 +1406,7 @@ impl WorldSim {
 
         // Carrying state (Power Bracelet pot/bush/rock or lit Bomb).
         if let Some(mut carried) = link.carrying {
+            let throwing = action_a_pressed || action_b_pressed;
             if carried.is_bomb {
                 if carried.bomb_fuse_remaining <= 1 {
                     link.carrying = None;
@@ -1328,18 +1427,21 @@ impl WorldSim {
                     emitted.push(SimEvent::PlaySfx(0x6F));
                     return;
                 }
-                carried.bomb_fuse_remaining -= 1;
+                if !throwing {
+                    carried.bomb_fuse_remaining -= 1;
+                }
                 link.carrying = Some(carried);
             }
 
-            if action_a_pressed || action_b_pressed {
+            if throwing {
                 link.carrying = None;
                 link.lift_timer = 0;
                 link.throw_timer = 8; // Exact Bank 06 Anim 0x16 (`06:5CC8`: 8 ticks of 0xB0..0xB3)
                 let (vx, vy) = (dx * 384, dy * 384);
-                let spawn_pos =
-                    WorldPos::from_pixels(link.pos.pixel_x() + dx * 6, link.pos.pixel_y() + dy * 6);
                 if carried.is_bomb {
+                    // Exact `07:61A0` throw offset (`±1 px` along facing)
+                    let spawn_pos =
+                        WorldPos::from_pixels(link.pos.pixel_x() + dx, link.pos.pixel_y() + dy);
                     let id = self.spawn_item_entity(
                         EntityKind::Projectile,
                         active_game,
@@ -1357,8 +1459,16 @@ impl WorldSim {
                     if let Some(ent) = self.entities.iter_mut().find(|e| e.id == id) {
                         ent.vel_z = 240; // `07:6258` Row 0: `-0xFF10` subpx/t upward
                         ent.custom[0] = 1; // thrown
+                        ent.state = 2;
+                        ent.state2 = 3;
+                        ent.speed = 0x3C;
+                        ent.oam_flags = 0x0A;
+                        ent.oam_tile_base = 0x00;
+                        ent.counter1 = ent.timer.min(255) as u8;
                     }
                 } else {
+                    let spawn_pos =
+                        WorldPos::from_pixels(link.pos.pixel_x() + dx * 6, link.pos.pixel_y() + dy * 6);
                     let id = self.spawn_item_entity(
                         EntityKind::Projectile,
                         active_game,
@@ -1485,24 +1595,18 @@ impl WorldSim {
                         && e.rom_id == crate::entity::ITEM_ENT_BOMB
                 })
                 .count();
-            if active_bombs == 0 && link.inventory.consume_bomb() {
-                let bpos =
-                    WorldPos::from_pixels(link.pos.pixel_x() + dx * 8, link.pos.pixel_y() + dy * 8);
-                self.spawn_item_entity(
-                    EntityKind::Projectile,
-                    active_game,
-                    crate::entity::ITEM_ENT_BOMB,
-                    0,
-                    0,
-                    link.current_room(region),
-                    bpos,
-                    link.facing,
-                    0,
-                    0,
-                    0,
-                    u16::from(crate::BOMB_FUSE_TICKS),
-                );
-                link.item_use_timer = 8;
+            // Authentic GBC (`07:5386`): pressing Bombs pulls out & auto-lifts the bomb overhead.
+            if active_bombs == 0 && link.carrying.is_none() && link.inventory.consume_bomb() {
+                link.lift_timer = 9;
+                link.carrying = Some(crate::CarriedObject {
+                    tile_id: 0,
+                    replacement_tile_id: 0,
+                    drop_category: 0,
+                    particle_interaction_id: None,
+                    particle_subid: 0,
+                    is_bomb: true,
+                    bomb_fuse_remaining: crate::BOMB_FUSE_TICKS,
+                });
                 emitted.push(SimEvent::PlaySfx(0x52));
             }
         }
@@ -1627,6 +1731,18 @@ impl WorldSim {
         ent.vel_y = vel_y;
         ent.z_subpx = z_subpx;
         ent.timer = timer;
+        ent.counter1 = timer.min(255) as u8;
+        ent.angle = match facing {
+            Facing::Up => 0x00,
+            Facing::Right => 0x08,
+            Facing::Down => 0x10,
+            Facing::Left => 0x18,
+        };
+        if rom_id == crate::entity::ITEM_ENT_EXPLOSION {
+            ent.state = 2;
+            ent.oam_tile_base = 0x0C; // `07:543C` S / `07:559F` A
+            ent.oam_flags = 0x0A;
+        }
         self.entities.push(ent);
         id
     }
@@ -1665,18 +1781,30 @@ impl WorldSim {
                     let ent = &mut self.entities[idx];
                     ent.prev_pos = ent.pos;
                     if ent.custom[0] == 1 {
-                        let nx = ent.pos.x_subpx + ent.vel_x;
-                        let ny = ent.pos.y_subpx + ent.vel_y;
-                        let hit_wall = world.collision_at_world_px(nx >> 8, ny >> 8) != 0;
-                        if !hit_wall {
-                            ent.pos.x_subpx = nx;
-                            ent.pos.y_subpx = ny;
-                        } else {
-                            ent.vel_x = 0;
-                            ent.vel_y = 0;
+                        // Exact `07:53AD` -> `07:61A5` (`07:4C1B` wall probe + `applySpeed` BEFORE bounce)
+                        if ent.vel_x != 0 || ent.vel_y != 0 {
+                            let (pdx, pdy) = if ent.vel_y < 0 {
+                                (0, -3)
+                            } else if ent.vel_x > 0 {
+                                (3, 0)
+                            } else if ent.vel_y > 0 {
+                                (0, 7)
+                            } else {
+                                (-3, 0)
+                            };
+                            let probe_x = ent.pos.pixel_x() + pdx;
+                            let probe_y = ent.pos.pixel_y() + pdy;
+                            if world.collision_at_world_px(probe_x, probe_y) != 0 {
+                                ent.vel_x = 0;
+                                ent.vel_y = 0;
+                                ent.angle = 0xFF;
+                            } else {
+                                ent.pos.x_subpx += ent.vel_x;
+                                ent.pos.y_subpx += ent.vel_y;
+                            }
                         }
+                        // Exact `00:215D` + `00:232F` + `07:6270`: bounce BEFORE gravity
                         ent.z_subpx += ent.vel_z;
-                        ent.vel_z -= 28; // `07:6258` Row 0 gravity = 0x1C (28 subpx/t^2)
                         if ent.z_subpx <= 0 {
                             ent.z_subpx = 0;
                             emitted.push(SimEvent::PlaySfx(0x52)); // `07:6220`
@@ -1685,24 +1813,34 @@ impl WorldSim {
                                 ent.vel_z = 0;
                                 ent.vel_x = 0;
                                 ent.vel_y = 0;
+                                ent.speed = 0;
                                 ent.custom[0] = 0;
+                                ent.state = 1;
                             } else {
                                 ent.vel_z = rebound;
-                                ent.vel_x /= 2;
-                                ent.vel_y /= 2;
+                                ent.speed = bounce_reduce_speed(ent.speed);
+                                let sub = i32::from(ent.speed / 5) * 32;
+                                ent.vel_x = ent.vel_x.signum() * sub;
+                                ent.vel_y = ent.vel_y.signum() * sub;
                             }
+                        } else {
+                            ent.vel_z -= 28; // `07:6258` Row 0 gravity = 0x1C (28 subpx/t^2)
                         }
                     }
                     if ent.timer <= 1 {
                         ent.alive = false;
+                        ent.counter1 = 0;
                         new_explosions.push((ent.home_room, ent.pos));
                     } else {
                         ent.timer -= 1;
+                        ent.counter1 = ent.timer.min(255) as u8;
                     }
                 }
                 crate::entity::ITEM_ENT_EXPLOSION => {
                     let ent = &mut self.entities[idx];
                     ent.prev_pos = ent.pos;
+                    ent.oam_tile_base = 0x0C;
+                    ent.oam_flags = 0x0A;
                     if ent.subid == 0 {
                         ent.subid = 1;
                         let ex = ent.pos.pixel_x();
@@ -1739,8 +1877,10 @@ impl WorldSim {
                     }
                     if ent.timer <= 1 {
                         ent.alive = false;
+                        ent.counter1 = 0;
                     } else {
                         ent.timer -= 1;
+                        ent.counter1 = ent.timer.min(255) as u8;
                     }
                 }
                 crate::entity::ITEM_ENT_THROWN_TILE => {
@@ -1882,8 +2022,10 @@ impl WorldSim {
                     ent.prev_pos = ent.pos;
                     if ent.timer <= 1 {
                         ent.alive = false;
+                        ent.counter1 = 0;
                     } else {
                         ent.timer -= 1;
+                        ent.counter1 = ent.timer.min(255) as u8;
                     }
                 }
                 _ => {}
@@ -1905,7 +2047,7 @@ impl WorldSim {
         }
 
         for (room, pos, facing) in mystery_bonus {
-            match next_u32(&mut self.drop_rng) & 3 {
+            match self.next_random_byte() & 3 {
                 0 => {
                     let id = self.spawn_item_entity(
                         EntityKind::Projectile,
@@ -2029,8 +2171,8 @@ impl WorldSim {
                 }));
             }
             if let Some(spec) = data.tile_drop_spec(drop_cat) {
-                let r0 = (next_u32(&mut self.drop_rng) & 0x3F) as u8;
-                let r1 = (next_u32(&mut self.drop_rng) & 0x1F) as u8;
+                let r0 = self.next_random_byte() & 0x3F;
+                let r1 = self.next_random_byte() & 0x1F;
                 if let Some(pickup_subid) = spec.resolve_roll(r0, r1) {
                     emitted.push(SimEvent::SpawnEntity(EntitySpawnRequest {
                         kind: EntityKind::Pickup,
@@ -2096,21 +2238,6 @@ impl<W: CollisionWorld> TileWorld for CollisionOnlyWorld<'_, W> {
     }
 }
 
-/// Deterministic 64-bit SplitMix step (zero external RNG dependencies).
-#[inline]
-fn splitmix_seed(seed: u64) -> u64 {
-    seed ^ 0x9E37_79B9_7F4A_7C15
-}
-
-#[inline]
-fn next_u32(state: &mut u64) -> u32 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    ((z ^ (z >> 31)) >> 32) as u32
-}
-
 /// Returns the pixel offset `(dx, dy)` ahead of Link's center used to probe interactive tiles
 /// (chests `0xF1`, pushable blocks `0x18..=0x1D`, locked doors `0x70..=0x73`, keyblocks `0x1E`).
 #[inline]
@@ -2167,11 +2294,11 @@ const fn is_water_enemy(rom_id: u8) -> bool {
     matches!(rom_id, 0x08 | 0x2D | 0x35)
 }
 
-/// Flying / airborne enemy IDs that ignore ground collision on spawn (Keese `0x32`, Peahat `0x22`,
-/// Ghini `0x23`, Crow `0x27`, Wallmaster `0x39`).
+/// Flying / airborne enemy IDs that ignore ground collision on spawn (Keese `0x32`, Ghini `0x23`,
+/// Crow `0x27`, Wallmaster `0x39`). Note: `0x22` is Arrow Shrouded Stalfos (ground enemy).
 #[inline]
 const fn is_flying_enemy(rom_id: u8) -> bool {
-    matches!(rom_id, 0x22 | 0x23 | 0x27 | 0x32 | 0x39)
+    matches!(rom_id, 0x23 | 0x27 | 0x32 | 0x39)
 }
 
 /// Returns true if `tile_id` is an overworld/dungeon water tile (`0xFA..=0xFF`, e.g. `0xFD` deep water).
@@ -2269,7 +2396,7 @@ fn pick_random_spawn_tile(
     water_only: bool,
     ignore_collision: bool,
     used: &[(i32, i32)],
-    rng: &mut u64,
+    rng: &mut OracleRng,
     world: &impl TileWorld,
     data: &dyn SimDataProvider,
 ) -> Option<(i32, i32)> {
@@ -2281,8 +2408,8 @@ fn pick_random_spawn_tile(
     let span_y = (max_y - min_y + 1) as u32;
 
     for _ in 0..64 {
-        let tx = min_x + (next_u32(rng) % span_x) as i32;
-        let ty = min_y + (next_u32(rng) % span_y) as i32;
+        let tx = min_x + (u32::from(rng.next_byte()) % span_x) as i32;
+        let ty = min_y + (u32::from(rng.next_byte()) % span_y) as i32;
         if used.contains(&(tx, ty)) {
             continue;
         }
@@ -2307,4 +2434,23 @@ fn pick_random_spawn_tile(
         return Some((tx, ty));
     }
     None
+}
+
+/// Exact Bank `07` (`07:6270`) thrown-object bounce speed reduction table.
+#[inline]
+const fn bounce_reduce_speed(speed: u8) -> u8 {
+    match speed {
+        0x05 => 0x00,
+        0x0A | 0x0F => 0x05,
+        0x14 | 0x19 => 0x0A,
+        0x1E | 0x23 => 0x0F,
+        0x28 | 0x2D => 0x14,
+        0x32 | 0x37 => 0x19,
+        0x3C | 0x41 => 0x1E,
+        0x46 | 0x4B => 0x23,
+        0x50 | 0x55 => 0x28,
+        0x5A | 0x5F => 0x2D,
+        0x64 => 0x32,
+        other => other / 2,
+    }
 }

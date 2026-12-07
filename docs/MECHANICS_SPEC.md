@@ -2,6 +2,8 @@
 
 > **Purpose:** Exhaustive, incremental checklist of every original GBC mechanic in *Oracle of Seasons* (`AZ7E`) and *Oracle of Ages* (`AZ8E`), specifying exact original behavior so we can implement and verify every system bit-by-bit without approximations.
 >
+> **Authoritative Weighted Progress Tracker:** See `docs/coverage.toml` (`cargo run -p oracle-rom --bin oracle-inspect -- coverage --status`) for the machine-readable, ROM-generated parity ledger distinguishing `todo`, `implemented`, and `trace-verified` (PyBoy differential) status.
+>
 > Status Legend: `[x]` Implemented & real-ROM verified | `[~]` Partially implemented | `[ ]` Not yet implemented
 
 ---
@@ -34,13 +36,13 @@
 - [ ] **Sword Spin Attack & Charge:** Hold sword button -> charge sparkle -> 360° spin attack (2× damage) + Sword Beams at full hearts (L2 Noble / L3 Master Sword).
 - [x] **Wooden Shield (L1):** Passive (`06:5871`) & raised (`06:5889`) Bank `06` sprites for all 4 directions, front-hemisphere projectile deflection (`SFX 0x58`) & enemy bump.
 - [ ] **Iron Shield (L2) & Mirror Shield (L3):** Deflect stronger projectiles / reflect beams.
-- [x] **Bombs & Bombchus (Bombs Complete):** 150-tick fuse countdown, lift/throw, `±20` px blast radius breaking cracked walls/blocks (`0x0010`), hurting Link & enemies (`SFX 0x6F`). *(Bombchus remain for Track E.)*
+- [x] **Bombs & Bombchus (Bombs Complete):** Auto-lift (`07:5386`), `116`-tick fuse countdown (`79 + 1` steady/init + `36` flash, PyBoy tick-by-tick verified), throw (`07:61A0` `±1 px` offset) with `07:4C1B` wall probe + `07:6220`/`07:6270` ground bounce, `35`-tick explosion (`tile_base = 0x0C`, `oamFlags = 0x0A`), `±20` px blast radius breaking cracked walls/blocks (`0x0010`), hurting Link & enemies (`SFX 0x6F`). *(Bombchus remain for Track E.)*
 - [x] **Power Bracelet (L1) & Power Glove (L2):** Grab (`12` ticks, `0x0001`), lift (pots, bushes, rocks, bombs), walk while carrying (`1A:4040`/`4180`/`41C0`/`5140`), throw (`384` subpx/tick) & shatter with authentic Bank `3F` drops.
 - [x] **Seed Satchel (All 5 Seeds):**
   - Ember Seed (burn saplings `0x1000`, light torches `0x08 -> 0x09`, fire damage)
-  - Scent Seed (attract enemies for 240 ticks)
+  - Scent Seed (attract enemies for 300 ticks with 60-tick blink, `07:4E4A`)
   - Pegasus Seed (480-tick 1.5× speed boost + dust puffs)
-  - Gale Seed (45-tick whirlwind blowing away/damaging enemies)
+  - Gale Seed (50-tick whirlwind blowing away/damaging enemies, `07:4E4A`)
   - Mystery Seed (random roll among Ember/Scent/Pegasus/Gale)
 - [x] **Roc's Feather (L1):** Jump over 1–2 tile pits (`v0=$1E0`, gravity `$20`, 30-tick arc, airborne hazard immunity). *(Roc's Cape mid-air glide remains for Track E.)*
 - [ ] **Shovel:** Dig dirt/snow tiles (`0x04`/`0x3A`) for hearts/rupees/rings/secrets.
@@ -64,7 +66,7 @@
 ## 5. Enemies, Combat, Drops & Bosses
 - [x] **Bank `3F` Enemy Stats & Drop Tables:** Exact HP, contact damage, hitbox radii, 64-bit probability masks, 32-entry drop pools, `Part 0x01` pickups.
 - [x] **Enemy Death Poof (`Interaction 0x02`):** Authentic smoke puff (`INTERAC_KILLENEMYPUFF`), drop roll, pickup blink & despawn.
-- [x] **Vertical-Slice Overworld Enemies:** Octorok (`0x09`), Pig/Sword Moblin (`0x0B`), Arrow/Masked Moblin (`0x0C`/`0x20`), Red/Green Zol (`0x12`), Gel (`0x31`), Keese (`0x32`), Stalfos (`0x1B`).
+- [x] **Vertical-Slice Overworld Enemies:** Octorok (`0x09`), Sword/Pig Moblin (`0x3D`), Arrow/Masked Moblin (`0x0C`/`0x20`), Zol (`0x34`), Gel (`0x43`), Keese (`0x32`), Stalfos (`0x31`).
 - [ ] **Remaining Overworld & Dungeon Enemies (~55–65 species):** Darknut, Lynel, Like Like, Wallmaster, Rope, Spiny Beetle, Pols Voice, Wizzrobe, Peahat, Leever, Ghini, River Zora, Water Tektite, Blade Trap, Spark, Podobo, etc.
 - [x] **Authentic GBC Hit-Flash Palette Cycling:** Replaced red tint overlay with authentic GBC OBJ palette cycling (`05:4237` Link `OBJ[5]`, `00:2EB2` S / `00:2ED1` A Enemy `OBJ[5]`/`OBJ[2]`, 4-tick cadence).
 - [x] **Enemy Spawn Collision Validation:** Audited `$F7` exact-position (`11:5A37` S / `12:572D` A) & `$F6` random-position (`10:607B`/`10:608A`) enemy spawns and pre-loaded streamed chunks so ground monsters never spawn stuck inside walls or cliff tiles.
@@ -90,7 +92,7 @@
 
 ## 9. Known Simplifications & SM83 Bit-Exact Audit Backlog
 > Items below work and pass E2E tests today, but still use clean approximations that must be audited instruction-for-instruction against `AZ7E` and `AZ8E` before claiming 100% 1:1 parity:
-- [ ] **Bank `3F` Enemy ID-to-Species Audit (`oracle-sim/src/behaviors/mod.rs`):** Audit all enemy ID constants & behavior registrations against both ROMs (`0x0B` is Leever, `0x12` is Gibdo, `0x1B` is Hardhat Beetle, `0x31` is Stalfos — misnamed constants from early vertical slice) and port exact Bank `0C`/`0D` state timers & `wRandomSeed` RNG.
+- [x] **Bank `3F` Enemy ID-to-Species Audit (`oracle-sim/src/behaviors/mod.rs`):** Audited & corrected enemy IDs against both ROMs (`0x0B` = Leever, `0x12` = Gibdo, `0x1B` = Spiny Beetle, `0x31` = Stalfos, `0x34` = Zol `sub0=Green`/`sub1=Red`, `0x3D` = Sword/Pig Moblin, `0x43` = Gel) and ported Bank `00` `hRng1`/`hRng2` (`$FF94/$FF95`) RNG. *(Remaining: exact Bank `0C`/`0D` per-species state timers.)*
 - [x] **ROM Chest Contents Table (`chestData`):** Implemented disassembled per-room `chestData` (`15:4F6C` S / `16:5108` A) + `treasureObjectData` (`15:5129` S / `16:5332` A) in both ROMs, plus Link's 1-hand/2-hand item hold-up pose (`1A:4DA0`/`4DE0`) and real ROM item-get text banner (Session B1).
 - [x] **Interactive Tile Torch Parity:** Torch (`0x08 -> 0x09`) ignition switched from temporary sword-strike hook to authentic Ember Seeds (`0x20`). *(Push-slide Link lock & room puzzle scripts remain for Session C2.)*
-- [ ] **Link & Pickup Micro-Physics Audit:** Audit corner-nudging (`160` subpx), shield-walk speed (`3/4`), and Fairy (`Part 0x01, subid 0x00`) wandering flight curve instruction-for-instruction against Bank `05` (`05:5600..05:5A00`) and `Part 0x01` in both ROMs.
+- [~] **Link & Pickup Micro-Physics Audit:** Replaced hardcoded `160` subpx corner-nudge with exact Bank `05` (`05:5C88`/`05:5D00` S, `05:5D97`/`05:5E0F` A) 8-point wall probe + full-speed corner-nudge; shield-walk speed (`3/4`) and Fairy (`Part 0x01, subid 0x00`) wandering flight curve remain to be audited against Bank `05` / `Part 0x01` in both ROMs.

@@ -42,14 +42,10 @@ impl EntityBehavior for PickupBehavior {
 
             entity.custom[1] -= 1;
             if entity.custom[1] <= 0 {
-                let hash = entity
-                    .id
-                    .0
-                    .wrapping_mul(1103515245)
-                    .wrapping_add(u32::from(entity.timer) * 12345);
-                let turn = ((hash >> 16) % 3) as i32 - 1; // -1, 0, or +1 octant
+                let r = i32::from(ctx.next_random_byte());
+                let turn = (r % 3) - 1; // -1, 0, or +1 octant
                 entity.custom[0] = (entity.custom[0] + turn).rem_euclid(8);
-                entity.custom[1] = 24 + ((hash >> 8) % 28) as i32;
+                entity.custom[1] = 24 + (r % 28);
             }
             const DIRS: [(i32, i32); 8] = [
                 (0, -112),

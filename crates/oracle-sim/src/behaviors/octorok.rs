@@ -8,7 +8,7 @@
 use oracle_rom::objects::EnemySpawnFlags;
 
 use crate::behaviors::{
-    cardinal_toward_link, collides_solid, entity_rand_u32, facing_from_u32, facing_unit_vec,
+    cardinal_toward_link, collides_solid, facing_from_u32, facing_unit_vec, sim_rand_byte,
     step_knockback, try_move_ground, PART_OCTOROK_ROCK,
 };
 use crate::entity::{Entity, EntityBehavior, EntityKind, EntitySpawnRequest, SimContext, SimEvent};
@@ -22,8 +22,8 @@ const ROCK_LIFETIME_TICKS: u16 = 150;
 pub struct OctorokBehavior;
 
 impl EntityBehavior for OctorokBehavior {
-    fn on_spawn(&self, entity: &mut Entity, _ctx: &SimContext<'_>) {
-        let r = entity_rand_u32(entity);
+    fn on_spawn(&self, entity: &mut Entity, ctx: &SimContext<'_>) {
+        let r = u32::from(sim_rand_byte(ctx));
         entity.facing = facing_from_u32(r);
         entity.state = 0; // Walk
         entity.custom[0] = 36 + (r % 48) as i32; // Walk timer
@@ -50,7 +50,7 @@ impl EntityBehavior for OctorokBehavior {
                 entity.custom[0] -= 1;
 
                 if !moved || entity.custom[0] <= 0 {
-                    let r = entity_rand_u32(entity);
+                    let r = u32::from(sim_rand_byte(ctx));
                     if !moved {
                         // Bounce off obstacle immediately into a new direction.
                         entity.facing = facing_from_u32((entity.facing.index() as u32) + 1 + (r % 3));
@@ -106,7 +106,7 @@ impl EntityBehavior for OctorokBehavior {
                 entity.anim_frame = 0;
                 entity.custom[0] -= 1;
                 if entity.custom[0] <= 0 {
-                    let r = entity_rand_u32(entity);
+                    let r = u32::from(sim_rand_byte(ctx));
                     entity.facing = facing_from_u32(r);
                     entity.state = 0;
                     entity.custom[0] = 36 + (r % 54) as i32;

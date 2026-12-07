@@ -286,6 +286,30 @@ pub const fn is_quadrant_solid_for_link(collision_byte: u8, local_x: i32, local_
     }
 }
 
+/// Evaluates whether `(local_x, local_y)` is solid for Link's 8-point Bank `05` wall probe
+/// (`05:5D85` S / `05:5EA3` A -> `00:14BF`/`00:14D6` S, `00:14D1` A):
+/// identical to [`is_quadrant_solid`] for `< 0x10`, and uses `00:14D6` for `>= 0x10`
+/// (`[00, C3, 03, C0, 00, C3, C3, 00, 00, C3, 03, C0, C0, C1, FF, 00]`).
+#[inline]
+pub const fn is_wall_probe_solid_for_link(collision_byte: u8, local_x: i32, local_y: i32) -> bool {
+    if collision_byte < 0x10 {
+        is_quadrant_solid(collision_byte, local_x, local_y)
+    } else {
+        const WALL_PROBE_MASKS: [u8; 16] = [
+            0x00, 0xC3, 0x03, 0xC0, 0x00, 0xC3, 0xC3, 0x00, // 0x10..=0x17
+            0x00, 0xC3, 0x03, 0xC0, 0xC0, 0xC1, 0xFF, 0x00, // 0x18..=0x1F
+        ];
+        let idx = (collision_byte & 0x0F) as usize;
+        let mask = WALL_PROBE_MASKS[idx];
+        let strip = if idx < 8 {
+            ((local_x >> 1) & 7) as u8
+        } else {
+            ((local_y >> 1) & 7) as u8
+        };
+        ((mask >> strip) & 1) != 0
+    }
+}
+
 /// Tracks per-room Fog-of-War exploration state across both games and all groups,
 /// with smooth per-room reveal interpolation (`0.0 = shrouded`, `1.0 = fully revealed`).
 #[derive(Debug, Clone, Default)]

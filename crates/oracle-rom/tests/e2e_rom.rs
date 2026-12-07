@@ -202,17 +202,22 @@ fn t1_f1_01_octorok_stats_both_roms() {
 fn t1_f1_02_moblin_variants_stats_both_roms() {
     let (seasons, ages) = discover_both_roms();
     for rom in [&seasons, &ages] {
-        // 0x0B Moblin
-        let m_sub0 = lookup_enemy_stats(rom, 0x0B, 0).expect("moblin 0x0B subid 0");
+        // 0x0B Leever
+        let m_sub0 = lookup_enemy_stats(rom, 0x0B, 0).expect("leever 0x0B subid 0");
         assert_eq!(m_sub0.health, 3);
         assert_eq!(m_sub0.contact_damage_quarter_hearts, 4);
         assert_eq!(m_sub0.oam_tile_base, 0x0E);
         assert_eq!(m_sub0.oam_flags, 2);
 
-        let m_sub1 = lookup_enemy_stats(rom, 0x0B, 1).expect("moblin 0x0B subid 1");
+        let m_sub1 = lookup_enemy_stats(rom, 0x0B, 1).expect("leever 0x0B subid 1");
         assert_eq!(m_sub1.health, 4);
         assert_eq!(m_sub1.contact_damage_quarter_hearts, 4);
         assert_eq!(m_sub1.oam_flags, 1);
+
+        // 0x3D Sword/Pig Moblin
+        let sm_sub0 = lookup_enemy_stats(rom, 0x3D, 0).expect("sword moblin 0x3D subid 0");
+        assert_eq!(sm_sub0.health, 3);
+        assert_eq!(sm_sub0.contact_damage_quarter_hearts, 6);
 
         // 0x0C Arrow Moblin
         let am_sub0 = lookup_enemy_stats(rom, 0x0C, 0).expect("arrow moblin 0x0C subid 0");
@@ -235,36 +240,47 @@ fn t1_f1_02_moblin_variants_stats_both_roms() {
 }
 
 #[test]
-fn t1_f1_03_zol_and_gel_stats_both_roms() {
+fn t1_f1_03_gibdo_stalfos_zol_and_gel_stats_both_roms() {
     let (seasons, ages) = discover_both_roms();
     for rom in [&seasons, &ages] {
         let expected_gfx = match rom.game_id() {
             GameId::Seasons => 0x82,
             GameId::Ages => 0x9B,
         };
-        let zol = lookup_enemy_stats(rom, 0x12, 0).expect("zol 0x12");
-        assert_eq!(zol.gfx_id, expected_gfx);
-        assert_eq!(zol.stat_idx, 0x17);
-        assert_eq!(zol.collision_radius_y, 6);
-        assert_eq!(zol.collision_radius_x, 6);
-        assert_eq!(zol.contact_damage_quarter_hearts, 8);
-        assert_eq!(zol.health, 8);
+        // 0x12 Gibdo
+        let gibdo = lookup_enemy_stats(rom, 0x12, 0).expect("gibdo 0x12");
+        assert_eq!(gibdo.gfx_id, expected_gfx);
+        assert_eq!(gibdo.stat_idx, 0x17);
+        assert_eq!(gibdo.collision_radius_y, 6);
+        assert_eq!(gibdo.collision_radius_x, 6);
+        assert_eq!(gibdo.contact_damage_quarter_hearts, 8);
+        assert_eq!(gibdo.health, 8);
 
-        let gel0 = lookup_enemy_stats(rom, 0x31, 0).expect("gel 0x31 subid 0");
-        assert_eq!(gel0.gfx_id, expected_gfx);
-        assert_eq!(gel0.stat_idx, 0x0A);
-        assert_eq!(gel0.collision_radius_y, 6);
-        assert_eq!(gel0.collision_radius_x, 6);
-        assert_eq!(gel0.contact_damage_quarter_hearts, 4);
-        assert_eq!(gel0.health, 2);
+        // 0x31 Stalfos
+        let stalfos0 = lookup_enemy_stats(rom, 0x31, 0).expect("stalfos 0x31 subid 0");
+        assert_eq!(stalfos0.gfx_id, expected_gfx);
+        assert_eq!(stalfos0.stat_idx, 0x0A);
+        assert_eq!(stalfos0.collision_radius_y, 6);
+        assert_eq!(stalfos0.collision_radius_x, 6);
+        assert_eq!(stalfos0.contact_damage_quarter_hearts, 4);
+        assert_eq!(stalfos0.health, 2);
 
-        let gel1 = lookup_enemy_stats(rom, 0x31, 1).expect("gel 0x31 subid 1");
-        assert_eq!(gel1.stat_idx, 0x0C);
-        assert_eq!(gel1.health, 3);
+        let stalfos1 = lookup_enemy_stats(rom, 0x31, 1).expect("stalfos 0x31 subid 1");
+        assert_eq!(stalfos1.stat_idx, 0x0C);
+        assert_eq!(stalfos1.health, 3);
 
-        let gel2 = lookup_enemy_stats(rom, 0x31, 2).expect("gel 0x31 subid 2");
-        assert_eq!(gel2.stat_idx, 0x0E);
-        assert_eq!(gel2.health, 4);
+        let stalfos2 = lookup_enemy_stats(rom, 0x31, 2).expect("stalfos 0x31 subid 2");
+        assert_eq!(stalfos2.stat_idx, 0x0E);
+        assert_eq!(stalfos2.health, 4);
+
+        // 0x34 Zol (sub0 Green, sub1 Red) & 0x43 Gel
+        let zol_green = lookup_enemy_stats(rom, 0x34, 0).expect("zol 0x34 sub0");
+        assert_eq!(zol_green.health, 2);
+        let zol_red = lookup_enemy_stats(rom, 0x34, 1).expect("zol 0x34 sub1");
+        assert_eq!(zol_red.health, 3);
+        let gel = lookup_enemy_stats(rom, 0x43, 0).expect("gel 0x43");
+        assert_eq!(gel.health, 1);
+        assert_eq!(gel.contact_damage_quarter_hearts, 4);
     }
 }
 
@@ -289,21 +305,21 @@ fn t1_f1_04_keese_stats_both_roms() {
 }
 
 #[test]
-fn t1_f1_05_stalfos_stats_both_roms() {
+fn t1_f1_05_spiny_beetle_stats_both_roms() {
     let (seasons, ages) = discover_both_roms();
     for rom in [&seasons, &ages] {
         let expected_gfx = match rom.game_id() {
             GameId::Seasons => 0x79,
             GameId::Ages => 0x94,
         };
-        let stalfos = lookup_enemy_stats(rom, 0x1B, 0).expect("stalfos 0x1B");
-        assert_eq!(stalfos.gfx_id, expected_gfx);
-        assert!(stalfos.collision_type_bit7);
-        assert_eq!(stalfos.stat_idx, 0x0A);
-        assert_eq!(stalfos.collision_radius_y, 6);
-        assert_eq!(stalfos.collision_radius_x, 6);
-        assert_eq!(stalfos.contact_damage_quarter_hearts, 4);
-        assert_eq!(stalfos.health, 2);
+        let spiny = lookup_enemy_stats(rom, 0x1B, 0).expect("spiny beetle 0x1B");
+        assert_eq!(spiny.gfx_id, expected_gfx);
+        assert!(spiny.collision_type_bit7);
+        assert_eq!(spiny.stat_idx, 0x0A);
+        assert_eq!(spiny.collision_radius_y, 6);
+        assert_eq!(spiny.collision_radius_x, 6);
+        assert_eq!(spiny.contact_damage_quarter_hearts, 4);
+        assert_eq!(spiny.health, 2);
     }
 }
 

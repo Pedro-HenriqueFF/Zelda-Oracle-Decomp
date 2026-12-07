@@ -4,6 +4,7 @@
 
 pub mod chests;
 pub mod compress;
+pub mod coverage;
 pub mod drops;
 pub mod enemies;
 pub mod graphics;
@@ -257,10 +258,16 @@ mod integration_tests {
             assert_eq!(octo_blue.health, 3);
             assert_eq!(octo_blue.oam_flags, 1);
 
-            let moblin = enemies::lookup_enemy_stats(rom, 0x0B, 0).unwrap();
-            assert_eq!(moblin.health, 3);
-            assert_eq!(moblin.contact_damage_quarter_hearts, 4);
-            assert_eq!(moblin.oam_tile_base, 0x0E);
+            // 0x0B Leever
+            let leever = enemies::lookup_enemy_stats(rom, 0x0B, 0).unwrap();
+            assert_eq!(leever.health, 3);
+            assert_eq!(leever.contact_damage_quarter_hearts, 4);
+            assert_eq!(leever.oam_tile_base, 0x0E);
+
+            // 0x3D Sword/Pig Moblin
+            let sword_moblin = enemies::lookup_enemy_stats(rom, 0x3D, 0).unwrap();
+            assert_eq!(sword_moblin.health, 3);
+            assert_eq!(sword_moblin.contact_damage_quarter_hearts, 6);
 
             let arrow_moblin = enemies::lookup_enemy_stats(rom, 0x0C, 0).unwrap();
             assert_eq!(arrow_moblin.health, 3);
@@ -270,13 +277,15 @@ mod integration_tests {
             assert_eq!(masked_moblin.health, 2);
             assert_eq!(masked_moblin.contact_damage_quarter_hearts, 4);
 
-            let zol = enemies::lookup_enemy_stats(rom, 0x12, 0).unwrap();
-            assert_eq!(zol.health, 8);
-            assert_eq!(zol.contact_damage_quarter_hearts, 8);
+            // 0x12 Gibdo
+            let gibdo = enemies::lookup_enemy_stats(rom, 0x12, 0).unwrap();
+            assert_eq!(gibdo.health, 8);
+            assert_eq!(gibdo.contact_damage_quarter_hearts, 8);
 
-            let gel = enemies::lookup_enemy_stats(rom, 0x31, 0).unwrap();
-            assert_eq!(gel.health, 2);
-            assert_eq!(gel.contact_damage_quarter_hearts, 4);
+            // 0x31 Stalfos
+            let stalfos = enemies::lookup_enemy_stats(rom, 0x31, 0).unwrap();
+            assert_eq!(stalfos.health, 2);
+            assert_eq!(stalfos.contact_damage_quarter_hearts, 4);
 
             let keese = enemies::lookup_enemy_stats(rom, 0x32, 0).unwrap();
             assert_eq!(keese.collision_radius_y, 4);
@@ -284,9 +293,19 @@ mod integration_tests {
             assert_eq!(keese.health, 1);
             assert_eq!(keese.contact_damage_quarter_hearts, 4);
 
-            let stalfos = enemies::lookup_enemy_stats(rom, 0x1B, 0).unwrap();
-            assert_eq!(stalfos.health, 2);
-            assert_eq!(stalfos.contact_damage_quarter_hearts, 4);
+            // 0x1B Spiny Beetle
+            let spiny_beetle = enemies::lookup_enemy_stats(rom, 0x1B, 0).unwrap();
+            assert_eq!(spiny_beetle.health, 2);
+            assert_eq!(spiny_beetle.contact_damage_quarter_hearts, 4);
+
+            // 0x34 Zol (sub0 Green, sub1 Red) & 0x43 Gel
+            let zol_green = enemies::lookup_enemy_stats(rom, 0x34, 0).unwrap();
+            assert_eq!(zol_green.health, 2);
+            let zol_red = enemies::lookup_enemy_stats(rom, 0x34, 1).unwrap();
+            assert_eq!(zol_red.health, 3);
+            let gel = enemies::lookup_enemy_stats(rom, 0x43, 0).unwrap();
+            assert_eq!(gel.health, 1);
+            assert_eq!(gel.contact_damage_quarter_hearts, 4);
         }
     }
 
@@ -466,8 +485,8 @@ mod integration_tests {
                 }
             };
 
-            // Directional enemies (Octorok 0x09, Arrow Moblin 0x0C, Masked Moblin 0x20)
-            for enemy_id in [0x09u8, 0x0C, 0x20] {
+            // Directional enemies (Octorok 0x09, Arrow Moblin 0x0C, Masked Moblin 0x20, Sword Moblin 0x3D)
+            for enemy_id in [0x09u8, 0x0C, 0x20, 0x3D] {
                 for &facing in &facings {
                     let seq = metasprites::load_object_sprite_sequence(
                         rom,
@@ -482,13 +501,15 @@ mod integration_tests {
                 }
             }
 
-            // Non-directional vertical-slice enemies (Moblin 0x0B, Zol 0x12, Gel 0x31, Keese 0x32, Stalfos 0x1B)
+            // Non-directional enemies (Leever 0x0B, Gibdo 0x12, Spiny Beetle 0x1B, Stalfos 0x31, Keese 0x32, Zol 0x34, Gel 0x43)
             for (enemy_id, states) in [
                 (0x0Bu8, &[0u8, 1, 2][..]),
                 (0x12, &[0][..]),
+                (0x1B, &[0][..]),
                 (0x31, &[0, 1][..]),
                 (0x32, &[0, 1][..]),
-                (0x1B, &[0][..]),
+                (0x34, &[0][..]),
+                (0x43, &[0][..]),
             ] {
                 for &state in states {
                     let seq = metasprites::load_object_sprite_sequence(
@@ -504,8 +525,8 @@ mod integration_tests {
                 }
             }
 
-            // Gel (0x31) only has 2 animation pointers (0, 1); state=2 must clamp to state=1 and NOT bleed into Keese (0x32)
-            let gel_s1 = metasprites::load_object_sprite_sequence(
+            // Stalfos (0x31) only has 2 animation pointers (0, 1); state=2 must clamp to state=1 and NOT bleed into Keese (0x32)
+            let stalfos_s1 = metasprites::load_object_sprite_sequence(
                 rom,
                 objects::ObjectKind::Enemy,
                 0x31,
@@ -514,7 +535,7 @@ mod integration_tests {
                 sprites::Facing::Down,
             )
             .unwrap();
-            let gel_s2 = metasprites::load_object_sprite_sequence(
+            let stalfos_s2 = metasprites::load_object_sprite_sequence(
                 rom,
                 objects::ObjectKind::Enemy,
                 0x31,
@@ -532,8 +553,8 @@ mod integration_tests {
                 sprites::Facing::Down,
             )
             .unwrap();
-            assert_eq!(gel_s2, gel_s1);
-            assert_ne!(gel_s2, keese_s0);
+            assert_eq!(stalfos_s2, stalfos_s1);
+            assert_ne!(stalfos_s2, keese_s0);
 
             // Pickups (Part 0x01: Fairy, Heart, Green/Blue Rupee, Bombs, Seeds)
             for subid in 0x00..=0x09u8 {

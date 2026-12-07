@@ -621,16 +621,19 @@ fn read_animation_oam_indices(rom: &OracleRom, start: BankAddr) -> Result<Vec<u8
 
 fn enemy_anim_index(enemy_id: u8, state: u8, facing: Facing) -> u8 {
     match enemy_id {
-        // Directional 4-facing enemies (Octorok, Boomerang/Arrow/Masked Moblins)
-        0x09 | 0x0A | 0x0C | 0x20 | 0x21 | 0x22 => facing.index() as u8,
+        // Directional 4-facing enemies (Octorok, Boomerang/Arrow/Masked/Sword Moblins, Darknuts, Shrouded Stalfos)
+        0x09 | 0x0A | 0x0C | 0x20 | 0x21 | 0x22 | 0x3D | 0x48 | 0x49 | 0x4A => facing.index() as u8,
         // Leever (`0x0B`): `anim 1` is continuous spinning/moving (`anim 0` = emerge, `anim 2` = burrow).
         0x0B => 1,
-        // Gel/Stalfos (`0x31`): 2-frame move (`anim 0`/`1`).
-        0x31 => state.min(1),
-        // Keese (0x32): 0=rest, 1=fly; Red Zol (0x12): 0=wobble, 1=split shake (`state == 0x0A`)
-        0x32 => u8::from(state > 0),
+        // Gibdo (`0x12`): 0=walk, 1=burn shake (`state == 0x0A`)
         0x12 => u8::from(state == 0x0A),
-        // Non-directional single/primary anim (Stalfos 0x1B, etc.)
+        // Stalfos (`0x31`): 2-frame move (`anim 0`/`1`).
+        0x31 => state.min(1),
+        // Keese (`0x32`): 0=rest, 1=fly
+        0x32 => u8::from(state > 0),
+        // Zol (`0x34`): 0=idle/hop, 1=split shake (`state == 0x0A` / `0x0C`)
+        0x34 => u8::from(state == 0x0A || state == 0x0C),
+        // Gel (`0x43`) & non-directional single/primary anim (Spiny Beetle `0x1B`, etc.)
         _ => 0,
     }
 }

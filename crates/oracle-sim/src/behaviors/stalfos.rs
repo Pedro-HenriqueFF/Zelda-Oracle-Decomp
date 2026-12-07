@@ -1,12 +1,12 @@
-//! Stalfos (`0x1B`, Bank `0C:57C9`) skeleton warrior behavior.
+//! Stalfos (`0x31`, Bank `0D:45E4` S / `0E:45C5` A) skeleton warrior behavior.
 //!
-//! SM83 verified details (`0C:57DB..582A`):
+//! SM83 verified details (`0D:465D..4718` S):
 //! - Patrols in 4 cardinal directions (`~96` subpx/tick).
 //! - When Link begins a sword swing nearby, leaps backward/away in a jump arc (`z_subpx`,
 //!   `vel_z = 384`, gravity `32`) to dodge the blade!
 
 use crate::behaviors::{
-    entity_rand_u32, facing_from_u32, facing_unit_vec, step_knockback, try_move_ground,
+    facing_from_u32, facing_unit_vec, sim_rand_byte, step_knockback, try_move_ground,
 };
 use crate::entity::{Entity, EntityBehavior, SimContext, SimEvent};
 
@@ -18,8 +18,8 @@ const STALFOS_GRAVITY: i32 = 32;
 pub struct StalfosBehavior;
 
 impl EntityBehavior for StalfosBehavior {
-    fn on_spawn(&self, entity: &mut Entity, _ctx: &SimContext<'_>) {
-        let r = entity_rand_u32(entity);
+    fn on_spawn(&self, entity: &mut Entity, ctx: &SimContext<'_>) {
+        let r = u32::from(sim_rand_byte(ctx));
         entity.facing = facing_from_u32(r);
         entity.state = 0; // Patrol
         entity.custom[0] = 32 + (r % 44) as i32;
@@ -74,7 +74,7 @@ impl EntityBehavior for StalfosBehavior {
                 entity.custom[0] -= 1;
 
                 if !moved || entity.custom[0] <= 0 {
-                    let r = entity_rand_u32(entity);
+                    let r = u32::from(sim_rand_byte(ctx));
                     entity.facing = facing_from_u32((entity.facing.index() as u32) + 1 + (r % 3));
                     entity.custom[0] = 32 + (r % 48) as i32;
                 }
@@ -91,7 +91,7 @@ impl EntityBehavior for StalfosBehavior {
                     entity.vel_x = 0;
                     entity.vel_y = 0;
                     entity.state = 0;
-                    let r = entity_rand_u32(entity);
+                    let r = u32::from(sim_rand_byte(ctx));
                     entity.facing = facing_from_u32(r);
                     entity.custom[0] = 28 + (r % 36) as i32;
                 }

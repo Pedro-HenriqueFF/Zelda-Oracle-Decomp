@@ -1,12 +1,12 @@
-//! Moblin family behaviors verified from Bank `0C:47AB` (Pig/Sword Moblin `0x0B`) and
-//! `0C:498A` (shared by Arrow Moblin `0x0C` and Masked Moblin `0x20`), plus Moblin Arrow
-//! projectile (`Part 0x1A`).
+//! Moblin family behaviors verified from Bank `0D:5586` S / `0E:5560` A (Sword/Pig Moblin `0x3D`)
+//! and `0C:498A` S / `0D:496B` A (shared by Arrow Moblin `0x0C` and Masked Moblin `0x20`), plus
+//! Moblin Arrow projectile (`Part 0x1A`).
 
 use oracle_rom::objects::EnemySpawnFlags;
 use oracle_rom::sprites::Facing;
 
 use crate::behaviors::{
-    collides_solid, entity_rand_u32, facing_from_u32, facing_unit_vec, step_knockback,
+    collides_solid, facing_from_u32, facing_unit_vec, sim_rand_byte, step_knockback,
     try_move_ground, ENEMY_MASKED_MOBLIN, PART_MOBLIN_ARROW,
 };
 use crate::entity::{Entity, EntityBehavior, EntityKind, EntitySpawnRequest, SimContext, SimEvent};
@@ -36,8 +36,8 @@ fn aligned_facing_toward_link(entity: &Entity, ctx: &SimContext<'_>, max_dist: i
 pub struct ArrowMoblinBehavior;
 
 impl EntityBehavior for ArrowMoblinBehavior {
-    fn on_spawn(&self, entity: &mut Entity, _ctx: &SimContext<'_>) {
-        let r = entity_rand_u32(entity);
+    fn on_spawn(&self, entity: &mut Entity, ctx: &SimContext<'_>) {
+        let r = u32::from(sim_rand_byte(ctx));
         entity.facing = facing_from_u32(r);
         entity.state = 0;
         entity.custom[0] = 40 + (r % 56) as i32;
@@ -77,7 +77,7 @@ impl EntityBehavior for ArrowMoblinBehavior {
                 }
 
                 if !moved || entity.custom[0] <= 0 {
-                    let r = entity_rand_u32(entity);
+                    let r = u32::from(sim_rand_byte(ctx));
                     if !moved {
                         entity.facing = facing_from_u32((entity.facing.index() as u32) + 1 + (r % 3));
                         entity.custom[0] = 36 + (r % 48) as i32;
@@ -121,7 +121,7 @@ impl EntityBehavior for ArrowMoblinBehavior {
                 entity.anim_frame = 0;
                 entity.custom[0] -= 1;
                 if entity.custom[0] <= 0 {
-                    let r = entity_rand_u32(entity);
+                    let r = u32::from(sim_rand_byte(ctx));
                     entity.facing = facing_from_u32(r);
                     entity.state = 0;
                     entity.custom[0] = 40 + (r % 56) as i32;
@@ -131,13 +131,13 @@ impl EntityBehavior for ArrowMoblinBehavior {
     }
 }
 
-/// Pig / Sword Moblin (`0x0B`): patrols (`state = 0`), spots Link (`state = 1`), and charges
+/// Sword / Pig Moblin (`0x3D`): patrols (`state = 0`), spots Link (`state = 1`), and charges
 /// (`state = 2`) at `SPEED_28`.
 pub struct PigMoblinBehavior;
 
 impl EntityBehavior for PigMoblinBehavior {
-    fn on_spawn(&self, entity: &mut Entity, _ctx: &SimContext<'_>) {
-        let r = entity_rand_u32(entity);
+    fn on_spawn(&self, entity: &mut Entity, ctx: &SimContext<'_>) {
+        let r = u32::from(sim_rand_byte(ctx));
         entity.facing = facing_from_u32(r);
         entity.state = 0;
         entity.custom[0] = 36 + (r % 48) as i32;
@@ -165,7 +165,7 @@ impl EntityBehavior for PigMoblinBehavior {
                 }
 
                 if !moved || entity.custom[0] <= 0 {
-                    let r = entity_rand_u32(entity);
+                    let r = u32::from(sim_rand_byte(ctx));
                     entity.facing = facing_from_u32((entity.facing.index() as u32) + 1 + (r % 3));
                     entity.custom[0] = 36 + (r % 48) as i32;
                 }
@@ -191,7 +191,7 @@ impl EntityBehavior for PigMoblinBehavior {
                 );
                 entity.custom[0] -= 1;
                 if !moved || entity.custom[0] <= 0 {
-                    let r = entity_rand_u32(entity);
+                    let r = u32::from(sim_rand_byte(ctx));
                     entity.facing = facing_from_u32(r);
                     entity.state = 0;
                     entity.custom[0] = 36 + (r % 44) as i32;

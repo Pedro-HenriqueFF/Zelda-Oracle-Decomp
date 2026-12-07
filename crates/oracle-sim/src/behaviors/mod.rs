@@ -13,15 +13,18 @@ use oracle_world::is_quadrant_solid;
 
 use crate::entity::{BehaviorRegistry, Entity, EntityKind, SimContext};
 
-// Canonical ROM IDs verified in Milestone M1 (`oracle-rom/src/metasprites.rs`).
+// Canonical ROM IDs verified against Bank 3F (`enemyData`/`enemyStatTable`) and Bank 0C/0D/0E
+// in both Oracle of Seasons (`AZ7E`) and Oracle of Ages (`AZ8E`).
+// Note: `0x0B` = Leever, `0x12` = Gibdo, `0x1B` = Spiny Beetle, `0x1E` = Hardhat Beetle.
 pub const ENEMY_OCTOROK: u8 = 0x09;
-pub const ENEMY_PIG_MOBLIN: u8 = 0x0B;
 pub const ENEMY_ARROW_MOBLIN: u8 = 0x0C;
-pub const ENEMY_ZOL: u8 = 0x12;
-pub const ENEMY_STALFOS: u8 = 0x1B;
 pub const ENEMY_MASKED_MOBLIN: u8 = 0x20;
-pub const ENEMY_GEL: u8 = 0x31;
+pub const ENEMY_STALFOS: u8 = 0x31;
 pub const ENEMY_KEESE: u8 = 0x32;
+pub const ENEMY_ZOL: u8 = 0x34;
+pub const ENEMY_PIG_MOBLIN: u8 = 0x3D; // Sword/Pig Moblin (0D:5586 S / 0E:5560 A)
+pub const ENEMY_SWORD_MOBLIN: u8 = 0x3D;
+pub const ENEMY_GEL: u8 = 0x43;
 
 pub const PART_PICKUP: u8 = 0x01;
 pub const PART_OCTOROK_ROCK: u8 = 0x18;
@@ -78,21 +81,10 @@ pub fn register_core_behaviors(registry: &mut BehaviorRegistry) {
     );
 }
 
-/// Deterministic per-entity PRNG step stored inside `entity.custom[3]` (zero external deps).
-pub fn entity_rand_u32(entity: &mut Entity) -> u32 {
-    let mut s = (entity.custom[3] as u32)
-        .wrapping_add(0x9E37_79B9)
-        ^ (entity.id.0.wrapping_mul(0x85EB_CA6B));
-    if s == 0 {
-        s = 0xA5A5_1235 ^ entity.id.0;
-    }
-    s ^= s >> 16;
-    s = s.wrapping_mul(0x7FEB_352D);
-    s ^= s >> 15;
-    s = s.wrapping_mul(0x846C_A68B);
-    s ^= s >> 16;
-    entity.custom[3] = s as i32;
-    s
+/// Advances the shared Bank `00` SM83 RNG (`$FF94/$FF95`) via `SimContext`.
+#[inline]
+pub fn sim_rand_byte(ctx: &SimContext<'_>) -> u8 {
+    ctx.next_random_byte()
 }
 
 /// Converts a 2-bit index (`0..=3`) into `Facing`.

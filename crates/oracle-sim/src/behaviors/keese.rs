@@ -6,7 +6,7 @@
 //!   (`120` subpx/tick), 32-direction curved flight for `192..=255` ticks (`0xC0 + (rng & 0x3F)`),
 //!   ignoring ground tile collisions!
 
-use crate::behaviors::{entity_rand_u32, step_knockback};
+use crate::behaviors::{sim_rand_byte, step_knockback};
 use crate::entity::{Entity, EntityBehavior, SimContext, SimEvent};
 
 /// 16-direction fixed-point unit vectors scaled by 128 (`128 == 1.0`).
@@ -34,8 +34,8 @@ const KEESE_FLY_SPEED: i32 = 120; // SPEED_1E
 pub struct KeeseBehavior;
 
 impl EntityBehavior for KeeseBehavior {
-    fn on_spawn(&self, entity: &mut Entity, _ctx: &SimContext<'_>) {
-        let r = entity_rand_u32(entity);
+    fn on_spawn(&self, entity: &mut Entity, ctx: &SimContext<'_>) {
+        let r = u32::from(sim_rand_byte(ctx));
         entity.state = 0; // Perched
         entity.custom[0] = 36 + (r % 54) as i32; // Rest timer
         entity.custom[1] = (r & 15) as i32; // Flight angle 0..15
@@ -56,7 +56,7 @@ impl EntityBehavior for KeeseBehavior {
                 let dx = (ctx.link.pos.pixel_x() - entity.pos.pixel_x()).abs();
                 let dy = (ctx.link.pos.pixel_y() - entity.pos.pixel_y()).abs();
                 if entity.custom[0] <= 0 || (dx <= 56 && dy <= 56 && entity.timer > 15) {
-                    let r = entity_rand_u32(entity);
+                    let r = u32::from(sim_rand_byte(ctx));
                     entity.state = 1;
                     entity.custom[0] = 192 + (r & 0x3F) as i32; // Authentic 0xC0 + (rand & 0x3F)
                     entity.custom[1] = (r & 15) as i32;
@@ -70,7 +70,7 @@ impl EntityBehavior for KeeseBehavior {
 
                 // Curve flight angle every 14 ticks.
                 if entity.timer.is_multiple_of(14) {
-                    let r = entity_rand_u32(entity);
+                    let r = u32::from(sim_rand_byte(ctx));
                     if (r & 3) == 0 {
                         entity.custom[2] = -entity.custom[2];
                     }
@@ -104,7 +104,7 @@ impl EntityBehavior for KeeseBehavior {
                 }
 
                 if entity.custom[0] <= 0 {
-                    let r = entity_rand_u32(entity);
+                    let r = u32::from(sim_rand_byte(ctx));
                     entity.state = 0;
                     entity.custom[0] = 45 + (r % 60) as i32;
                 }

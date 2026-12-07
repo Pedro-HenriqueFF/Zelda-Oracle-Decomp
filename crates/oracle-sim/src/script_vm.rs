@@ -4,6 +4,8 @@
 //! Zero GPU/windowing dependencies — can be driven deterministically at 60 Hz against both
 //! real `.gbc` ROM scripts (via `RomSimProvider`) and in-memory bytecode unit tests.
 
+use std::cell::Cell;
+
 use oracle_rom::objects::EnemySpawnFlags;
 use oracle_rom::scripts::{
     standard_talk_loop_addr, NpcScriptBinding, ScriptInstruction, ShopItemEntry,
@@ -14,6 +16,7 @@ use oracle_world::{GlobalFlags, RoomCoord, RoomFlagsStore, WorldRegion};
 
 use crate::behaviors::INTERACTION_KILL_ENEMY_PUFF;
 use crate::entity::{Entity, EntityKind, EntitySpawnRequest, SimEvent};
+use crate::rng::OracleRng;
 use crate::tile_world::SimDataProvider;
 use crate::WorldPos;
 
@@ -113,7 +116,7 @@ pub struct ScriptHostContext<'a> {
     pub global_flags: &'a mut GlobalFlags,
     pub tmp_cfc0: &'a mut u8,
     pub input_locked: &'a mut bool,
-    pub rng_state: &'a mut u64,
+    pub rng_state: &'a Cell<OracleRng>,
 }
 
 /// Pending shop purchase prompt state (`Interaction 0x47` + `0x46` shopkeeper flow).
@@ -242,6 +245,7 @@ pub fn step_entity_script(
                 } else {
                     entity.substate = val;
                 }
+                entity.state2 = entity.substate;
             }
             ScriptInstruction::LoadScript { bank, addr } => {
                 script.bank = bank;
@@ -302,6 +306,7 @@ pub fn step_entity_script(
             }
             ScriptInstruction::SetAngle(angle) => {
                 script.angle = angle;
+                entity.angle = angle;
                 entity.facing = ScriptState::angle_to_facing(angle);
             }
             ScriptInstruction::TurnToFaceLink => {
@@ -329,6 +334,7 @@ pub fn step_entity_script(
             }
             ScriptInstruction::SetSpeed(spd) => {
                 script.speed = spd;
+                entity.speed = spd;
             }
             ScriptInstruction::MoveWait(ticks) => {
                 if script.move_ticks > 0 {
@@ -353,11 +359,9 @@ pub fn step_entity_script(
                 continue_loop = true;
             }
             ScriptInstruction::GetRandomBits { offset, mask } => {
-                *host.rng_state = host
-                    .rng_state
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                let val = ((*host.rng_state >> 32) as u8) & mask;
+                let mut r = host.rng_state.get();
+                let val = r.next_byte() & mask;
+                host.rng_state.set(r);
                 if let Some(slot) = script.obj_bytes.get_mut(usize::from(offset)) {
                     *slot = val;
                 }
@@ -528,11 +532,10 @@ pub fn step_entity_script(
                 continue_loop = true;
             }
             ScriptInstruction::JumpRandom(a, b) => {
-                *host.rng_state = host
-                    .rng_state
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                script.pc = if (*host.rng_state & 1) == 0 { a } else { b };
+                let mut r = host.rng_state.get();
+                let byte = r.next_byte();
+                host.rng_state.set(r);
+                script.pc = if (byte & 1) == 0 { a } else { b };
                 advance_pc = false;
                 continue_loop = true;
             }
@@ -831,7 +834,7 @@ mod tests {
         let mut global_flags = GlobalFlags::new();
         let mut tmp_cfc0 = 0u8;
         let mut input_locked = false;
-        let mut rng = 1u64;
+        let rng = Cell::new(OracleRng::boot_default());
         let mut all_events = Vec::new();
 
         for _ in 0..20 {
@@ -850,7 +853,7 @@ mod tests {
                 global_flags: &mut global_flags,
                 tmp_cfc0: &mut tmp_cfc0,
                 input_locked: &mut input_locked,
-                rng_state: &mut rng,
+                rng_state: &rng,
             };
             step_entity_script(&mut entity, &mut script, &mut host, &provider, &mut all_events);
         }

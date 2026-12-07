@@ -4,6 +4,7 @@
 //! Designed so Phase 3B+ enemy AI, NPC interactions, dungeon parts, pickups, and projectiles can
 //! each live in isolated modules and register cleanly against `(Option<GameId>, EntityKind, u8)`.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use oracle_rom::enemies::EnemyStatEntry;
@@ -12,6 +13,7 @@ use oracle_rom::sprites::Facing;
 use oracle_rom::GameId;
 use oracle_world::{RoomCoord, WorldRegion};
 
+use crate::rng::OracleRng;
 use crate::tile_world::SimDataProvider;
 use crate::{CollisionWorld, LinkState, WorldPos};
 
@@ -210,6 +212,20 @@ pub struct Entity {
     pub knockback_timer: u8,
     pub state: u8,
     pub substate: u8,
+    /// GBC `$Dx05` (`state2`): secondary state machine index.
+    pub state2: u8,
+    /// GBC `$Dx06` (`counter1`): primary frame countdown timer.
+    pub counter1: u8,
+    /// GBC `$Dx07` (`counter2`): secondary frame countdown timer.
+    pub counter2: u8,
+    /// GBC `$Dx09` (`angle`): 32-direction movement angle (`0x00..=0x1F`, or `0xFF` stationary).
+    pub angle: u8,
+    /// GBC `$Dx10` (`speed`): Bank `03` speed units (e.g. `$28` = `1.0 px/tick`).
+    pub speed: u8,
+    /// GBC `$Dx1C` (`oamFlags`): active OAM palette/attributes.
+    pub oam_flags: u8,
+    /// GBC `$Dx1D` (`oamTileIndexBase`): base VRAM tile index added to OAM pieces.
+    pub oam_tile_base: u8,
     pub timer: u16,
     pub anim_frame: u8,
     pub hitbox: Hitbox,
@@ -258,6 +274,13 @@ impl Entity {
             knockback_timer: 0,
             state: 0,
             substate: 0,
+            state2: 0,
+            counter1: 0,
+            counter2: 0,
+            angle: 0xFF,
+            speed: 0,
+            oam_flags: 0,
+            oam_tile_base: 0,
             timer: 0,
             anim_frame: 0,
             hitbox: default_hitbox,
@@ -297,6 +320,8 @@ impl Entity {
         };
         let rx = i32::from(stats.collision_radius_x).max(3);
         let ry = i32::from(stats.collision_radius_y).max(3);
+        self.oam_flags = stats.oam_flags;
+        self.oam_tile_base = stats.oam_tile_base;
         self.hitbox = if stats.gfx_id == 0 {
             Hitbox::ZERO
         } else {
@@ -347,6 +372,18 @@ pub struct SimContext<'a> {
     pub link: &'a LinkState,
     pub world: &'a dyn CollisionWorld,
     pub data: &'a dyn SimDataProvider,
+    pub rng: &'a Cell<OracleRng>,
+}
+
+impl SimContext<'_> {
+    /// Advances the shared Bank `00` SM83 RNG (`$FF94/$FF95`) and returns the next random byte.
+    #[inline]
+    pub fn next_random_byte(&self) -> u8 {
+        let mut r = self.rng.get();
+        let out = r.next_byte();
+        self.rng.set(r);
+        out
+    }
 }
 
 /// Behavior hook implemented by individual enemy AI, NPCs, parts, pickups, and projectiles.

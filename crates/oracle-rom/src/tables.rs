@@ -128,6 +128,19 @@ pub struct RomTableSpec {
     pub item_anim_table: BankAddr,
     /// Bank 07 `itemOamDataTable` (`07:6461` S / `07:66C3` A).
     pub item_oam_table: BankAddr,
+    /// Bank 06 `parentItemCodeTable` (`06:49A7` S / `06:4A02` A).
+    pub parent_item_code_table: BankAddr,
+    pub parent_item_count: u8,
+    /// Bank 07 `itemCodeTable` (`07:48AA` S / `07:48C2` A).
+    pub item_code_table: BankAddr,
+    pub item_count: u8,
+    /// Bank 00 `enemyCodeTable` (`00:2F16` S / `00:2F34` A).
+    pub enemy_code_table: BankAddr,
+    pub enemy_count: u8,
+    /// `partCodeTable` (`10:6223` S / `11:5E9F` A).
+    pub part_code_table: BankAddr,
+    /// Number of high-bit entries (`0x80..=0xFC`) in `script_opcode_table` (`0x7D` = 125).
+    pub script_opcode_count: u8,
 }
 
 pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
@@ -199,6 +212,14 @@ pub const SEASONS_TABLES: RomTableSpec = RomTableSpec {
     item_gfx_table: BankAddr::new(0x3F, 0x63A3),
     item_anim_table: BankAddr::new(0x07, 0x6401),
     item_oam_table: BankAddr::new(0x07, 0x6461),
+    parent_item_code_table: BankAddr::new(0x06, 0x49A7),
+    parent_item_count: 0x20,
+    item_code_table: BankAddr::new(0x07, 0x48AA),
+    item_count: 0x2C,
+    enemy_code_table: BankAddr::new(0x00, 0x2F16),
+    enemy_count: 0x80,
+    part_code_table: BankAddr::new(0x10, 0x6223),
+    script_opcode_count: 0x7D,
 };
 
 pub const AGES_TABLES: RomTableSpec = RomTableSpec {
@@ -270,6 +291,14 @@ pub const AGES_TABLES: RomTableSpec = RomTableSpec {
     item_gfx_table: BankAddr::new(0x3F, 0x63A5),
     item_anim_table: BankAddr::new(0x07, 0x6663),
     item_oam_table: BankAddr::new(0x07, 0x66C3),
+    parent_item_code_table: BankAddr::new(0x06, 0x4A02),
+    parent_item_count: 0x20,
+    item_code_table: BankAddr::new(0x07, 0x48C2),
+    item_count: 0x2C,
+    enemy_code_table: BankAddr::new(0x00, 0x2F34),
+    enemy_count: 0x80,
+    part_code_table: BankAddr::new(0x11, 0x5E9F),
+    script_opcode_count: 0x7D,
 };
 
 pub const fn tables_for(game: GameId) -> &'static RomTableSpec {
