@@ -1,0 +1,55 @@
+{
+  "name": "gel_ai",
+  "covers": [
+    "enemies.0x43"
+  ],
+  "seasons": {
+    "warp": {
+      "group": 4,
+      "room": "0x03",
+      "x": 40,
+      "y": 88,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 1,
+      "clear_interactions": true,
+      "keep_enemy_ids": [67],
+      "settle_frames": 0,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 180, "buttons": [] }
+    ]
+  },
+  "ages": {
+    "warp": {
+      "group": 4,
+      "room": "0x0B",
+      "x": 40,
+      "y": 88,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 1,
+      "clear_interactions": true,
+      "keep_enemy_ids": [67],
+      "settle_frames": 0,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 180, "buttons": [] }
+    ]
+  },
+  "diff": {
+    "check_rng": "exact",
+    "check_enemies": [67],
+    "min_rng_transitions": 3,
+    "unmapped_allowlist": [
+      "anim_counter",
+      "anim_param",
+      "oam_tile_base",
+      "vars_30_3f_other"
+    ]
+  }
+}

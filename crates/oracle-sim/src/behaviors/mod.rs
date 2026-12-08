@@ -245,16 +245,16 @@ pub fn object_get_angle_toward_point(src_y: u8, src_x: u8, dst_y: u8, dst_x: u8)
     let step = (major >> 3).wrapping_mul(2);
     let mut idx = 0u8;
     let mut acc = step;
-    if acc <= minor {
+    if acc < minor {
         idx += 1;
         acc = acc.wrapping_add(step);
-        if acc <= minor {
+        if acc < minor {
             idx += 1;
             acc = acc.wrapping_add(step);
-            if acc <= minor {
+            if acc < minor {
                 idx += 1;
                 acc = acc.wrapping_add(step);
-                if acc <= minor {
+                if acc < minor {
                     idx += 1;
                 }
             }
@@ -307,6 +307,7 @@ pub fn bank03_speed_vec(speed: u8, angle: u8) -> (i32, i32) {
     const Q_0A: [i32; 9] = [64, 62, 59, 53, 45, 35, 24, 12, 0];
     const Q_14: [i32; 9] = [128, 125, 118, 106, 90, 71, 48, 24, 0];
     const Q_1E: [i32; 9] = [192, 188, 177, 159, 135, 106, 73, 37, 0];
+    const Q_28: [i32; 9] = [256, 251, 236, 212, 181, 142, 97, 49, 0];
 
     let q: &[i32; 9] = match speed {
         0x00 => return (0, 0),
@@ -314,6 +315,7 @@ pub fn bank03_speed_vec(speed: u8, angle: u8) -> (i32, i32) {
         0x0A => &Q_0A,
         0x14 => &Q_14,
         0x1E => &Q_1E,
+        0x28 => &Q_28,
         _ => {
             let s = bank03_cardinal_speed_subpx(speed);
             return match angle & 0x18 {
@@ -464,13 +466,7 @@ fn ecom_apply_velocity_with_probes(
         walls = (walls << 1) | u8::from(solid);
     }
 
-    let s = bank03_cardinal_speed_subpx(entity.speed);
-    let (vx, vy) = match entity.angle & 0x18 {
-        0x00 => (0, -s),
-        0x08 => (s, 0),
-        0x10 => (0, s),
-        _ => (-s, 0),
-    };
+    let (vx, vy) = bank03_speed_vec(entity.speed, entity.angle);
     let min_sub: u8 = if entity.speed < 0x32 { 0x20 } else { 0x60 };
     let mut moved = false;
 

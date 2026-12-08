@@ -10,18 +10,14 @@ use oracle_rom::objects::EnemySpawnFlags;
 use oracle_rom::sprites::Facing;
 
 use crate::behaviors::{
-    apply_speed_32dir, cardinal_toward_link, ecom_apply_velocity_topdown,
-    ecom_bounce_off_screen_boundary, facing_from_u32, facing_unit_vec, object_get_angle_toward_point,
-    sim_rand_byte, step_knockback, try_move_ground, ENEMY_GEL,
+    apply_speed_32dir, ecom_apply_velocity_topdown, ecom_bounce_off_screen_boundary,
+    object_get_angle_toward_point, step_knockback, ENEMY_GEL,
 };
 use crate::entity::{
     DamageEvent, DamageSource, Entity, EntityBehavior, EntityKind, EntitySpawnRequest, SimContext,
     SimEvent,
 };
 use crate::WorldPos;
-
-const GEL_HOP_SPEED: i32 = 96;
-const GRAVITY: i32 = 28;
 
 fn zol_angle_toward_link(entity: &Entity, ctx: &SimContext<'_>) -> u8 {
     let (rw, rh) = ctx.room_size_px;
@@ -254,53 +250,77 @@ impl EntityBehavior for ZolBehavior {
     }
 }
 
+fn init_gel(entity: &mut Entity) {
+    entity.state = 0x08;
+    entity.counter1 = 0x10;
+}
+
 pub struct GelBehavior;
 
 impl EntityBehavior for GelBehavior {
-    fn on_spawn(&self, entity: &mut Entity, ctx: &SimContext<'_>) {
-        let r = u32::from(sim_rand_byte(ctx));
-        entity.facing = facing_from_u32(r);
-        entity.state = 0;
-        entity.custom[0] = 16 + (r % 24) as i32;
+    fn on_spawn(&self, entity: &mut Entity, _ctx: &SimContext<'_>) {
+        init_gel(entity);
     }
 
-    fn step(&self, entity: &mut Entity, ctx: &SimContext<'_>, _events: &mut Vec<SimEvent>) {
-        entity.timer = entity.timer.wrapping_add(1);
+    fn step(&self, entity: &mut Entity, ctx: &SimContext<'_>, events: &mut Vec<SimEvent>) {
         if step_knockback(entity, ctx) {
             return;
         }
 
         match entity.state {
-            // State 0: Rest briefly between hops.
-            0 => {
-                entity.anim_frame = ((entity.timer / 12) & 1) as u8;
-                entity.custom[0] -= 1;
-                if entity.custom[0] <= 0 {
-                    let r = u32::from(sim_rand_byte(ctx));
-                    entity.facing = if (r & 1) == 0 {
-                        cardinal_toward_link(entity, ctx)
-                    } else {
-                        facing_from_u32(r >> 1)
-                    };
-                    entity.vel_z = 220;
-                    entity.state = 1;
+            0x00 => init_gel(entity),
+            // State 0x08 (`0D:5DAA` S / `0E:5D84` A): pause; 1/8 chance to wind up hop, else crawl.
+            0x08 => {
+                entity.counter1 = entity.counter1.wrapping_sub(1);
+                if entity.counter1 != 0 {
+                    return;
+                }
+                if (ctx.next_random_byte() & 0x07) == 0 {
+                    entity.counter1 = 0x30;
+                    entity.state = 0x0A;
+                } else {
+                    entity.counter1 = 0x08;
+                    entity.state = 0x09;
+                    entity.speed = 0x0A;
+                    entity.angle = zol_angle_toward_link(entity, ctx);
                 }
             }
-            // State 1: Hop toward Link.
-            _ => {
-                entity.anim_frame = 1;
-                let (ux, uy) = facing_unit_vec(entity.facing);
-                let _ = try_move_ground(entity, ux * GEL_HOP_SPEED, uy * GEL_HOP_SPEED, ctx);
-                entity.z_subpx += entity.vel_z;
-                entity.vel_z -= GRAVITY;
-                if entity.z_subpx <= 0 {
-                    entity.z_subpx = 0;
-                    entity.vel_z = 0;
-                    entity.state = 0;
-                    let r = u32::from(sim_rand_byte(ctx));
-                    entity.custom[0] = 22 + (r % 28) as i32;
+            // State 0x09 (`0D:5DD4` S / `0E:5DAE` A): slow crawl toward Link.
+            0x09 => {
+                let _ = ecom_apply_velocity_topdown(entity, ctx);
+                entity.counter1 = entity.counter1.wrapping_sub(1);
+                if entity.counter1 == 0 {
+                    entity.state = 0x08;
+                    entity.counter1 = 0x10;
                 }
             }
+            // State 0x0A (`0D:5DE7` S / `0E:5DC1` A): windup before leaping.
+            0x0A => {
+                entity.counter1 = entity.counter1.wrapping_sub(1);
+                if entity.counter1 == 0 {
+                    entity.vel_z = 512; // -$0200 upward (`0D:5E58`)
+                    entity.state = 0x0B;
+                    entity.speed = 0x28;
+                    entity.angle = zol_angle_toward_link(entity, ctx);
+                    events.push(SimEvent::PlaySfx(0x8F));
+                }
+            }
+            // State 0x0B (`0D:5DF2` S / `0E:5DCC` A): airborne leap toward Link.
+            0x0B => {
+                let (rw, rh) = ctx.room_size_px;
+                let ox = i32::from(entity.home_room.col) * rw;
+                let oy = i32::from(entity.home_room.row) * rh;
+                let lx = entity.pos.pixel_x() - ox;
+                let ly = entity.pos.pixel_y() - oy;
+                if (8..rw - 8).contains(&lx) && (8..rh - 8).contains(&ly) {
+                    apply_speed_32dir(entity);
+                }
+                if !zol_update_z(entity, 0x28) {
+                    entity.state = 0x08;
+                    entity.counter1 = 0x10;
+                }
+            }
+            _ => {}
         }
     }
 }
