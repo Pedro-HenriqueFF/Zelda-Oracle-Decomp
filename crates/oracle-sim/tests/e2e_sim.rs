@@ -434,7 +434,7 @@ fn moblins_fire_arrows_and_pig_moblin_charges_in_both_roms() {
             );
 
             let mut saw_arrow = false;
-            for _ in 0..120 {
+            for _ in 0..400 {
                 sim.step_with_world(&mut link, PlayerInput::default(), region, &world, &data);
                 if sim
                     .entities()

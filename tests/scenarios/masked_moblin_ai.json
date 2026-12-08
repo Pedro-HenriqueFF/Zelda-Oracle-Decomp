@@ -1,0 +1,55 @@
+{
+  "name": "masked_moblin_ai",
+  "covers": [
+    "enemies.0x20"
+  ],
+  "seasons": {
+    "warp": {
+      "group": 0,
+      "room": "0xEB",
+      "x": 24,
+      "y": 24,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 2,
+      "clear_interactions": true,
+      "keep_enemy_ids": [32],
+      "settle_frames": 30,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 180, "buttons": [] }
+    ]
+  },
+  "ages": {
+    "warp": {
+      "group": 0,
+      "room": "0x62",
+      "x": 24,
+      "y": 24,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 2,
+      "clear_interactions": true,
+      "keep_enemy_ids": [32],
+      "settle_frames": 30,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 180, "buttons": [] }
+    ]
+  },
+  "diff": {
+    "check_rng": "exact",
+    "check_enemies": [32],
+    "min_rng_transitions": 3,
+    "unmapped_allowlist": [
+      "anim_counter",
+      "anim_param",
+      "oam_tile_base",
+      "vars_30_3f_other"
+    ]
+  }
+}

@@ -67,6 +67,11 @@ pub fn register_core_behaviors(registry: &mut BehaviorRegistry) {
         PART_MOBLIN_ARROW,
         moblin::MoblinArrowBehavior,
     );
+    registry.register_shared(
+        EntityKind::Part,
+        PART_MOBLIN_ARROW,
+        moblin::MoblinArrowBehavior,
+    );
 
     registry.register_shared(EntityKind::Enemy, ENEMY_ZOL, zol::ZolBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_GEL, zol::GelBehavior);
@@ -331,6 +336,27 @@ pub fn ecom_apply_velocity_topdown_no_holes(entity: &mut Entity, ctx: &SimContex
         2 => [(-6, 8), (5, 8), (0, 0), (0, 0)],   // Down
         _ => [(0, 0), (0, 0), (-9, -6), (-9, 5)], // Left
     };
+    ecom_apply_velocity_with_probes(entity, ctx, probes)
+}
+
+/// Exact Bank `0C` `ecom_applyVelocityForTopDownEnemy` (`0C:4156..0C:42DE` S / `0D:4156` A).
+/// Uses the `0C:425E` 4-probe table and `±0x60` corner-nudge; returns `true` if movement occurred.
+pub fn ecom_apply_velocity_topdown(entity: &mut Entity, ctx: &SimContext<'_>) -> bool {
+    let dir = (entity.angle & 0x18) >> 3;
+    let probes: [(i32, i32); 4] = match dir {
+        0 => [(-5, -4), (4, -4), (0, 0), (0, 0)], // Up
+        1 => [(0, 0), (0, 0), (6, -1), (6, 5)],   // Right
+        2 => [(-5, 7), (4, 7), (0, 0), (0, 0)],   // Down
+        _ => [(0, 0), (0, 0), (-7, -1), (-7, 5)], // Left
+    };
+    ecom_apply_velocity_with_probes(entity, ctx, probes)
+}
+
+fn ecom_apply_velocity_with_probes(
+    entity: &mut Entity,
+    ctx: &SimContext<'_>,
+    probes: [(i32, i32); 4],
+) -> bool {
     let cx = entity.pos.pixel_x();
     let cy = entity.pos.pixel_y();
     let mut walls = 0u8;

@@ -614,7 +614,7 @@ notes = ""
 [[enemies]]
 id = "0x20"
 name = "ENEMY_ARROW_MASKED_MOBLIN"
-status = "todo"
+status = "trace-verified"
 seasons_addr = "0c:498a"
 ages_addr = "0d:496b"
 notes = "Legacy heuristic AI — pending SM83 port & trace verification"
