@@ -1,114 +1,83 @@
-//! Keese (`0x32`, Bank `0D:473B`) flying bat behavior.
-//!
-//! SM83 verified details (`0D:4778..4797`):
-//! - `state == 0`: perched/resting (selects rest animation `0`).
-//! - `state == 1`: flying (`enemy_anim_index` selects flapping animation `1`), speed `SPEED_1E`
-//!   (`120` subpx/tick), 32-direction curved flight for `192..=255` ticks (`0xC0 + (rng & 0x3F)`),
-//!   ignoring ground tile collisions!
+//! SM83-exact Keese (`0x32`, `0D:473B` S / `0E:471C` A).
 
-use crate::behaviors::{sim_rand_byte, step_knockback};
+use crate::behaviors::{apply_speed_32dir, ecom_bounce_off_screen_boundary, step_knockback};
 use crate::entity::{Entity, EntityBehavior, SimContext, SimEvent};
 
-/// 16-direction fixed-point unit vectors scaled by 128 (`128 == 1.0`).
-const DIR16_TABLE: [(i32, i32); 16] = [
-    (0, -128),
-    (49, -118),
-    (91, -91),
-    (118, -49),
-    (128, 0),
-    (118, 49),
-    (91, 91),
-    (49, 118),
-    (0, 128),
-    (-49, 118),
-    (-91, 91),
-    (-118, 49),
-    (-128, 0),
-    (-118, -49),
-    (-91, -91),
-    (-49, -118),
-];
+/// `0D:4860` (S) / `0E:4841` (A): deceleration speed table during State `0x0A` landing.
+const KEESE_DECEL_SPEEDS: [u8; 8] = [0x1E, 0x14, 0x0A, 0x0A, 0x05, 0x05, 0x05, 0x05];
 
-const KEESE_FLY_SPEED: i32 = 120; // SPEED_1E
+fn init_keese(entity: &mut Entity) {
+    entity.state = 0x08;
+    if entity.subid == 0 {
+        entity.counter1 = 0x20;
+    }
+}
 
 pub struct KeeseBehavior;
 
 impl EntityBehavior for KeeseBehavior {
-    fn on_spawn(&self, entity: &mut Entity, ctx: &SimContext<'_>) {
-        let r = u32::from(sim_rand_byte(ctx));
-        entity.state = 0; // Perched
-        entity.custom[0] = 36 + (r % 54) as i32; // Rest timer
-        entity.custom[1] = (r & 15) as i32; // Flight angle 0..15
-        entity.custom[2] = if (r & 16) == 0 { 1 } else { -1 }; // Curve turn direction
+    fn on_spawn(&self, entity: &mut Entity, _ctx: &SimContext<'_>) {
+        init_keese(entity);
     }
 
     fn step(&self, entity: &mut Entity, ctx: &SimContext<'_>, _events: &mut Vec<SimEvent>) {
-        entity.timer = entity.timer.wrapping_add(1);
         if step_knockback(entity, ctx) {
             return;
         }
 
         match entity.state {
-            // State 0: Perched & motionless until timer expires or Link nears.
-            0 => {
+            0x00 => init_keese(entity),
+            // State 0x08 (`0D:4778` S / `0E:4759` A): perched; wait until `counter1 == 0`, then launch.
+            0x08 => {
                 entity.anim_frame = 0;
-                entity.custom[0] -= 1;
-                let dx = (ctx.link.pos.pixel_x() - entity.pos.pixel_x()).abs();
-                let dy = (ctx.link.pos.pixel_y() - entity.pos.pixel_y()).abs();
-                if entity.custom[0] <= 0 || (dx <= 56 && dy <= 56 && entity.timer > 15) {
-                    let r = u32::from(sim_rand_byte(ctx));
-                    entity.state = 1;
-                    entity.custom[0] = 192 + (r & 0x3F) as i32; // Authentic 0xC0 + (rand & 0x3F)
-                    entity.custom[1] = (r & 15) as i32;
-                    entity.custom[2] = if (r & 64) == 0 { 1 } else { -1 };
+                entity.counter1 = entity.counter1.wrapping_sub(1);
+                if entity.counter1 != 0 {
+                    return;
                 }
+                let (_, h, l) = ctx.next_random_ahl();
+                entity.state = 0x09;
+                entity.angle = h & 0x1F;
+                entity.speed = 0x1E;
+                entity.counter1 = 0xC0u8.wrapping_add(l & 0x3F);
             }
-            // State 1: Curved flight ignoring ground tile collisions.
-            _ => {
+            // State 0x09 (`0D:4799` S / `0E:477A` A): curved 32-dir flight, bouncing off room bounds.
+            0x09 => {
+                entity.timer = entity.timer.wrapping_add(1);
                 entity.anim_frame = ((entity.timer / 4) & 1) as u8;
-                entity.custom[0] -= 1;
-
-                // Curve flight angle every 14 ticks.
-                if entity.timer.is_multiple_of(14) {
-                    let r = u32::from(sim_rand_byte(ctx));
-                    if (r & 3) == 0 {
-                        entity.custom[2] = -entity.custom[2];
-                    }
-                    entity.custom[1] = (entity.custom[1] + entity.custom[2]).rem_euclid(16);
+                apply_speed_32dir(entity);
+                ecom_bounce_off_screen_boundary(entity, ctx);
+                if (ctx.frame_counter & 1) != 0 {
+                    return;
                 }
-
-                // Gentle ramp-down during final 24 ticks before perching.
-                let speed = if entity.custom[0] < 24 {
-                    (KEESE_FLY_SPEED * entity.custom[0].max(0)) / 24
-                } else {
-                    KEESE_FLY_SPEED
-                };
-
-                let (ux, uy) = DIR16_TABLE[(entity.custom[1] as usize) & 15];
-                let dx = (ux * speed) >> 7;
-                let dy = (uy * speed) >> 7;
-
-                // Keep flying Keese loosely tethered near its home room (2-room radius).
-                let (rw, rh) = ctx.region.room_pixel_size();
-                let home_cx = i32::from(entity.home_room.col) * rw + rw / 2;
-                let home_cy = i32::from(entity.home_room.row) * rh + rh / 2;
-                let next_x = entity.pos.x_subpx + dx;
-                let next_y = entity.pos.y_subpx + dy;
-                if ((next_x >> 8) - home_cx).abs() > rw + 32
-                    || ((next_y >> 8) - home_cy).abs() > rh + 32
-                {
-                    entity.custom[1] = (entity.custom[1] + 8) & 15;
-                } else {
-                    entity.pos.x_subpx = next_x;
-                    entity.pos.y_subpx = next_y;
+                entity.counter1 = entity.counter1.wrapping_sub(1);
+                if entity.counter1 == 0 {
+                    entity.state = 0x0A;
+                    return;
                 }
-
-                if entity.custom[0] <= 0 {
-                    let r = u32::from(sim_rand_byte(ctx));
-                    entity.state = 0;
-                    entity.custom[0] = 45 + (r % 60) as i32;
+                let (_, h, l) = ctx.next_random_ahl();
+                if (h & 0x0F) == 0 {
+                    entity.angle = l & 0x1F;
                 }
             }
+            // State 0x0A (`0D:47BF` S / `0E:47A0` A): slow down and return to perched State `0x08`.
+            0x0A => {
+                entity.timer = entity.timer.wrapping_add(1);
+                entity.anim_frame = ((entity.timer / 4) & 1) as u8;
+                if entity.counter1 < 0x68 {
+                    apply_speed_32dir(entity);
+                    ecom_bounce_off_screen_boundary(entity, ctx);
+                }
+                if (entity.counter1 & 0x0F) == 0 {
+                    let idx = usize::from((entity.counter1 >> 4) & 0x07);
+                    entity.speed = KEESE_DECEL_SPEEDS[idx];
+                }
+                entity.counter1 = entity.counter1.wrapping_add(1);
+                if entity.counter1 == 0x7F {
+                    entity.state = 0x08;
+                    entity.counter1 = (ctx.next_random_byte() & 0x7F).wrapping_add(0x20);
+                }
+            }
+            _ => {}
         }
     }
 }

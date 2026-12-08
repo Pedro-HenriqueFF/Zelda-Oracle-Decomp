@@ -614,7 +614,7 @@ fn keese_flies_across_solid_walls_and_stalfos_dodges_sword_in_both_roms() {
         for _ in 0..120 {
             sim_k.step_with_world(&mut link_k, PlayerInput::default(), region, &solid_world, &data);
             if let Some(k) = sim_k.entities().iter().find(|e| e.id == keese_id) {
-                if k.state == 1 && k.pos != start_pos {
+                if k.state == 0x09 && k.pos != start_pos {
                     flew_over_walls = true;
                     break;
                 }

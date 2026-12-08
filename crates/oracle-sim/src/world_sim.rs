@@ -167,6 +167,7 @@ impl ParityMode {
 /// Deterministic, multi-room entity & combat coordinator for a single active game world/region.
 pub struct WorldSim {
     pub tick: u64,
+    pub frame_counter: u8,
     next_entity_id: u32,
     rng: Cell<OracleRng>,
     pub parity_mode: Option<ParityMode>,
@@ -197,6 +198,7 @@ impl WorldSim {
         register_core_behaviors(&mut registry);
         Self {
             tick: 0,
+            frame_counter: 0,
             next_entity_id: 1,
             rng: Cell::new(OracleRng::boot_default()),
             parity_mode: None,
@@ -236,6 +238,7 @@ impl WorldSim {
             room_height_px: snap.room_height_px,
         });
         sim.set_rng_hram(snap.rng_lo, snap.rng_hi);
+        sim.frame_counter = snap.frame_counter;
 
         let origin_x = i32::from(room.col) * snap.room_width_px;
         let origin_y = i32::from(room.row) * snap.room_height_px;
@@ -588,6 +591,11 @@ impl WorldSim {
     /// - Newly visible rooms spawn their active ROM objects (`RoomObjectList::active_spawns`).
     /// - Entities leave simulation only once BOTH their `home_room` AND their `current_room` are
     ///   outside `desired_rooms`, allowing enemies/projectiles to seamlessly cross room borders!
+    fn active_room_size_px(&self, region: WorldRegion) -> (i32, i32) {
+        self.parity_mode
+            .map_or_else(|| region.room_pixel_size(), |p| (p.room_width_px, p.room_height_px))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn sync_active_rooms_with_data(
         &mut self,
@@ -813,6 +821,8 @@ impl WorldSim {
         }
         let ctx = SimContext {
             tick: self.tick,
+            frame_counter: self.frame_counter,
+            room_size_px: self.active_room_size_px(region),
             region,
             link,
             world,
@@ -1342,6 +1352,8 @@ impl WorldSim {
         {
             let ctx = SimContext {
                 tick: self.tick,
+                frame_counter: self.frame_counter,
+                room_size_px: self.active_room_size_px(region),
                 region,
                 link,
                 world,
@@ -1374,6 +1386,8 @@ impl WorldSim {
         {
             let ctx = SimContext {
                 tick: self.tick,
+                frame_counter: self.frame_counter,
+                room_size_px: self.active_room_size_px(region),
                 region,
                 link,
                 world,
@@ -1551,6 +1565,7 @@ impl WorldSim {
 
         // 7. Reap dead entities.
         self.entities.retain(|e| e.alive);
+        self.frame_counter = self.frame_counter.wrapping_add(1);
 
         // Flush any SpawnEntity events from step 2b/2c/4 before exiting, and clean dead entities.
         // (Step 6 already drains `emitted` into `self.entities`!)

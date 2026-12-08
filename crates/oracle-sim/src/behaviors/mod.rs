@@ -266,7 +266,7 @@ pub fn object_get_angle_toward_point(src_y: u8, src_x: u8, dst_y: u8, dst_x: u8)
 
 /// Exact `ecom_updateCardinalAngleTowardTarget` (`0C:43B4` S / `0D:43B4` A).
 pub fn ecom_cardinal_angle_toward_link(entity: &Entity, ctx: &SimContext<'_>) -> u8 {
-    let (rw, rh) = ctx.region.room_pixel_size();
+    let (rw, rh) = ctx.room_size_px;
     let ox = i32::from(entity.home_room.col) * rw;
     let oy = i32::from(entity.home_room.row) * rh;
     let src_x = (entity.pos.pixel_x() - ox) as u8;
@@ -298,6 +298,102 @@ pub fn apply_cardinal_speed(entity: &mut Entity) {
         0x08 => entity.pos.x_subpx += s,
         0x10 => entity.pos.y_subpx += s,
         _ => entity.pos.x_subpx -= s,
+    }
+}
+
+/// Exact Bank `03` (`03:404B`, `00:1FFF`) 32-direction `(dx, dy)` velocity in 8.8 subpixels/tick.
+pub fn bank03_speed_vec(speed: u8, angle: u8) -> (i32, i32) {
+    const Q_05: [i32; 9] = [32, 31, 29, 26, 22, 17, 12, 6, 0];
+    const Q_0A: [i32; 9] = [64, 62, 59, 53, 45, 35, 24, 12, 0];
+    const Q_14: [i32; 9] = [128, 125, 118, 106, 90, 71, 48, 24, 0];
+    const Q_1E: [i32; 9] = [192, 188, 177, 159, 135, 106, 73, 37, 0];
+
+    let q: &[i32; 9] = match speed {
+        0x00 => return (0, 0),
+        0x05 => &Q_05,
+        0x0A => &Q_0A,
+        0x14 => &Q_14,
+        0x1E => &Q_1E,
+        _ => {
+            let s = bank03_cardinal_speed_subpx(speed);
+            return match angle & 0x18 {
+                0x00 => (0, -s),
+                0x08 => (s, 0),
+                0x10 => (0, s),
+                _ => (-s, 0),
+            };
+        }
+    };
+
+    let eval_dy = |a: u8| -> i32 {
+        let a = usize::from(a & 0x1F);
+        if a <= 8 {
+            -q[a]
+        } else if a <= 16 {
+            q[16 - a]
+        } else if a <= 24 {
+            q[a - 16]
+        } else {
+            -q[32 - a]
+        }
+    };
+
+    let dy = eval_dy(angle);
+    let dx = eval_dy(angle.wrapping_add(8));
+    (dx, dy)
+}
+
+/// Applies `entity.speed` along 32-direction `entity.angle` (`00:1FDB` `objectApplySpeed`).
+pub fn apply_speed_32dir(entity: &mut Entity) {
+    let (dx, dy) = bank03_speed_vec(entity.speed, entity.angle);
+    entity.pos.x_subpx += dx;
+    entity.pos.y_subpx += dy;
+}
+
+/// Exact `ecom_bounceOffScreenBoundary` (`0D:42E5` S / `0E:42E5` A, tables `0D:431F`/`432F`).
+pub fn ecom_bounce_off_screen_boundary(entity: &mut Entity, ctx: &SimContext<'_>) {
+    let (rw, rh) = ctx.room_size_px;
+    let ox = i32::from(entity.home_room.col) * rw;
+    let oy = i32::from(entity.home_room.row) * rh;
+    let lx = entity.pos.pixel_x() - ox;
+    let ly = entity.pos.pixel_y() - oy;
+
+    let dir8 = usize::from(((entity.angle.wrapping_add(2)) & 0x1C) >> 2);
+    let probes: [(i32, i32); 4] = match dir8 {
+        0 => [(-5, -4), (4, -4), (0, 0), (0, 0)],
+        1 => [(-5, -4), (4, -4), (6, -1), (6, 5)],
+        2 => [(0, 0), (0, 0), (6, -1), (6, 5)],
+        3 => [(-5, 7), (4, 7), (6, -1), (6, 5)],
+        4 => [(-5, 7), (4, 7), (0, 0), (0, 0)],
+        5 => [(-5, 7), (4, 7), (-7, -1), (-7, 5)],
+        6 => [(0, 0), (0, 0), (-7, -1), (-7, 5)],
+        _ => [(-5, -4), (4, -4), (-7, -1), (-7, 5)],
+    };
+
+    let mut walls = 0u8;
+    for (dx, dy) in probes {
+        let px = lx + dx;
+        let py = ly + dy;
+        let oob = px < 0 || px >= rw || py < 0 || py >= rh;
+        walls = (walls << 1) | u8::from(oob);
+    }
+
+    let mut c = 0u8;
+    if (walls & 0x03) != 0 {
+        c |= 1;
+    }
+    if (walls & 0x0C) != 0 {
+        c |= 4;
+    }
+    if c == 0 {
+        return;
+    }
+    if c == 5 {
+        entity.angle = entity.angle.wrapping_add(0x10) & 0x1F;
+    } else if (c & 1) != 0 {
+        entity.angle = (0x20u8.wrapping_sub(entity.angle)) & 0x1F;
+    } else {
+        entity.angle = (0x10u8.wrapping_sub(entity.angle)) & 0x1F;
     }
 }
 

@@ -397,6 +397,8 @@ impl Entity {
 /// Read-only context passed into every `EntityBehavior` callback during a 60 Hz tick.
 pub struct SimContext<'a> {
     pub tick: u64,
+    pub frame_counter: u8,
+    pub room_size_px: (i32, i32),
     pub region: WorldRegion,
     pub link: &'a LinkState,
     pub world: &'a dyn CollisionWorld,

@@ -758,7 +758,7 @@ notes = "Legacy heuristic AI — pending SM83 port & trace verification"
 [[enemies]]
 id = "0x32"
 name = "ENEMY_KEESE"
-status = "todo"
+status = "trace-verified"
 seasons_addr = "0d:473b"
 ages_addr = "0e:471c"
 notes = "Legacy heuristic AI — pending SM83 port & trace verification"
