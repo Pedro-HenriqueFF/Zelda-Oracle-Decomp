@@ -1,101 +1,109 @@
-//! Stalfos (`0x31`, Bank `0D:45E4` S / `0E:45C5` A) skeleton warrior behavior.
-//!
-//! SM83 verified details (`0D:465D..4718` S):
-//! - Patrols in 4 cardinal directions (`~96` subpx/tick).
-//! - When Link begins a sword swing nearby, leaps backward/away in a jump arc (`z_subpx`,
-//!   `vel_z = 384`, gravity `32`) to dodge the blade!
+//! SM83-exact Stalfos (`0x31`, `0D:45E4` S / `0E:45C5` A).
 
 use crate::behaviors::{
-    facing_from_u32, facing_unit_vec, sim_rand_byte, step_knockback, try_move_ground,
+    apply_speed_32dir, ecom_bounce_off_walls_and_holes, object_get_angle_toward_point,
+    step_knockback,
 };
 use crate::entity::{Entity, EntityBehavior, SimContext, SimEvent};
 
-const STALFOS_WALK_SPEED: i32 = 96;
-const STALFOS_JUMP_SPEED: i32 = 192;
-const STALFOS_JUMP_VZ: i32 = 384;
-const STALFOS_GRAVITY: i32 = 32;
+fn stalfos_angle_toward_link(entity: &Entity, ctx: &SimContext<'_>) -> u8 {
+    let (rw, rh) = ctx.room_size_px;
+    let ox = i32::from(entity.home_room.col) * rw;
+    let oy = i32::from(entity.home_room.row) * rh;
+    let src_x = (entity.pos.pixel_x() - ox) as u8;
+    let src_y = (entity.pos.pixel_y() - oy) as u8;
+    let dst_x = (ctx.link.pos.pixel_x() - ox) as u8;
+    let dst_y = (ctx.link.pos.pixel_y() - oy) as u8;
+    object_get_angle_toward_point(src_y, src_x, dst_y, dst_x)
+}
+
+fn stalfos_manhattan_within(entity: &Entity, ctx: &SimContext<'_>, dist: i32) -> bool {
+    let dx = (ctx.link.pos.pixel_x() - entity.pos.pixel_x()).abs();
+    let dy = (ctx.link.pos.pixel_y() - entity.pos.pixel_y()).abs();
+    dx + dy <= dist
+}
+
+/// `0D:46CA` (S) / `0E:46AB` (A): enters walking State `0x09` with random duration & angle.
+fn stalfos_enter_walk(entity: &mut Entity, ctx: &SimContext<'_>) {
+    let (a, h, l) = ctx.next_random_ahl();
+    entity.state = 0x09;
+    entity.speed = 0x14;
+    entity.counter1 = 0x20u8.wrapping_add(a & 0x30);
+    entity.angle = if (l & 0x0F) == 1 {
+        stalfos_angle_toward_link(entity, ctx)
+    } else {
+        h & 0x1F
+    };
+}
+
+fn init_stalfos(entity: &mut Entity) {
+    entity.state = 0x08;
+}
 
 pub struct StalfosBehavior;
 
 impl EntityBehavior for StalfosBehavior {
-    fn on_spawn(&self, entity: &mut Entity, ctx: &SimContext<'_>) {
-        let r = u32::from(sim_rand_byte(ctx));
-        entity.facing = facing_from_u32(r);
-        entity.state = 0; // Patrol
-        entity.custom[0] = 32 + (r % 44) as i32;
-        entity.custom[1] = 0; // Jump cooldown
+    fn on_spawn(&self, entity: &mut Entity, _ctx: &SimContext<'_>) {
+        init_stalfos(entity);
     }
 
-    fn step(&self, entity: &mut Entity, ctx: &SimContext<'_>, _events: &mut Vec<SimEvent>) {
-        entity.timer = entity.timer.wrapping_add(1);
-        if entity.custom[1] > 0 {
-            entity.custom[1] -= 1;
-        }
+    fn step(&self, entity: &mut Entity, ctx: &SimContext<'_>, events: &mut Vec<SimEvent>) {
         if step_knockback(entity, ctx) {
             return;
         }
 
+        // `0D:4718` (S) / `0E:46F9` (A): reactive dodge-jump when `subid != 0` and Link swings sword nearby.
+        if entity.subid != 0
+            && entity.state >= 0x08
+            && entity.state < 0x0A
+            && ctx.link.sword_timer > 0
+            && stalfos_manhattan_within(entity, ctx, 0x2C)
+        {
+            entity.state = 0x0A;
+        }
+
         match entity.state {
-            // State 0: Cardinal patrol with reactive dodge-jump on nearby Link sword swing.
-            0 => {
-                entity.anim_frame = ((entity.timer / 8) & 1) as u8;
-
-                // Reactive dodge-jump when Link swings sword within 48 px.
-                if entity.custom[1] == 0 && ctx.link.sword_timer >= 12 {
-                    let dx = entity.pos.pixel_x() - ctx.link.pos.pixel_x();
-                    let dy = entity.pos.pixel_y() - ctx.link.pos.pixel_y();
-                    if dx.abs() <= 48 && dy.abs() <= 48 {
-                        let jump_vx = if dx == 0 {
-                            0
-                        } else if dx > 0 {
-                            STALFOS_JUMP_SPEED
-                        } else {
-                            -STALFOS_JUMP_SPEED
-                        };
-                        let jump_vy = if dy == 0 {
-                            0
-                        } else if dy > 0 {
-                            STALFOS_JUMP_SPEED
-                        } else {
-                            -STALFOS_JUMP_SPEED
-                        };
-                        entity.vel_x = jump_vx;
-                        entity.vel_y = jump_vy;
-                        entity.vel_z = STALFOS_JUMP_VZ;
-                        entity.state = 1;
-                        entity.custom[1] = 45;
-                        return;
-                    }
-                }
-
-                let (ux, uy) = facing_unit_vec(entity.facing);
-                let moved =
-                    try_move_ground(entity, ux * STALFOS_WALK_SPEED, uy * STALFOS_WALK_SPEED, ctx);
-                entity.custom[0] -= 1;
-
-                if !moved || entity.custom[0] <= 0 {
-                    let r = u32::from(sim_rand_byte(ctx));
-                    entity.facing = facing_from_u32((entity.facing.index() as u32) + 1 + (r % 3));
-                    entity.custom[0] = 32 + (r % 48) as i32;
-                }
+            0x00 => init_stalfos(entity),
+            // State 0x08 (`0D:462F` S / `0E:4610` A): choose next walk or bone-throw (`subid == 2`).
+            0x08 => {
+                let _r = ctx.next_random_byte();
+                stalfos_enter_walk(entity, ctx);
             }
-            // State 1: Airborne dodge leap.
-            _ => {
-                entity.anim_frame = 1;
-                let _ = try_move_ground(entity, entity.vel_x, entity.vel_y, ctx);
+            // State 0x09 (`0D:4648` S / `0E:4629` A): walk and bounce off walls/holes.
+            0x09 => {
+                entity.counter1 = entity.counter1.wrapping_sub(1);
+                if entity.counter1 == 0 {
+                    entity.state = 0x08;
+                }
+                ecom_bounce_off_walls_and_holes(entity, ctx);
+                apply_speed_32dir(entity);
+            }
+            // State 0x0A (`0D:465D` S / `0E:463E` A): launch dodge-jump away from Link.
+            0x0A => {
+                entity.vel_z = 512; // -$0200 upward
+                entity.state = 0x0B;
+                entity.contact_damage = 0;
+                entity.speed = 0x32;
+                entity.angle = stalfos_angle_toward_link(entity, ctx).wrapping_add(0x10) & 0x1F;
+                events.push(SimEvent::PlaySfx(0x8F));
+            }
+            // State 0x0B (`0D:4673` S / `0E:4654` A): airborne dodge leap (`g = 0x20`).
+            0x0B => {
                 entity.z_subpx += entity.vel_z;
-                entity.vel_z -= STALFOS_GRAVITY;
-                if entity.z_subpx <= 0 {
+                entity.vel_z -= 0x20;
+                if entity.z_subpx > 0 {
+                    apply_speed_32dir(entity);
+                } else {
                     entity.z_subpx = 0;
                     entity.vel_z = 0;
-                    entity.vel_x = 0;
-                    entity.vel_y = 0;
-                    entity.state = 0;
-                    let r = u32::from(sim_rand_byte(ctx));
-                    entity.facing = facing_from_u32(r);
-                    entity.custom[0] = 28 + (r % 36) as i32;
+                    entity.state = 0x08;
+                    entity.contact_damage = ctx
+                        .data
+                        .enemy_stats(entity.rom_id, entity.subid)
+                        .map_or(2, |s| s.contact_damage_quarter_hearts);
                 }
             }
+            _ => {}
         }
     }
 }

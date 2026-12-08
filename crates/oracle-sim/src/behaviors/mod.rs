@@ -308,6 +308,7 @@ pub fn bank03_speed_vec(speed: u8, angle: u8) -> (i32, i32) {
     const Q_14: [i32; 9] = [128, 125, 118, 106, 90, 71, 48, 24, 0];
     const Q_1E: [i32; 9] = [192, 188, 177, 159, 135, 106, 73, 37, 0];
     const Q_28: [i32; 9] = [256, 251, 236, 212, 181, 142, 97, 49, 0];
+    const Q_32: [i32; 9] = [320, 313, 295, 266, 226, 177, 122, 62, 0];
 
     let q: &[i32; 9] = match speed {
         0x00 => return (0, 0),
@@ -316,6 +317,7 @@ pub fn bank03_speed_vec(speed: u8, angle: u8) -> (i32, i32) {
         0x14 => &Q_14,
         0x1E => &Q_1E,
         0x28 => &Q_28,
+        0x32 => &Q_32,
         _ => {
             let s = bank03_cardinal_speed_subpx(speed);
             return match angle & 0x18 {
@@ -354,13 +356,29 @@ pub fn apply_speed_32dir(entity: &mut Entity) {
 
 /// Exact `ecom_bounceOffScreenBoundary` (`0D:42E5` S / `0E:42E5` A, tables `0D:431F`/`432F`).
 pub fn ecom_bounce_off_screen_boundary(entity: &mut Entity, ctx: &SimContext<'_>) {
+    ecom_bounce_with_mode(entity, ctx, false);
+}
+
+/// Exact `ecom_bounceOffWallsAndHoles` (`0D:42DE` S / `0E:42DE` A, tables `0D:431F`/`432F`).
+pub fn ecom_bounce_off_walls_and_holes(entity: &mut Entity, ctx: &SimContext<'_>) {
+    ecom_bounce_with_mode(entity, ctx, true);
+}
+
+fn ecom_bounce_with_mode(entity: &mut Entity, ctx: &SimContext<'_>, check_tiles: bool) {
     let (rw, rh) = ctx.room_size_px;
     let ox = i32::from(entity.home_room.col) * rw;
     let oy = i32::from(entity.home_room.row) * rh;
     let lx = entity.pos.pixel_x() - ox;
     let ly = entity.pos.pixel_y() - oy;
 
-    let dir8 = usize::from(((entity.angle.wrapping_add(2)) & 0x1C) >> 2);
+    // Exact `0C:4253` 8-direction probe index: cardinal angles (0,8,16,24) -> 0,2,4,6;
+    // any non-cardinal angle snaps to the quadrant diagonal (1,3,5,7).
+    let a = entity.angle & 0x1F;
+    let dir8 = if (a & 0x07) == 0 {
+        usize::from(a >> 2)
+    } else {
+        usize::from(((a >> 3) * 2) + 1)
+    };
     let probes: [(i32, i32); 4] = match dir8 {
         0 => [(-5, -4), (4, -4), (0, 0), (0, 0)],
         1 => [(-5, -4), (4, -4), (6, -1), (6, 5)],
@@ -376,8 +394,14 @@ pub fn ecom_bounce_off_screen_boundary(entity: &mut Entity, ctx: &SimContext<'_>
     for (dx, dy) in probes {
         let px = lx + dx;
         let py = ly + dy;
-        let oob = px < 0 || px >= rw || py < 0 || py >= rh;
-        walls = (walls << 1) | u8::from(oob);
+        let mut hit = px < 0 || px >= rw || py < 0 || py >= rh;
+        if !hit && check_tiles {
+            let wx = ox + px;
+            let wy = oy + py;
+            let col = ctx.world.collision_at_world_px(wx, wy);
+            hit = is_quadrant_solid(col, wx.rem_euclid(16), wy.rem_euclid(16));
+        }
+        walls = (walls << 1) | u8::from(hit);
     }
 
     let mut c = 0u8;

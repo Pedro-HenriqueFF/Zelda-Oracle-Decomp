@@ -626,7 +626,7 @@ fn keese_flies_across_solid_walls_and_stalfos_dodges_sword_in_both_roms() {
             rom.game_id()
         );
 
-        // Verify Stalfos (`0x31`) leaps into the air (`state == 1`, `z_subpx > 0`) when Link swings nearby.
+        // Verify Stalfos (`0x31`, `subid = 1`) leaps into the air (`state == 0x0B`, `z_subpx > 0`) when Link swings nearby.
         let open_world = TestTileWorld::new(region);
         let mut sim_s = WorldSim::new();
         let mut link_s = LinkState::spawn_at(WorldPos::from_pixels(48, 64));
@@ -636,7 +636,7 @@ fn keese_flies_across_solid_walls_and_stalfos_dodges_sword_in_both_roms() {
                 kind: EntityKind::Enemy,
                 game: rom.game_id(),
                 rom_id: ENEMY_STALFOS,
-                subid: 0,
+                subid: 1,
                 var03: 0,
                 home_room: room,
                 pos: WorldPos::from_pixels(80, 64), // 32 px away — outside sword blade, inside 48 px dodge trigger
@@ -656,7 +656,7 @@ fn keese_flies_across_solid_walls_and_stalfos_dodges_sword_in_both_roms() {
             };
             sim_s.step_with_world(&mut link_s, input, region, &open_world, &data);
             if let Some(st) = sim_s.entities().iter().find(|e| e.id == stalfos_id) {
-                if st.state == 1 && st.z_subpx > 0 {
+                if st.state == 0x0B && st.z_subpx > 0 {
                     saw_dodge_jump = true;
                     break;
                 }

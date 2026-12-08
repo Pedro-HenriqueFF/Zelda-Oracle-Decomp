@@ -126,6 +126,12 @@
     - State `0x09` (`0D:5DD4` S / `0E:5DAE` A): moves via `0D:4156`; `counter1--` -> `0` returns to `state = 0x08, counter1 = 0x10`.
     - State `0x0A` (`0D:5DE7` S / `0E:5DC1` A): `counter1--` -> `0` calls `0D:5E58` (`speedZ = -$0200`, `state = 0x0B`, `speed = 0x28`, `SFX 0x8F`) + `ecom_updateAngleTowardTarget`.
     - State `0x0B` (`0D:5DF2` S / `0E:5DCC` A): moves via `0D:4153` + `00:1F04` (`g = 0x28`); on land, returns to `state = 0x08, counter1 = 0x10`.
+  - **`ENEMY_STALFOS` (`0x31`, `0D:45E4` S / `0E:45C5` A):**
+    - Bank `03` 32-direction velocity table `0x32` (`03:436B`, `320` subpx/t): `[320, 313, 295, 266, 226, 177, 122, 62, 0]`; `0x28` (`03:42CB`, `256` subpx/t): `[256, 251, 236, 212, 181, 142, 97, 49, 0]`.
+    - `0D:4718` (`subid != 0`): if Link is using an item/sword (`($CC7A S / $CC5F A) & 0xF0 != 0`) and `state < 0x0A` within `0x2C` Manhattan px (`00:1F60`), jumps to `state = 0x0A` (dodge leap: `speedZ = -$0200`, `speed = 0x32`, `angle = (toward + 0x10) & 0x1F`, `g = 0x20`).
+    - State `0x00` (`0D:461D` S / `0E:45FE` A): enters State `0x08`.
+    - State `0x08` (`0D:462F` S / `0E:4610` A): rolls `rand & 7` (for `subid == 2`, `0` -> State `0x0C` spawn `Part 0x1C`), else `0D:46CA`: `ecom_getRandomBits($1F0F, mask_a=$30)` -> `state = 0x09`, `speed = 0x14`, `counter1 = 0x20 + (a & 0x30)`, `angle = (l & 0x0F == 1) ? toward : (h & 0x1F)`.
+    - State `0x09` (`0D:4648` S / `0E:4629` A): `counter1--` -> `0` sets `state = 0x08`; bounces off walls/holes via `ecom_bounceOffWallsAndHoles` (`0D:42DE` S / `0E:42DE` A) and moves via `objectApplySpeed`.
   - **Parts & Audio Tables:** `partDataTable` (`3F:6103` S / `3F:60CD` A, loader `3F:43C9..4400`, 8-byte `[gfx_id, coll_mode|0x80, (ry<<4)|rx, neg_dmg, health, oam_tile_base, oam_flags, ?]`), `PART_LIGHTABLE_TORCH` (`10:4524` S / `11:44CC` A), `PART_BUTTON` (`10:477C` S / `11:4724` A), Bank `39` sound/music pointer table (`39:57CF` S / `39:5748` A, 3 bytes `[bank_off, lo, hi]`).
 - **Gameplay Common Particles (`Interaction 0x00..=0x0F`, cut-bush leaves):** Loaded from `gfxHeaderComp[0x83]` (`02:512F` S / `02:5164` A) into VRAM Bank 1 `$8000..=$84DF` (78 tiles).
 
