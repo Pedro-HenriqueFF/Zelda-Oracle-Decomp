@@ -454,10 +454,10 @@ notes = ""
 [[enemies]]
 id = "0x0C"
 name = "ENEMY_ARROW_MOBLIN"
-status = "todo"
+status = "blocked"
 seasons_addr = "0c:498a"
 ages_addr = "0d:496b"
-notes = "Legacy heuristic AI — pending SM83 port & trace verification"
+notes = "Blocked after 3 attempts: SM83 AI matches bit-exact, but PyBoy trace has 1-frame GBC CPU lag (repeated wFrameCounter) on Part 0x1A spawn in Seasons g0 r0x8E which diff_oracle.rs does not skip"
 
 [[enemies]]
 id = "0x0D"
@@ -1590,10 +1590,10 @@ notes = ""
 [[parts]]
 id = "0x1A"
 name = "PART_ENEMY_ARROW"
-status = "todo"
+status = "blocked"
 seasons_addr = "10:5124"
 ages_addr = "11:50c1"
-notes = "Pending SM83 trace verification"
+notes = "Blocked after 3 attempts: 1-frame GBC CPU lag (repeated wFrameCounter) on Part 0x1A spawn in PyBoy trace; diff_oracle.rs steps 1:1 per frame"
 
 [[parts]]
 id = "0x1B"
