@@ -446,10 +446,10 @@ notes = ""
 [[enemies]]
 id = "0x0B"
 name = "ENEMY_LEEVER"
-status = "todo"
+status = "blocked"
 seasons_addr = "0c:47ab"
 ages_addr = "0d:478c"
-notes = ""
+notes = "Blocked after 3 attempts: Seasons leever_ai frame 46 State 8 tile roll 0x54 (72,88) rejected in GBC despite col=0x00 in room metatile table"
 
 [[enemies]]
 id = "0x0C"
