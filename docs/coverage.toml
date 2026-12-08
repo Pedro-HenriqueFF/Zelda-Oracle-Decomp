@@ -846,10 +846,10 @@ notes = ""
 [[enemies]]
 id = "0x3D"
 name = "ENEMY_SWORD_MOBLIN"
-status = "todo"
+status = "blocked"
 seasons_addr = "0d:5586"
 ages_addr = "0e:5560"
-notes = "Legacy heuristic AI — pending SM83 port & trace verification"
+notes = "No room in Seasons (AZ7E) spawns 0x3D across groups 0..7 (Ages-only enemy); State 0 also spawns child Part 0x1D requiring relatedObj1/2"
 
 [[enemies]]
 id = "0x3E"
