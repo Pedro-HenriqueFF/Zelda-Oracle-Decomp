@@ -542,9 +542,9 @@ fn red_zol_splits_into_two_gels_and_green_zol_hops_in_both_roms() {
             rom.game_id()
         );
 
-        // Green Zol (`0x34`, `subid = 0`) hops into the air (`z_subpx > 0`).
+        // Green Zol (`0x34`, `subid = 0`) pops up & hops into the air (`z_subpx > 0`) when Link is within 0x28 px.
         let mut sim2 = WorldSim::new();
-        let mut link2 = LinkState::spawn_at(WorldPos::from_pixels(120, 64));
+        let mut link2 = LinkState::spawn_at(WorldPos::from_pixels(96, 64));
         let green_id = sim2.spawn_entity_with_data(
             EntitySpawnRequest {
                 kind: EntityKind::Enemy,

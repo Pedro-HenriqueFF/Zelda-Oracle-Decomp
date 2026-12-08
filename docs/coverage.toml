@@ -774,7 +774,7 @@ notes = ""
 [[enemies]]
 id = "0x34"
 name = "ENEMY_ZOL"
-status = "todo"
+status = "trace-verified"
 seasons_addr = "0d:494c"
 ages_addr = "0e:492d"
 notes = "Legacy heuristic AI — pending SM83 port & trace verification"

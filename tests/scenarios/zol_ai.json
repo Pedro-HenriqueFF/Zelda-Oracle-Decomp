@@ -1,0 +1,57 @@
+{
+  "name": "zol_ai",
+  "covers": [
+    "enemies.0x34"
+  ],
+  "seasons": {
+    "warp": {
+      "group": 4,
+      "room": "0x35",
+      "x": 24,
+      "y": 88,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 1,
+      "clear_interactions": true,
+      "keep_enemy_ids": [52],
+      "settle_frames": 0,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 45, "buttons": ["right"] },
+      { "frames": 135, "buttons": [] }
+    ]
+  },
+  "ages": {
+    "warp": {
+      "group": 4,
+      "room": "0x5F",
+      "x": 88,
+      "y": 88,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 2,
+      "clear_interactions": true,
+      "keep_enemy_ids": [52],
+      "settle_frames": 0,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 45, "buttons": ["down"] },
+      { "frames": 135, "buttons": [] }
+    ]
+  },
+  "diff": {
+    "check_rng": "exact",
+    "check_enemies": [52],
+    "min_rng_transitions": 0,
+    "unmapped_allowlist": [
+      "anim_counter",
+      "anim_param",
+      "oam_tile_base",
+      "vars_30_3f_other"
+    ]
+  }
+}
