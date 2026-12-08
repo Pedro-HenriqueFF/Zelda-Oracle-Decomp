@@ -1,0 +1,19 @@
+# Unattended Port Run — 2026-12-08 (overworld-enemies)
+- **Branch:** `auto/overworld-enemies`
+- **Stop Reason:** `scope complete` (all 8 bounded Overworld & D1 pilot enemies resolved: 5 promoted to `trace-verified`, 3 enemies + 1 spawned part marked `blocked` with actionable notes)
+- **Gate:** `cargo run -p xtask -- verify` -> PASS
+- **Promoted to `trace-verified`:**
+  - `enemies.0x20` (`ENEMY_ARROW_MASKED_MOBLIN`, `0C:498A` S / `0D:496B` A) — commit `59f6d75`, scenario `tests/scenarios/masked_moblin_ai.json`, reviewer: PASS
+  - `enemies.0x32` (`ENEMY_KEESE`, `0D:473B` S / `0E:471C` A) — commit `8c08e1b`, scenario `tests/scenarios/keese_ai.json`, reviewer: PASS
+  - `enemies.0x34` (`ENEMY_ZOL`, `0D:494C` S / `0E:492D` A) — commit `6f4bdbb`, scenario `tests/scenarios/zol_ai.json`, reviewer: PASS
+  - `enemies.0x43` (`ENEMY_GEL`, `0D:5D6A` S / `0E:5D44` A) — commit `ffc7b20`, scenario `tests/scenarios/gel_ai.json`, reviewer: PASS
+  - `enemies.0x31` (`ENEMY_STALFOS`, `0D:45E4` S / `0E:45C5` A) — commit `4af1963`, scenario `tests/scenarios/stalfos_ai.json`, reviewer: PASS
+- **Marked `blocked`:**
+  - `enemies.0x0C` & `parts.0x1A` (commit `31035fc`) — Blocked after 3 attempts: SM83 AI matches bit-exact, but PyBoy trace hits a 1-frame GBC CPU lag (repeated `wFrameCounter`) on `Part 0x1A` spawn in Seasons `g0 r0x8E` which `diff_oracle.rs` does not skip.
+  - `enemies.0x0B` (commit `d26f0ae`) — Blocked after 3 attempts: Seasons `leever_ai` frame 46 State 8 tile roll `0x54` `(72, 88)` rejected in GBC despite `col=0x00` in room metatile table.
+  - `enemies.0x3D` (commit `f33ad11`) — No room in Seasons (`AZ7E`) spawns `0x3D` across groups `0..=7` (Ages-only enemy); State `0` also spawns child `Part 0x1D` requiring `relatedObj1/2`.
+- **Coverage Delta:**
+  - Strict Trace-Verified: `3.75%` (`8` trace-verified) -> `4.45%` (`13` trace-verified)
+  - Weighted Parity Score (0.5/1.0): `13.91%` -> `14.61%`
+  - Weighted Implementation Coverage: `24.07%` -> `24.78%` (`13` trace-verified, `130` implemented, `755` todo, `4` blocked)
+- **Next Recommended `todo`:** `enemies.0x1A` (`ENEMY_SAND_CRAB`) or `enemies.0x12` (`ENEMY_GIBDO`)
