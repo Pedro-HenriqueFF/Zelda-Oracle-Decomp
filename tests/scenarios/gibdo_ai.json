@@ -1,0 +1,61 @@
+{
+  "name": "gibdo_ai",
+  "covers": [
+    "enemies.0x12"
+  ],
+  "seasons": {
+    "warp": {
+      "group": 4,
+      "room": "0xB0",
+      "x": 120,
+      "y": 24,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 2,
+      "clear_interactions": true,
+      "keep_enemy_ids": [18],
+      "settle_frames": 30,
+      "rng": [42, 77]
+    },
+    "inputs": [
+      { "frames": 240, "buttons": [] }
+    ]
+  },
+  "ages": {
+    "warp": {
+      "group": 4,
+      "room": "0x6E",
+      "x": 40,
+      "y": 40,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 1,
+      "clear_interactions": true,
+      "keep_enemy_ids": [18],
+      "settle_frames": 30,
+      "rng": [42, 77]
+    },
+    "inputs": [
+      { "frames": 240, "buttons": [] }
+    ]
+  },
+  "diff": {
+    "check_rng": "exact",
+    "min_rng_transitions": 4,
+    "check_enemies": [18],
+    "unmapped_allowlist": [
+      "anim_counter",
+      "anim_param",
+      "invincibility",
+      "knockback",
+      "oam_flags",
+      "oam_tile_base",
+      "var03",
+      "state2",
+      "counter2",
+      "vars_30_3f_other"
+    ]
+  }
+}

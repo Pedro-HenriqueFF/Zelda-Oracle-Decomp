@@ -502,10 +502,10 @@ notes = ""
 [[enemies]]
 id = "0x12"
 name = "ENEMY_GIBDO"
-status = "todo"
+status = "trace-verified"
 seasons_addr = "0c:5021"
 ages_addr = "0d:5002"
-notes = ""
+notes = "Verified by scenario(s): gibdo_ai"
 
 [[enemies]]
 id = "0x13"
