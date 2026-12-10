@@ -1,0 +1,64 @@
+{
+  "name": "arrow_moblin_ai",
+  "covers": [
+    "enemies.0x0C",
+    "parts.0x1A"
+  ],
+  "seasons": {
+    "warp": {
+      "group": 0,
+      "room": "0x7E",
+      "x": 136,
+      "y": 88,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 3,
+      "clear_interactions": true,
+      "keep_enemy_ids": [12],
+      "settle_frames": 30,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 240, "buttons": [] }
+    ]
+  },
+  "ages": {
+    "warp": {
+      "group": 0,
+      "room": "0x84",
+      "x": 40,
+      "y": 24,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 2,
+      "clear_interactions": true,
+      "keep_enemy_ids": [12],
+      "settle_frames": 30,
+      "rng": [55, 13]
+    },
+    "inputs": [
+      { "frames": 240, "buttons": [] }
+    ]
+  },
+  "diff": {
+    "check_rng": "exact",
+    "min_rng_transitions": 4,
+    "check_enemies": [12],
+    "check_parts": [26],
+    "require_part_seen": [26],
+    "unmapped_allowlist": [
+      "anim_counter",
+      "anim_param",
+      "invincibility",
+      "knockback",
+      "oam_flags",
+      "oam_tile_base",
+      "var03",
+      "state2",
+      "counter2",
+      "vars_30_3f_other"
+    ]
+  }
+}

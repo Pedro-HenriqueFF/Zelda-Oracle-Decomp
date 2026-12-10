@@ -2,6 +2,7 @@
 //! both Oracle of Seasons (`AZ7E`) and Oracle of Ages (`AZ8E`).
 
 pub mod keese;
+pub mod leever;
 pub mod moblin;
 pub mod octorok;
 pub mod pickups;
@@ -17,6 +18,7 @@ use crate::entity::{BehaviorRegistry, Entity, EntityKind, SimContext};
 // in both Oracle of Seasons (`AZ7E`) and Oracle of Ages (`AZ8E`).
 // Note: `0x0B` = Leever, `0x12` = Gibdo, `0x1B` = Spiny Beetle, `0x1E` = Hardhat Beetle.
 pub const ENEMY_OCTOROK: u8 = 0x09;
+pub const ENEMY_LEEVER: u8 = 0x0B;
 pub const ENEMY_ARROW_MOBLIN: u8 = 0x0C;
 pub const ENEMY_MASKED_MOBLIN: u8 = 0x20;
 pub const ENEMY_STALFOS: u8 = 0x31;
@@ -36,6 +38,7 @@ pub const INTERACTION_KILL_ENEMY_PUFF: u8 = 0x02;
 /// Registers all core overworld enemy, projectile, pickup, and particle behaviors.
 pub fn register_core_behaviors(registry: &mut BehaviorRegistry) {
     registry.register_shared(EntityKind::Enemy, ENEMY_OCTOROK, octorok::OctorokBehavior);
+    registry.register_shared(EntityKind::Enemy, ENEMY_LEEVER, leever::LeeverBehavior);
     registry.register_shared(
         EntityKind::Projectile,
         PART_OCTOROK_ROCK,
