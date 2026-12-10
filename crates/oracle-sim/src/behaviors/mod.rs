@@ -9,6 +9,7 @@ pub mod moblin;
 pub mod octorok;
 pub mod pickups;
 pub mod rope;
+pub mod spark;
 pub mod stalfos;
 pub mod tektite;
 pub mod zol;
@@ -27,6 +28,7 @@ pub const ENEMY_ARROW_MOBLIN: u8 = 0x0C;
 pub const ENEMY_LYNEL: u8 = 0x0D;
 pub const ENEMY_ROPE: u8 = 0x10;
 pub const ENEMY_GIBDO: u8 = 0x12;
+pub const ENEMY_SPARK: u8 = 0x13;
 pub const ENEMY_MASKED_MOBLIN: u8 = 0x20;
 pub const ENEMY_TEKTITE: u8 = 0x30;
 pub const ENEMY_STALFOS: u8 = 0x31;
@@ -56,6 +58,7 @@ pub fn register_core_behaviors(registry: &mut BehaviorRegistry) {
     registry.register_shared(EntityKind::Part, PART_LYNEL_BEAM, lynel::LynelBeamBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_ROPE, rope::RopeBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_GIBDO, gibdo::GibdoBehavior);
+    registry.register_shared(EntityKind::Enemy, ENEMY_SPARK, spark::SparkBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_LEEVER, leever::LeeverBehavior);
     registry.register_shared(
         EntityKind::Projectile,

@@ -510,10 +510,10 @@ notes = "Verified by scenario(s): gibdo_ai"
 [[enemies]]
 id = "0x13"
 name = "ENEMY_0x13"
-status = "todo"
+status = "trace-verified"
 seasons_addr = "0c:50a2"
 ages_addr = "0d:5083"
-notes = ""
+notes = "Verified by scenario(s): spark_ai"
 
 [[enemies]]
 id = "0x14"

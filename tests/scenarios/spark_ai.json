@@ -1,0 +1,60 @@
+{
+  "name": "spark_ai",
+  "covers": [
+    "enemies.0x13"
+  ],
+  "seasons": {
+    "warp": {
+      "group": 4,
+      "room": "0xAC",
+      "x": 120,
+      "y": 88,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 1,
+      "clear_interactions": true,
+      "keep_enemy_ids": [19],
+      "settle_frames": 20,
+      "rng": [47, 91]
+    },
+    "inputs": [
+      { "frames": 240, "buttons": [] }
+    ]
+  },
+  "ages": {
+    "warp": {
+      "group": 4,
+      "room": "0x36",
+      "x": 24,
+      "y": 152,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 1,
+      "clear_interactions": true,
+      "keep_enemy_ids": [19],
+      "settle_frames": 20,
+      "rng": [47, 91]
+    },
+    "inputs": [
+      { "frames": 240, "buttons": [] }
+    ]
+  },
+  "diff": {
+    "check_rng": "exact",
+    "check_enemies": [19],
+    "unmapped_allowlist": [
+      "anim_counter",
+      "anim_param",
+      "invincibility",
+      "knockback",
+      "oam_flags",
+      "oam_tile_base",
+      "var03",
+      "state2",
+      "counter2",
+      "vars_30_3f_other"
+    ]
+  }
+}
