@@ -1,0 +1,19 @@
+# Unattended Port Run — 2026-12-09 (overworld-enemies-2)
+- **Branch:** `auto/overworld-enemies-2`
+- **Stop Reason:** `scope complete` (all 8 bounded Overworld & Dungeon Batch 2 enemies resolved: 6 enemies + 1 spawned projectile Part promoted to `trace-verified`, 2 enemies marked `blocked` on missing `relatedObj1/2` subsystem)
+- **Gate:** `cargo run -p xtask -- verify` -> PASS
+- **Promoted to `trace-verified`:**
+  - `enemies.0x12` (`ENEMY_GIBDO`, `0C:5021` S / `0D:5002` A) — commit `c8d22a3`, scenario `tests/scenarios/gibdo_ai.json` (S `g4 r0xB0`, A `g4 r0x6E`), reviewer: PASS
+  - `enemies.0x30` (`ENEMY_TEKTITE`, `0D:450F` S / `0E:44F0` A; also upgraded `ecom_apply_velocity_topdown` to full 8-direction `0C:4253`/`0C:425E` probe table) — commit `42530b1`, scenario `tests/scenarios/tektite_ai.json` (S `g0 r0x80`, A `g0 r0x31`), reviewer: PASS
+  - `enemies.0x0D` (`ENEMY_LYNEL`, `0C:4A96` S / `0D:4A77` A) & `parts.0x1B` (`PART_LYNEL_BEAM`, `10:51AF` S / `11:514C` A) — commit `13a1e94`, scenario `tests/scenarios/lynel_ai.json` (S `g5 r0x24`, A `g4 r0xD3`, `require_part_seen: [27]`), reviewer: PASS
+  - `enemies.0x10` (`ENEMY_ROPE`, `0C:4E2A` S / `0D:4E0B` A; deduplicated `object_check_centered_with_link` `00:1FAC`/`00:1FEE`) — commit `8ccb40e`, scenario `tests/scenarios/rope_ai.json` (S `g4 r0xAC`, A `g4 r0x1C`), reviewer: PASS
+  - `enemies.0x13` (`ENEMY_SPARK`, `0C:50A2` S / `0D:5083` A) — commit `577fec5`, scenario `tests/scenarios/spark_ai.json` (S `g4 r0xAC`, A `g4 r0x36`), reviewer: PASS
+  - `enemies.0x33` (`ENEMY_BABY_CUCCO`, `0D:488D` S / `0E:486E` A) — commit `5cccc13`, scenario `tests/scenarios/baby_cucco_ai.json` (S `g3 r0x80`, A `g2 r0xE3`), reviewer: PASS (after fixing `docs/ROM_SPEC.md` bullet placement)
+- **Marked `blocked`:**
+  - `enemies.0x1B` (`ENEMY_SPINY_BEETLE`, commit `6fbdd51`) — Missing `relatedObj1/2` (`0x96..0x99`) subsystem and `ENEMY_0x58` bush/rock cover child (`0C:5807/58AE` S, `0D:57E8/588F` A).
+  - `enemies.0x0A` (`ENEMY_BOOMERANG_MOBLIN`, commit `fb76554`) — Missing `relatedObj1/2` (`0x96..0x99`) subsystem for `PART_MOBLIN_BOOMERANG` (`0x21`) parent-child return link (`0C:46F5/4789` S, `0D:46D6/476A` A).
+- **Coverage Delta:**
+  - Strict Trace-Verified: `4.79%` (`16` trace-verified) -> `5.69%` (`23` trace-verified, `+7`: 6 enemies + 1 part)
+  - Weighted Parity Score (0.5/1.0): `14.95%` -> `15.85%` (`+0.90%`)
+  - Weighted Implementation Coverage: `25.11%` -> `26.01%` (`+0.90%`; `23` trace-verified, `130` implemented, `746` todo, `3` blocked)
+- **Next Recommended `todo`:** Implement the `relatedObj1/2` (`0x96..0x99`) parent-child link subsystem in `oracle-sim` (unblocks `enemies.0x1B` Spiny Beetle, `enemies.0x0A` Boomerang Moblin + `parts.0x21`, and Sword/Pig Moblin `0x3D`), or continue standalone dual-ROM enemies (`enemies.0x1A` Sand Crab, `enemies.0x1E` Hardhat Beetle, `enemies.0x14` Whisp).
