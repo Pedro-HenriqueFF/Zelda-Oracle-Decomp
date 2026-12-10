@@ -76,7 +76,7 @@ impl EntityBehavior for StalfosBehavior {
                     entity.state = 0x08;
                 }
                 ecom_bounce_off_walls_and_holes(entity, ctx);
-                apply_speed_32dir(entity);
+                apply_speed_32dir(entity, ctx);
             }
             // State 0x0A (`0D:465D` S / `0E:463E` A): launch dodge-jump away from Link.
             0x0A => {
@@ -92,7 +92,7 @@ impl EntityBehavior for StalfosBehavior {
                 entity.z_subpx += entity.vel_z;
                 entity.vel_z -= 0x20;
                 if entity.z_subpx > 0 {
-                    apply_speed_32dir(entity);
+                    apply_speed_32dir(entity, ctx);
                 } else {
                     entity.z_subpx = 0;
                     entity.vel_z = 0;

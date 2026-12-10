@@ -20,6 +20,7 @@ fn print_usage() {
     println!("  oracle-inspect ptrs --game <seasons|ages> --addr <BB:AAAA> [--count <n>] [--stride <2|3>] [--dir <path>]");
     println!("  oracle-inspect dump-map --game <seasons|ages> --group <0..5> [--season <0..3>] [--room <hex>] --out <file.png> [--dir <path>]");
     println!("  oracle-inspect objects --game <seasons|ages> --group <0..7> --room <hex> [--dir <path>]");
+    println!("  oracle-inspect find-enemy --id <hex> [--subid <hex>] [--game <seasons|ages|both>] [--limit <n>] [--dir <path>]");
     println!("  oracle-inspect room --game <seasons|ages> --group <0..5> --room <hex> [--season <0..3>] [--dir <path>]");
     println!("  oracle-inspect text --game <seasons|ages> --group <hex> --index <hex> [--dir <path>]");
     println!("  oracle-inspect font --game <seasons|ages> --out <file.png> [--dir <path>]");
@@ -869,6 +870,90 @@ fn cmd_coverage(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_find_enemy(args: &[String]) -> Result<(), String> {
+    let dir = get_flag(args, "--dir")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let id_str = get_flag(args, "--id").ok_or("missing required flag --id <hex>")?;
+    let target_id = u8::try_from(parse_num(&id_str)?)
+        .map_err(|_| format!("--id out of 0..=0xFF range: {id_str}"))?;
+    let subid_filter = match get_flag(args, "--subid") {
+        Some(s) => Some(
+            u8::try_from(parse_num(&s)?)
+                .map_err(|_| format!("--subid out of 0..=0xFF range: {s}"))?,
+        ),
+        None => None,
+    };
+    let limit = match get_flag(args, "--limit") {
+        Some(s) => parse_num(&s)?,
+        None => 32,
+    };
+    let game_flag = get_flag(args, "--game").unwrap_or_else(|| "both".to_string());
+    let games: Vec<GameId> = match game_flag.to_ascii_lowercase().as_str() {
+        "both" => vec![GameId::Seasons, GameId::Ages],
+        other => {
+            let g = GameId::parse_cli(other)
+                .ok_or_else(|| format!("unknown --game {other:?} (use seasons, ages, or both)"))?;
+            vec![g]
+        }
+    };
+
+    let roms = RomSet::discover(&dir).map_err(|e| e.to_string())?;
+    for game in games {
+        let rom = roms
+            .get(game)
+            .ok_or_else(|| format!("{} ROM not found in {}", game.display_name(), dir.display()))?;
+        println!("=== {} (enemy 0x{:02X}) ===", rom.game_id().display_name(), target_id);
+        let mut total_matches = 0usize;
+        let mut matching_rooms = 0usize;
+        let mut printed = 0usize;
+
+        for group in 0u8..=7 {
+            for room in 0x00u8..=0xFF {
+                let Ok(list) = objects::load_room_objects(rom, group, room) else {
+                    continue;
+                };
+                let mut room_has_match = false;
+                for s in &list.spawns {
+                    if s.kind == objects::ObjectKind::Enemy
+                        && s.id == target_id
+                        && subid_filter.is_none_or(|sub| s.subid == sub)
+                    {
+                        total_matches += 1;
+                        room_has_match = true;
+                        if limit == 0 || printed < limit {
+                            println!(
+                                "  g{group} r0x{room:02X}  id=0x{:02X} sub=0x{:02X}  op=0x{:02X}  pos={:?}  cond=0x{:02X}  phase={:?}  total_spawns={}",
+                                s.id,
+                                s.subid,
+                                s.source_opcode,
+                                s.position,
+                                s.condition_mask,
+                                s.event_phase,
+                                list.spawns.len()
+                            );
+                            printed += 1;
+                        }
+                    }
+                }
+                if room_has_match {
+                    matching_rooms += 1;
+                }
+            }
+        }
+        println!(
+            "  Summary: {total_matches} spawn(s) across {matching_rooms} room(s){}",
+            if limit > 0 && total_matches > printed {
+                format!(" (showing first {printed}; pass --limit 0 for all)")
+            } else {
+                String::new()
+            }
+        );
+        println!();
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let Some(cmd) = args.get(1).map(String::as_str) else {
@@ -886,6 +971,7 @@ fn main() -> ExitCode {
         "dump-map" => cmd_dump_map(&args[2..]),
         "dump-ui" => cmd_dump_ui(&args[2..]),
         "objects" => cmd_objects(&args[2..]),
+        "find-enemy" => cmd_find_enemy(&args[2..]),
         "room" => cmd_room(&args[2..]),
         "tileset" => cmd_tileset(&args[2..]),
         "text" => cmd_text(&args[2..]),

@@ -54,9 +54,9 @@ pub const PEGASUS_WALK_SPEED_SUBPX: i32 = 384;
 pub const PEGASUS_DIAG_SPEED_SUBPX: i32 = 271;
 /// Exact SM83 Pegasus Seed boost duration (`06:4DA0`: `480` ticks = 8 seconds).
 pub const PEGASUS_DURATION_TICKS: u16 = 480;
-/// Exact SM83 Bomb fuse duration (`itemAnimationTable`: `79 + 1` init + `9 * 4` flash = 116 ticks).
-pub const BOMB_FUSE_TICKS: u8 = 116;
-/// Exact SM83 Bomb explosion active duration (`07:545A` / `itemAnimationTable`: 35 ticks `f117..=f151`).
+/// Exact SM83 Bomb fuse duration (`itemAnimationTable`: `79 + 9 * 4` = 115 game-loop ticks `f1` -> `f116`).
+pub const BOMB_FUSE_TICKS: u8 = 115;
+/// Exact SM83 Bomb explosion active duration (`07:545A` / `itemAnimationTable`: 35 ticks `f116..=f150`).
 pub const BOMB_EXPLOSION_TICKS: u8 = 35;
 /// Power Bracelet grab hold duration (`12` ticks) before lifting a tile.
 pub const BRACELET_GRAB_TICKS: u8 = 12;

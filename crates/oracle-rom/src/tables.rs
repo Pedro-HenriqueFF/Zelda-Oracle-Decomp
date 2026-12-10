@@ -311,3 +311,27 @@ pub const fn tables_for(game: GameId) -> &'static RomTableSpec {
         GameId::Ages => &AGES_TABLES,
     }
 }
+
+/// Looks up the exact Bank `03` (`03:404B`) 32-direction 8.8 fixed-point `(dx, dy)`
+/// velocity vector for `(speed, angle)` (`00:1FFF` in Seasons / `00:2041` in Ages).
+///
+/// Returns `(0, 0)` when `speed == 0` or `(angle & 0x80) != 0` (`bit 7, c` guard).
+pub fn lookup_speed_vec_32dir(rom: &crate::OracleRom, speed: u8, angle: u8) -> (i32, i32) {
+    if speed == 0 || (angle & 0x80) != 0 {
+        return (0, 0);
+    }
+    let angle_idx = u16::from(angle & 0x1F);
+    let dy_addr = 0x404Bu16
+        .wrapping_add(u16::from(speed).wrapping_mul(16))
+        .wrapping_add(angle_idx.wrapping_mul(2));
+    let dx_addr = dy_addr.wrapping_add(16);
+    let dy = rom
+        .read_u16_le(BankAddr::new(0x03, dy_addr))
+        .map(|v| v as i16 as i32)
+        .unwrap_or(0);
+    let dx = rom
+        .read_u16_le(BankAddr::new(0x03, dx_addr))
+        .map(|v| v as i16 as i32)
+        .unwrap_or(0);
+    (dx, dy)
+}

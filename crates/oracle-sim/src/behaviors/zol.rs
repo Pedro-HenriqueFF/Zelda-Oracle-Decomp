@@ -166,7 +166,7 @@ impl EntityBehavior for ZolBehavior {
                     let lx = entity.pos.pixel_x() - ox;
                     let ly = entity.pos.pixel_y() - oy;
                     if (8..rw - 8).contains(&lx) && (8..rh - 8).contains(&ly) {
-                        apply_speed_32dir(entity);
+                        apply_speed_32dir(entity, ctx);
                     }
                     if !zol_update_z(entity, 0x28) {
                         entity.counter1 = 0x30;
@@ -238,7 +238,7 @@ impl EntityBehavior for ZolBehavior {
                     }
                 }
                 0x0B => {
-                    apply_speed_32dir(entity);
+                    apply_speed_32dir(entity, ctx);
                     if !zol_update_z(entity, 0x28) {
                         entity.counter1 = 0x18;
                         entity.state = 0x08;
@@ -313,7 +313,7 @@ impl EntityBehavior for GelBehavior {
                 let lx = entity.pos.pixel_x() - ox;
                 let ly = entity.pos.pixel_y() - oy;
                 if (8..rw - 8).contains(&lx) && (8..rh - 8).contains(&ly) {
-                    apply_speed_32dir(entity);
+                    apply_speed_32dir(entity, ctx);
                 }
                 if !zol_update_z(entity, 0x28) {
                     entity.state = 0x08;

@@ -426,6 +426,7 @@ def run_scenario(
         "initial_snapshot": initial_snapshot,
     }
 
+    prev_fc = initial_snapshot["frame_counter"]
     records = []
     for idx, btns in enumerate(frame_inputs):
         desired = set(btns)
@@ -436,6 +437,16 @@ def run_scenario(
         held = desired
 
         pb.tick()
+        # If the GBC game loop lagged past VBlank (e.g., first-time GFX load on
+        # projectile spawn), wFrameCounter ($CC00) will not advance on this LCD
+        # frame. Tick until wFrameCounter advances (bounded to avoid infinite
+        # loops on paused/halted states) so every trace frame maps 1:1 to a
+        # 60 Hz game-loop tick.
+        lag_ticks = 0
+        while (pb.memory[0xCC00] & 0xFF) == prev_fc and lag_ticks < 4:
+            pb.tick()
+            lag_ticks += 1
+        prev_fc = pb.memory[0xCC00] & 0xFF
 
         snap = capture_world_snapshot(pb, game)
         oam = []

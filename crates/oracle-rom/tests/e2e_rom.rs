@@ -1884,3 +1884,35 @@ fn track_c1_weapon_masks_and_sprites_both_roms() {
     let s_sapling = lookup_breakable_tile(&seasons, 0, 0xCA).unwrap().expect("Seasons sapling 0xCA");
     assert_ne!(s_sapling.weapon_mask & EMBER_SEED_WEAPON_MASK, 0);
 }
+
+#[test]
+fn t2_f1_bank03_speed_vec_32dir_both_roms() {
+    use oracle_rom::tables::lookup_speed_vec_32dir;
+
+    let (seasons, ages) = discover_both_roms();
+    for rom in [&seasons, &ages] {
+        assert_eq!(lookup_speed_vec_32dir(rom, 0x00, 0x00), (0, 0));
+        assert_eq!(lookup_speed_vec_32dir(rom, 0x28, 0x80), (0, 0));
+
+        // Cardinal directions (Up=0x00, Right=0x08, Down=0x10, Left=0x18)
+        for (speed, subpx) in [
+            (0x05u8, 32i32),
+            (0x0A, 64),
+            (0x14, 128),
+            (0x1E, 192),
+            (0x28, 256),
+            (0x32, 320),
+            (0x3C, 384),
+            (0x50, 512),
+        ] {
+            assert_eq!(lookup_speed_vec_32dir(rom, speed, 0x00), (0, -subpx));
+            assert_eq!(lookup_speed_vec_32dir(rom, speed, 0x08), (subpx, 0));
+            assert_eq!(lookup_speed_vec_32dir(rom, speed, 0x10), (0, subpx));
+            assert_eq!(lookup_speed_vec_32dir(rom, speed, 0x18), (-subpx, 0));
+        }
+
+        // Exact diagonal (angle = 0x04 -> +x, -y)
+        assert_eq!(lookup_speed_vec_32dir(rom, 0x28, 0x04), (181, -181));
+        assert_eq!(lookup_speed_vec_32dir(rom, 0x3C, 0x04), (271, -271));
+    }
+}

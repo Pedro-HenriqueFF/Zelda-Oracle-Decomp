@@ -129,6 +129,10 @@ pub trait SimDataProvider {
     fn treasure_reward(&self, _treasure_id: u8, _subid: u8) -> Option<ChestRewardInfo> {
         None
     }
+    /// Bank `03` (`03:404B`) 32-direction 8.8 fixed-point velocity lookup (`00:1FFF` S / `00:2041` A).
+    fn speed_vec_32dir(&self, speed: u8, angle: u8) -> (i32, i32) {
+        crate::behaviors::bank03_speed_vec(speed, angle)
+    }
 }
 
 /// Live ROM-backed `SimDataProvider` reading all stats, drops, breakable tile rules, and probes
@@ -263,6 +267,10 @@ impl SimDataProvider for RomSimProvider<'_> {
             hold_up_pose: info.link_hold_up_pose(),
             gfx_index: info.gfx_index,
         })
+    }
+
+    fn speed_vec_32dir(&self, speed: u8, angle: u8) -> (i32, i32) {
+        oracle_rom::tables::lookup_speed_vec_32dir(self.rom, speed, angle)
     }
 }
 

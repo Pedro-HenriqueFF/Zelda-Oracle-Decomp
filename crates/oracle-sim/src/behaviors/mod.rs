@@ -348,8 +348,8 @@ pub fn bank03_speed_vec(speed: u8, angle: u8) -> (i32, i32) {
 }
 
 /// Applies `entity.speed` along 32-direction `entity.angle` (`00:1FDB` `objectApplySpeed`).
-pub fn apply_speed_32dir(entity: &mut Entity) {
-    let (dx, dy) = bank03_speed_vec(entity.speed, entity.angle);
+pub fn apply_speed_32dir(entity: &mut Entity, ctx: &SimContext<'_>) {
+    let (dx, dy) = ctx.data.speed_vec_32dir(entity.speed, entity.angle);
     entity.pos.x_subpx += dx;
     entity.pos.y_subpx += dy;
 }
@@ -490,7 +490,7 @@ fn ecom_apply_velocity_with_probes(
         walls = (walls << 1) | u8::from(solid);
     }
 
-    let (vx, vy) = bank03_speed_vec(entity.speed, entity.angle);
+    let (vx, vy) = ctx.data.speed_vec_32dir(entity.speed, entity.angle);
     let min_sub: u8 = if entity.speed < 0x32 { 0x20 } else { 0x60 };
     let mut moved = false;
 

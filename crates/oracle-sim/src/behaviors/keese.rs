@@ -44,7 +44,7 @@ impl EntityBehavior for KeeseBehavior {
             0x09 => {
                 entity.timer = entity.timer.wrapping_add(1);
                 entity.anim_frame = ((entity.timer / 4) & 1) as u8;
-                apply_speed_32dir(entity);
+                apply_speed_32dir(entity, ctx);
                 ecom_bounce_off_screen_boundary(entity, ctx);
                 if (ctx.frame_counter & 1) != 0 {
                     return;
@@ -64,7 +64,7 @@ impl EntityBehavior for KeeseBehavior {
                 entity.timer = entity.timer.wrapping_add(1);
                 entity.anim_frame = ((entity.timer / 4) & 1) as u8;
                 if entity.counter1 < 0x68 {
-                    apply_speed_32dir(entity);
+                    apply_speed_32dir(entity, ctx);
                     ecom_bounce_off_screen_boundary(entity, ctx);
                 }
                 if (entity.counter1 & 0x0F) == 0 {
