@@ -159,6 +159,10 @@
     - State `0x00` (`0D:461D` S / `0E:45FE` A): enters State `0x08`.
     - State `0x08` (`0D:462F` S / `0E:4610` A): rolls `rand & 7` (for `subid == 2`, `0` -> State `0x0C` spawn `Part 0x1C`), else `0D:46CA`: `ecom_getRandomBits($1F0F, mask_a=$30)` -> `state = 0x09`, `speed = 0x14`, `counter1 = 0x20 + (a & 0x30)`, `angle = (l & 0x0F == 1) ? toward : (h & 0x1F)`.
     - State `0x09` (`0D:4648` S / `0E:4629` A): `counter1--` -> `0` sets `state = 0x08`; bounces off walls/holes via `ecom_bounceOffWallsAndHoles` (`0D:42DE` S / `0E:42DE` A) and moves via `objectApplySpeed`.
+  - **`ENEMY_BABY_CUCCO` (`0x33`, `0D:488D` S / `0E:486E` A):**
+    - State `0x00` (`0D:48A5` S / `0E:4886` A): `ecom_setSpeedAndState8AndVisible` (`speed = $0A` = `64` subpx/t, `state = 0x08`).
+    - State `0x08` (`0D:4904` S / `0E:48E5` A): updates 32-dir `angle` toward Link (`0D:43BF`), sets horizontal `direction` (`0D:4939` S / `0E:491A` A: `1` if `angle < 0x10`, else `0`), checks `00:1F60` (S) / `00:1FA2` (A) Manhattan distance `< $10`: if `>= $10`, walks via `0D:4156` and animates; if `< $10`, calls `getRandomNumber` and hops on `(rand & $3F) == 0` (`state = 0x09`, `speedZ = -$00C0`).
+    - State `0x09` (`0D:492E` S / `0E:490F` A): runs `00:1F04` (S) / `00:1F46` (A) `objectUpdateSpeedZ` with gravity `c = $12` (`18`); animates while airborne and decrements `state` back to `0x08` upon landing.
   - **Parts & Audio Tables:** `partDataTable` (`3F:6103` S / `3F:60CD` A, loader `3F:43C9..4400`, 8-byte `[gfx_id, coll_mode|0x80, (ry<<4)|rx, neg_dmg, health, oam_tile_base, oam_flags, ?]`), `PART_LIGHTABLE_TORCH` (`10:4524` S / `11:44CC` A), `PART_BUTTON` (`10:477C` S / `11:4724` A), Bank `39` sound/music pointer table (`39:57CF` S / `39:5748` A, 3 bytes `[bank_off, lo, hi]`).
 - **Gameplay Common Particles (`Interaction 0x00..=0x0F`, cut-bush leaves):** Loaded from `gfxHeaderComp[0x83]` (`02:512F` S / `02:5164` A) into VRAM Bank 1 `$8000..=$84DF` (78 tiles).
 

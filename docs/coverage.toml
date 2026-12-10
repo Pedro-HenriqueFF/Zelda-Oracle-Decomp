@@ -766,10 +766,10 @@ notes = "Legacy heuristic AI — pending SM83 port & trace verification"
 [[enemies]]
 id = "0x33"
 name = "ENEMY_0x33"
-status = "todo"
+status = "trace-verified"
 seasons_addr = "0d:488d"
 ages_addr = "0e:486e"
-notes = ""
+notes = "Verified by scenario(s): baby_cucco_ai"
 
 [[enemies]]
 id = "0x34"

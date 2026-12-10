@@ -1,6 +1,7 @@
 //! SM83-grounded core enemy AI, projectiles, pickups, and particle behaviors for
 //! both Oracle of Seasons (`AZ7E`) and Oracle of Ages (`AZ8E`).
 
+pub mod baby_cucco;
 pub mod gibdo;
 pub mod keese;
 pub mod leever;
@@ -33,6 +34,7 @@ pub const ENEMY_MASKED_MOBLIN: u8 = 0x20;
 pub const ENEMY_TEKTITE: u8 = 0x30;
 pub const ENEMY_STALFOS: u8 = 0x31;
 pub const ENEMY_KEESE: u8 = 0x32;
+pub const ENEMY_BABY_CUCCO: u8 = 0x33;
 pub const ENEMY_ZOL: u8 = 0x34;
 pub const ENEMY_PIG_MOBLIN: u8 = 0x3D; // Sword/Pig Moblin (0D:5586 S / 0E:5560 A)
 pub const ENEMY_SWORD_MOBLIN: u8 = 0x3D;
@@ -100,6 +102,11 @@ pub fn register_core_behaviors(registry: &mut BehaviorRegistry) {
     registry.register_shared(EntityKind::Enemy, ENEMY_ZOL, zol::ZolBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_GEL, zol::GelBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_KEESE, keese::KeeseBehavior);
+    registry.register_shared(
+        EntityKind::Enemy,
+        ENEMY_BABY_CUCCO,
+        baby_cucco::BabyCuccoBehavior,
+    );
     registry.register_shared(EntityKind::Enemy, ENEMY_TEKTITE, tektite::TektiteBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_STALFOS, stalfos::StalfosBehavior);
 
