@@ -5,7 +5,7 @@ use oracle_rom::sprites::Facing;
 
 use crate::behaviors::{
     apply_cardinal_speed, ecom_apply_velocity_topdown, ecom_cardinal_angle_toward_link,
-    step_knockback, PART_LYNEL_BEAM,
+    object_check_centered_with_link, step_knockback, PART_LYNEL_BEAM,
 };
 use crate::entity::{
     Entity, EntityBehavior, EntityKind, EntitySpawnRequest, Hitbox, SimContext, SimEvent,
@@ -22,22 +22,6 @@ const BEAM_SPAWN_OFFSETS: [(i32, i32, i32, i32); 4] = [
     (8, 5, 6, 3),   // Down
     (2, -8, 3, 6),  // Left
 ];
-
-/// Exact `00:1FAC` (S) / `00:1FEE` (A) `objectCheckCenteredWithLink` with `b = radius`.
-fn object_check_centered_with_link(entity: &Entity, ctx: &SimContext<'_>, radius: u8) -> bool {
-    let c = radius.wrapping_shl(1).wrapping_add(1);
-    let (rw, rh) = ctx.room_size_px;
-    let ox = i32::from(entity.home_room.col) * rw;
-    let oy = i32::from(entity.home_room.row) * rh;
-    let ey = (entity.pos.pixel_y() - oy) as u8;
-    let ex = (entity.pos.pixel_x() - ox) as u8;
-    let ly = (ctx.link.pos.pixel_y() - oy) as u8;
-    let lx = (ctx.link.pos.pixel_x() - ox) as u8;
-    if ly.wrapping_sub(ey).wrapping_add(radius) < c {
-        return true;
-    }
-    lx.wrapping_sub(ex).wrapping_add(radius) < c
-}
 
 /// `0C:4B80` (S) / `0D:4B61` (A): chooses next cardinal angle (aiming at Link with probability
 /// `1 / (var30 + 1)`), and selects charge speed `$28` if centered & facing Link else `$14`.

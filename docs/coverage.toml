@@ -486,10 +486,10 @@ notes = ""
 [[enemies]]
 id = "0x10"
 name = "ENEMY_0x10"
-status = "todo"
+status = "trace-verified"
 seasons_addr = "0c:4e2a"
 ages_addr = "0d:4e0b"
-notes = ""
+notes = "Verified by scenario(s): rope_ai"
 
 [[enemies]]
 id = "0x11"

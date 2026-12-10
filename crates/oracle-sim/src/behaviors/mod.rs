@@ -8,6 +8,7 @@ pub mod lynel;
 pub mod moblin;
 pub mod octorok;
 pub mod pickups;
+pub mod rope;
 pub mod stalfos;
 pub mod tektite;
 pub mod zol;
@@ -24,6 +25,7 @@ pub const ENEMY_OCTOROK: u8 = 0x09;
 pub const ENEMY_LEEVER: u8 = 0x0B;
 pub const ENEMY_ARROW_MOBLIN: u8 = 0x0C;
 pub const ENEMY_LYNEL: u8 = 0x0D;
+pub const ENEMY_ROPE: u8 = 0x10;
 pub const ENEMY_GIBDO: u8 = 0x12;
 pub const ENEMY_MASKED_MOBLIN: u8 = 0x20;
 pub const ENEMY_TEKTITE: u8 = 0x30;
@@ -52,6 +54,7 @@ pub fn register_core_behaviors(registry: &mut BehaviorRegistry) {
         lynel::LynelBeamBehavior,
     );
     registry.register_shared(EntityKind::Part, PART_LYNEL_BEAM, lynel::LynelBeamBehavior);
+    registry.register_shared(EntityKind::Enemy, ENEMY_ROPE, rope::RopeBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_GIBDO, gibdo::GibdoBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_LEEVER, leever::LeeverBehavior);
     registry.register_shared(
@@ -281,6 +284,23 @@ pub fn object_get_angle_toward_point(src_y: u8, src_x: u8, dst_y: u8, dst_x: u8)
     }
 
     ANGLE_TABLE[usize::from(e) * 8 + usize::from(idx)]
+}
+
+/// Exact `00:1FAC` (S) / `00:1FEE` (A) `objectCheckCenteredWithLink` with `b = radius`.
+/// Returns `true` if `|link_y - entity_y| <= radius` OR `|link_x - entity_x| <= radius` (u8 wrap).
+pub fn object_check_centered_with_link(entity: &Entity, ctx: &SimContext<'_>, radius: u8) -> bool {
+    let c = radius.wrapping_shl(1).wrapping_add(1);
+    let (rw, rh) = ctx.room_size_px;
+    let ox = i32::from(entity.home_room.col) * rw;
+    let oy = i32::from(entity.home_room.row) * rh;
+    let ey = (entity.pos.pixel_y() - oy) as u8;
+    let ex = (entity.pos.pixel_x() - ox) as u8;
+    let ly = (ctx.link.pos.pixel_y() - oy) as u8;
+    let lx = (ctx.link.pos.pixel_x() - ox) as u8;
+    if ly.wrapping_sub(ey).wrapping_add(radius) < c {
+        return true;
+    }
+    lx.wrapping_sub(ex).wrapping_add(radius) < c
 }
 
 /// Exact `ecom_updateCardinalAngleTowardTarget` (`0C:43B4` S / `0D:43B4` A).

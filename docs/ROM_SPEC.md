@@ -135,6 +135,10 @@
     - State `0x09` (`0C:4B4B` S / `0D:4B2C` A): `counter1--` -> `0` enters `0x08`; else `0C:4156` walk, re-running `0C:4B80` on wall block.
     - State `0x0A` (`0C:4B58` S / `0D:4B39` A): `counter1--` -> `0` spawns `Part 0x1B` (`0C:437C`), resets `counter1 = 0x30 + (rand & 0x30)`, `speed = $14`, `state = 0x09`.
     - `Part 0x1B` (`10:51AF` S / `11:514C` A): State `0` sets `speed = $78` (`768` subpx/t = `3.0 px/t`) and applies `10:40FE` cardinal `(dy, dx, ry, rx)` offset; State `1` checks `00:2142` room bounds (no wall collision), moves via `objectApplySpeed`, and toggles `oamFlags ^= 7` every 4 frames.
+  - **`ENEMY_ROPE` (`0x10`, `0C:4E2A` S / `0D:4E0B` A):**
+    - State `0x00` (`0C:4E65` S / `0D:4E46` A): `direction = $FF`, `speed = $0F` (`96` subpx/t), `state = 0x08`, `var3f |= 0x10` (`subid != 1`).
+    - `subid == 0` (`0C:4EBF` S / `0D:4EA0` A): State `0x08` (`0C:4EC9` S / `0D:4EAA` A) sets `state = 0x09`, `var30 |= 0x80`, and falls through to State `0x09` (`0C:4ED4` S / `0D:4EB5` A): if `00:1FAC` centered with Link (`b = $0A`) and `counter2 == 0`, aims cardinal toward Link (`0C:43B4`), sets `state = 0x0A`, `speed = $32` (`320` subpx/t), updates horizontal anim (`0C:4FF6`). Else saturating `counter2--` (`0C:43A3`), wrapping `counter1--`; if `0` or blocked by `0C:4156`, calls `0C:4FE6` (`ecom_getRandomBits($1870)`: `angle = h & 0x18`, `counter1 = (l & 0x70) + 0x70`, `0C:4FF6` sets `direction = ((angle & 0x10) >> 4) ^ 1` for horizontal angles only).
+    - State `0x0A` (`0C:4EFC` S / `0D:4EDD` A): charges via `0C:4156` at `$32`; on wall block returns to `state = 0x09`, `speed = $0F`, `counter2 = $40`, and calls `0C:4FE6`.
   - **`ENEMY_GIBDO` (`0x12`, `0C:5021` S / `0D:5002` A):**
     - State `0x00` (`0C:505D` S / `0D:503E` A -> `0C:435E`): `speed = $14` (`128` subpx/t), `state = 0x08`, visible.
     - State `0x08` (`0C:506F` S / `0D:5050` A): sets `state = 0x09`, calls `ecom_getRandomBits($187F)` (`0C:434F`), sets `angle = h & 0x18`, `counter1 = 0x40 + (l & 0x7F)`, animates (`00:275F` S / `00:2818` A).
