@@ -4,6 +4,7 @@
 pub mod gibdo;
 pub mod keese;
 pub mod leever;
+pub mod lynel;
 pub mod moblin;
 pub mod octorok;
 pub mod pickups;
@@ -22,6 +23,7 @@ use crate::entity::{BehaviorRegistry, Entity, EntityKind, SimContext};
 pub const ENEMY_OCTOROK: u8 = 0x09;
 pub const ENEMY_LEEVER: u8 = 0x0B;
 pub const ENEMY_ARROW_MOBLIN: u8 = 0x0C;
+pub const ENEMY_LYNEL: u8 = 0x0D;
 pub const ENEMY_GIBDO: u8 = 0x12;
 pub const ENEMY_MASKED_MOBLIN: u8 = 0x20;
 pub const ENEMY_TEKTITE: u8 = 0x30;
@@ -35,6 +37,7 @@ pub const ENEMY_GEL: u8 = 0x43;
 pub const PART_PICKUP: u8 = 0x01;
 pub const PART_OCTOROK_ROCK: u8 = 0x18;
 pub const PART_MOBLIN_ARROW: u8 = 0x1A;
+pub const PART_LYNEL_BEAM: u8 = 0x1B;
 
 pub const INTERACTION_BUSH_LEAVES: u8 = 0x00;
 pub const INTERACTION_KILL_ENEMY_PUFF: u8 = 0x02;
@@ -42,6 +45,13 @@ pub const INTERACTION_KILL_ENEMY_PUFF: u8 = 0x02;
 /// Registers all core overworld enemy, projectile, pickup, and particle behaviors.
 pub fn register_core_behaviors(registry: &mut BehaviorRegistry) {
     registry.register_shared(EntityKind::Enemy, ENEMY_OCTOROK, octorok::OctorokBehavior);
+    registry.register_shared(EntityKind::Enemy, ENEMY_LYNEL, lynel::LynelBehavior);
+    registry.register_shared(
+        EntityKind::Projectile,
+        PART_LYNEL_BEAM,
+        lynel::LynelBeamBehavior,
+    );
+    registry.register_shared(EntityKind::Part, PART_LYNEL_BEAM, lynel::LynelBeamBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_GIBDO, gibdo::GibdoBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_LEEVER, leever::LeeverBehavior);
     registry.register_shared(

@@ -462,10 +462,10 @@ notes = "Blocked after 3 attempts: SM83 AI matches bit-exact, but PyBoy trace ha
 [[enemies]]
 id = "0x0D"
 name = "ENEMY_0x0D"
-status = "todo"
+status = "trace-verified"
 seasons_addr = "0c:4a96"
 ages_addr = "0d:4a77"
-notes = ""
+notes = "Verified by scenario(s): lynel_ai"
 
 [[enemies]]
 id = "0x0E"
@@ -1598,10 +1598,10 @@ notes = "Blocked after 3 attempts: 1-frame GBC CPU lag (repeated wFrameCounter) 
 [[parts]]
 id = "0x1B"
 name = "PART_0x1B"
-status = "todo"
+status = "trace-verified"
 seasons_addr = "10:51af"
 ages_addr = "11:514c"
-notes = ""
+notes = "Verified by scenario(s): lynel_ai"
 
 [[parts]]
 id = "0x1C"

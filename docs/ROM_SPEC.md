@@ -129,6 +129,12 @@
     - State `0x09` (`0D:5DD4` S / `0E:5DAE` A): moves via `0D:4156`; `counter1--` -> `0` returns to `state = 0x08, counter1 = 0x10`.
     - State `0x0A` (`0D:5DE7` S / `0E:5DC1` A): `counter1--` -> `0` calls `0D:5E58` (`speedZ = -$0200`, `state = 0x0B`, `speed = 0x28`, `SFX 0x8F`) + `ecom_updateAngleTowardTarget`.
     - State `0x0B` (`0D:5DF2` S / `0E:5DCC` A): moves via `0D:4153` + `00:1F04` (`g = 0x28`); on land, returns to `state = 0x08, counter1 = 0x10`.
+  - **`ENEMY_LYNEL` (`0x0D`, `0C:4A96` S / `0D:4A77` A) & `PART_LYNEL_BEAM` (`0x1B`, `10:51AF` S / `11:514C` A):**
+    - State `0x00` (`0C:4AD8` S / `0D:4AB9` A): loads `var30 = [0x07, 0x03, 0x01][subid]` (`0C:4B05` S / `0D:4AE6` A), sets `var3f |= 0x10`, `state = 0x09`, `counter1 = 0x30 + (rand & 0x30)`, and calls `0C:4B80` (`0D:4B61` A) to pick cardinal angle (`rand & var30 != 0` random else toward Link) and speed (`$28` if `00:1FAC` centered within `0x0E` px and facing Link, else `$14`).
+    - State `0x08` (`0C:4B26` S / `0D:4B07` A): `ecom_getRandomBits(var30, $30)` (`0C:434F`); if `(h & var30) == 0`, enters State `0x0A` (`counter1 = 0x08`, cardinal aim toward Link); else enters State `0x09` (`counter1 = 0x30 + (l & 0x30)`) + `0C:4B80`.
+    - State `0x09` (`0C:4B4B` S / `0D:4B2C` A): `counter1--` -> `0` enters `0x08`; else `0C:4156` walk, re-running `0C:4B80` on wall block.
+    - State `0x0A` (`0C:4B58` S / `0D:4B39` A): `counter1--` -> `0` spawns `Part 0x1B` (`0C:437C`), resets `counter1 = 0x30 + (rand & 0x30)`, `speed = $14`, `state = 0x09`.
+    - `Part 0x1B` (`10:51AF` S / `11:514C` A): State `0` sets `speed = $78` (`768` subpx/t = `3.0 px/t`) and applies `10:40FE` cardinal `(dy, dx, ry, rx)` offset; State `1` checks `00:2142` room bounds (no wall collision), moves via `objectApplySpeed`, and toggles `oamFlags ^= 7` every 4 frames.
   - **`ENEMY_GIBDO` (`0x12`, `0C:5021` S / `0D:5002` A):**
     - State `0x00` (`0C:505D` S / `0D:503E` A -> `0C:435E`): `speed = $14` (`128` subpx/t), `state = 0x08`, visible.
     - State `0x08` (`0C:506F` S / `0D:5050` A): sets `state = 0x09`, calls `ecom_getRandomBits($187F)` (`0C:434F`), sets `angle = h & 0x18`, `counter1 = 0x40 + (l & 0x7F)`, animates (`00:275F` S / `00:2818` A).

@@ -1,0 +1,64 @@
+{
+  "name": "lynel_ai",
+  "covers": [
+    "enemies.0x0D",
+    "parts.0x1B"
+  ],
+  "seasons": {
+    "warp": {
+      "group": 5,
+      "room": "0x24",
+      "x": 24,
+      "y": 24,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 1,
+      "clear_interactions": true,
+      "keep_enemy_ids": [13],
+      "settle_frames": 30,
+      "rng": [31, 67]
+    },
+    "inputs": [
+      { "frames": 240, "buttons": [] }
+    ]
+  },
+  "ages": {
+    "warp": {
+      "group": 4,
+      "room": "0xD3",
+      "x": 120,
+      "y": 24,
+      "settle_frames": 2
+    },
+    "inject": {
+      "link_facing": 3,
+      "clear_interactions": true,
+      "keep_enemy_ids": [13],
+      "settle_frames": 30,
+      "rng": [31, 67]
+    },
+    "inputs": [
+      { "frames": 180, "buttons": [] }
+    ]
+  },
+  "diff": {
+    "check_rng": "exact",
+    "min_rng_transitions": 4,
+    "check_enemies": [13],
+    "check_parts": [27],
+    "require_part_seen": [27],
+    "unmapped_allowlist": [
+      "anim_counter",
+      "anim_param",
+      "invincibility",
+      "knockback",
+      "oam_flags",
+      "oam_tile_base",
+      "var03",
+      "state2",
+      "counter2",
+      "vars_30_3f_other"
+    ]
+  }
+}
