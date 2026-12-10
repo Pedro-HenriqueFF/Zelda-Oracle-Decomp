@@ -742,10 +742,10 @@ notes = ""
 [[enemies]]
 id = "0x30"
 name = "ENEMY_0x30"
-status = "todo"
+status = "trace-verified"
 seasons_addr = "0d:450f"
 ages_addr = "0e:44f0"
-notes = ""
+notes = "Verified by scenario(s): tektite_ai"
 
 [[enemies]]
 id = "0x31"

@@ -134,6 +134,12 @@
     - State `0x08` (`0C:506F` S / `0D:5050` A): sets `state = 0x09`, calls `ecom_getRandomBits($187F)` (`0C:434F`), sets `angle = h & 0x18`, `counter1 = 0x40 + (l & 0x7F)`, animates (`00:275F` S / `00:2818` A).
     - State `0x09` (`0C:5084` S / `0D:5065` A): `counter1--`; if `0` or blocked by `ecom_applyVelocityForTopDownEnemy` (`0C:4156` S / `0D:4156` A), sets `state = 0x08`; animates.
     - Fire collision (`$AA == $9B` at `0C:502C` S / `0D:500D` A) enters State `0x0A` (`counter1 = $1E`, `invincibility = 0`), which counts down to `0` and transforms into `ENEMY_STALFOS` `subid 0x02` (`00:2E3A` S / `00:2E59` A).
+  - **`ENEMY_TEKTITE` (`0x30`, `0D:450F` S / `0E:44F0` A):**
+    - State `0x00` (`0D:453B` S / `0E:451C` A): `var31` = `$5A` (even `subid`, Blue) or `$2D` (odd `subid`, Red); `counter1 = (rand & 0x7F) + 1`, `speed = $32` (`320` subpx/t), `state = 0x08`, visible.
+    - State `0x08` (`0D:456C` S / `0E:454D` A): `counter1--`; when `0`, `state = 0x09`, `counter1 = (rand & 0x7F) + var31`, `counter2 = $18` (`24`), `anim = 1`.
+    - State `0x09` (`0D:4589` S / `0E:456A` A): `counter2--`; when `0`, `state = 0x0A`, `anim = 2`.
+    - State `0x0A` (`0D:4594` S / `0E:4575` A): `state = 0x0B`; `rand & 7 != 0` selects `0D:45BA` (`vel_z = -$0156`, `g = $0E`), else `0D:45BD` (`vel_z = -$0180`, `g = $0C`) stored in `var30`; aims at Link (`0D:43BF`), `SFX 0x8F`.
+    - State `0x0B` (`0D:45C0` S / `0E:45A1` A): `ecom_bounceOffScreenBoundary` (`0D:42E5`), `00:1F04` (`g = var30`); while airborne moves via `0D:4153`; on landing (`0D:45CD` S / `0E:45AE` A) sets `counter1 = (rand & 0x7F) + var31`, `state = 0x08`, `anim = 0`.
   - **`ENEMY_STALFOS` (`0x31`, `0D:45E4` S / `0E:45C5` A):**
     - Bank `03` 32-direction velocity table `0x32` (`03:436B`, `320` subpx/t): `[320, 313, 295, 266, 226, 177, 122, 62, 0]`; `0x28` (`03:42CB`, `256` subpx/t): `[256, 251, 236, 212, 181, 142, 97, 49, 0]`.
     - `0D:4718` (`subid != 0`): if Link is using an item/sword (`($CC7A S / $CC5F A) & 0xF0 != 0`) and `state < 0x0A` within `0x2C` Manhattan px (`00:1F60`), jumps to `state = 0x0A` (dodge leap: `speedZ = -$0200`, `speed = 0x32`, `angle = (toward + 0x10) & 0x1F`, `g = 0x20`).

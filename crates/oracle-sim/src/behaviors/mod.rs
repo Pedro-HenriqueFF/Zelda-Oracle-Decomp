@@ -8,6 +8,7 @@ pub mod moblin;
 pub mod octorok;
 pub mod pickups;
 pub mod stalfos;
+pub mod tektite;
 pub mod zol;
 
 use oracle_rom::sprites::Facing;
@@ -23,6 +24,7 @@ pub const ENEMY_LEEVER: u8 = 0x0B;
 pub const ENEMY_ARROW_MOBLIN: u8 = 0x0C;
 pub const ENEMY_GIBDO: u8 = 0x12;
 pub const ENEMY_MASKED_MOBLIN: u8 = 0x20;
+pub const ENEMY_TEKTITE: u8 = 0x30;
 pub const ENEMY_STALFOS: u8 = 0x31;
 pub const ENEMY_KEESE: u8 = 0x32;
 pub const ENEMY_ZOL: u8 = 0x34;
@@ -82,6 +84,7 @@ pub fn register_core_behaviors(registry: &mut BehaviorRegistry) {
     registry.register_shared(EntityKind::Enemy, ENEMY_ZOL, zol::ZolBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_GEL, zol::GelBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_KEESE, keese::KeeseBehavior);
+    registry.register_shared(EntityKind::Enemy, ENEMY_TEKTITE, tektite::TektiteBehavior);
     registry.register_shared(EntityKind::Enemy, ENEMY_STALFOS, stalfos::StalfosBehavior);
 
     registry.register_shared(EntityKind::Pickup, PART_PICKUP, pickups::PickupBehavior);
@@ -468,14 +471,23 @@ pub fn ecom_apply_velocity_topdown_no_holes(entity: &mut Entity, ctx: &SimContex
 }
 
 /// Exact Bank `0C` `ecom_applyVelocityForTopDownEnemy` (`0C:4156..0C:42DE` S / `0D:4156` A).
-/// Uses the `0C:425E` 4-probe table and `±0x60` corner-nudge; returns `true` if movement occurred.
+/// Uses the `0C:4253`/`0C:425E` 8-direction 4-probe table and `±0x60` corner-nudge; returns `true` if movement occurred.
 pub fn ecom_apply_velocity_topdown(entity: &mut Entity, ctx: &SimContext<'_>) -> bool {
-    let dir = (entity.angle & 0x18) >> 3;
-    let probes: [(i32, i32); 4] = match dir {
-        0 => [(-5, -4), (4, -4), (0, 0), (0, 0)], // Up
-        1 => [(0, 0), (0, 0), (6, -1), (6, 5)],   // Right
-        2 => [(-5, 7), (4, 7), (0, 0), (0, 0)],   // Down
-        _ => [(0, 0), (0, 0), (-7, -1), (-7, 5)], // Left
+    let a = entity.angle & 0x1F;
+    let dir8 = if (a & 0x07) == 0 {
+        usize::from(a >> 2)
+    } else {
+        usize::from(((a >> 3) * 2) + 1)
+    };
+    let probes: [(i32, i32); 4] = match dir8 {
+        0 => [(-5, -4), (4, -4), (0, 0), (0, 0)],
+        1 => [(-5, -4), (4, -4), (6, -1), (6, 5)],
+        2 => [(0, 0), (0, 0), (6, -1), (6, 5)],
+        3 => [(-5, 7), (4, 7), (6, -1), (6, 5)],
+        4 => [(-5, 7), (4, 7), (0, 0), (0, 0)],
+        5 => [(-5, 7), (4, 7), (-7, -1), (-7, 5)],
+        6 => [(0, 0), (0, 0), (-7, -1), (-7, 5)],
+        _ => [(-5, -4), (4, -4), (-7, -1), (-7, 5)],
     };
     ecom_apply_velocity_with_probes(entity, ctx, probes)
 }
