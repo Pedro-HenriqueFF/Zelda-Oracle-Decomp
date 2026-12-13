@@ -36,7 +36,7 @@ fn aligned_facing_toward_link(entity: &Entity, ctx: &SimContext<'_>, max_dist: i
 fn arrow_moblin_set_walk_timer(entity: &mut Entity, ctx: &SimContext<'_>) {
     entity.counter1 = (ctx.next_random_byte() & 0x3F).wrapping_add(0x30);
     entity.state = 0x08;
-    entity.facing = Facing::from_index(entity.angle >> 3);
+    entity.direction = entity.angle >> 3;
 }
 
 fn init_arrow_moblin(entity: &mut Entity, ctx: &SimContext<'_>) {
@@ -113,7 +113,7 @@ pub struct PigMoblinBehavior;
 impl EntityBehavior for PigMoblinBehavior {
     fn on_spawn(&self, entity: &mut Entity, ctx: &SimContext<'_>) {
         let r = u32::from(sim_rand_byte(ctx));
-        entity.facing = facing_from_u32(r);
+        entity.set_facing(facing_from_u32(r));
         entity.state = 0;
         entity.custom[0] = 36 + (r % 48) as i32;
     }
@@ -128,12 +128,12 @@ impl EntityBehavior for PigMoblinBehavior {
             // State 0: Patrol.
             0 => {
                 entity.anim_frame = ((entity.timer / 10) & 1) as u8;
-                let (ux, uy) = facing_unit_vec(entity.facing);
+                let (ux, uy) = facing_unit_vec(entity.facing());
                 let moved = try_move_ground(entity, ux * MOBLIN_WALK_SPEED, uy * MOBLIN_WALK_SPEED, ctx);
                 entity.custom[0] -= 1;
 
                 if let Some(dir) = aligned_facing_toward_link(entity, ctx, 96) {
-                    entity.facing = dir;
+                    entity.set_facing(dir);
                     entity.state = 1;
                     entity.custom[0] = 12;
                     return;
@@ -141,7 +141,7 @@ impl EntityBehavior for PigMoblinBehavior {
 
                 if !moved || entity.custom[0] <= 0 {
                     let r = u32::from(sim_rand_byte(ctx));
-                    entity.facing = facing_from_u32((entity.facing.index() as u32) + 1 + (r % 3));
+                    entity.set_facing(facing_from_u32((entity.facing().index() as u32) + 1 + (r % 3)));
                     entity.custom[0] = 36 + (r % 48) as i32;
                 }
             }
@@ -157,7 +157,7 @@ impl EntityBehavior for PigMoblinBehavior {
             // State 2: Charge at Link.
             _ => {
                 entity.anim_frame = ((entity.timer / 5) & 1) as u8;
-                let (ux, uy) = facing_unit_vec(entity.facing);
+                let (ux, uy) = facing_unit_vec(entity.facing());
                 let moved = try_move_ground(
                     entity,
                     ux * PIG_MOBLIN_CHARGE_SPEED,
@@ -167,7 +167,7 @@ impl EntityBehavior for PigMoblinBehavior {
                 entity.custom[0] -= 1;
                 if !moved || entity.custom[0] <= 0 {
                     let r = u32::from(sim_rand_byte(ctx));
-                    entity.facing = facing_from_u32(r);
+                    entity.set_facing(facing_from_u32(r));
                     entity.state = 0;
                     entity.custom[0] = 36 + (r % 44) as i32;
                 }
@@ -189,7 +189,7 @@ pub struct MoblinArrowBehavior;
 impl EntityBehavior for MoblinArrowBehavior {
     fn on_spawn(&self, entity: &mut Entity, _ctx: &SimContext<'_>) {
         if entity.angle == 0xFF {
-            entity.angle = (entity.facing.index() as u8) << 3;
+            entity.angle = (entity.facing().index() as u8) << 3;
         }
         if entity.contact_damage == 0 {
             entity.contact_damage = 2;
@@ -207,7 +207,7 @@ impl EntityBehavior for MoblinArrowBehavior {
                 entity.pos.x_subpx += dx << 8;
                 entity.pos.y_subpx += dy << 8;
                 entity.hitbox = Hitbox::centered(rx, ry);
-                entity.facing = Facing::from_index(entity.angle >> 3);
+                entity.direction = entity.angle >> 3;
             }
             // State 1 (`10:515D` S / `11:50FA` A): fly at `2.0 px/t` until out of bounds or solid tile.
             1 => {

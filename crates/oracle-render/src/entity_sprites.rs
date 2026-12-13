@@ -62,7 +62,7 @@ impl EntityDrawInfo {
             state: entity.state,
             anim_frame: entity.anim_frame,
             timer: entity.timer,
-            facing: entity.facing,
+            facing: entity.facing(),
             x,
             y,
             z,

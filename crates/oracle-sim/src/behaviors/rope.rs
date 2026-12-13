@@ -1,7 +1,5 @@
 //! SM83-exact Rope (`0x10`, `0C:4E2A` S / `0D:4E0B` A).
 
-use oracle_rom::sprites::Facing;
-
 use crate::behaviors::{
     ecom_apply_velocity_topdown, ecom_cardinal_angle_toward_link, object_check_centered_with_link,
     step_knockback,
@@ -14,8 +12,7 @@ fn rope_update_anim_from_angle(entity: &mut Entity) {
     if (entity.angle & 0x0F) == 0 {
         return;
     }
-    let dir = ((entity.angle & 0x10) >> 4) ^ 1;
-    entity.facing = Facing::from_index(dir);
+    entity.direction = ((entity.angle & 0x10) >> 4) ^ 1;
 }
 
 /// `0C:4FE6` (S) / `0D:4FC7` (A): picks random cardinal angle and walk timer `0x70 + (l & 0x70)`.

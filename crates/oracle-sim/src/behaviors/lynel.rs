@@ -37,7 +37,7 @@ fn lynel_choose_angle_and_speed(entity: &mut Entity, ctx: &SimContext<'_>) {
     let charge = object_check_centered_with_link(entity, ctx, 0x0E)
         && ecom_cardinal_angle_toward_link(entity, ctx) == entity.angle;
     entity.speed = if charge { 0x28 } else { 0x14 };
-    entity.facing = Facing::from_index(entity.angle >> 3);
+    entity.direction = (entity.angle >> 3) + if charge { 4 } else { 0 };
 }
 
 fn init_lynel(entity: &mut Entity, ctx: &SimContext<'_>) {
@@ -77,7 +77,7 @@ impl EntityBehavior for LynelBehavior {
                     entity.state = 0x0A;
                     entity.counter1 = 0x08;
                     entity.angle = ecom_cardinal_angle_toward_link(entity, ctx);
-                    entity.facing = Facing::from_index(entity.angle >> 3);
+                    entity.direction = entity.angle >> 3;
                 } else {
                     entity.state = 0x09;
                     entity.counter1 = 0x30u8.wrapping_add(c);
@@ -131,7 +131,7 @@ pub struct LynelBeamBehavior;
 impl EntityBehavior for LynelBeamBehavior {
     fn on_spawn(&self, entity: &mut Entity, _ctx: &SimContext<'_>) {
         if entity.angle == 0xFF {
-            entity.angle = (entity.facing.index() as u8) << 3;
+            entity.angle = (entity.facing().index() as u8) << 3;
         }
         if entity.contact_damage == 0 {
             entity.contact_damage = 4;
@@ -149,7 +149,7 @@ impl EntityBehavior for LynelBeamBehavior {
                 entity.pos.x_subpx += dx << 8;
                 entity.pos.y_subpx += dy << 8;
                 entity.hitbox = Hitbox::centered(rx, ry);
-                entity.facing = Facing::from_index(entity.angle >> 3);
+                entity.direction = entity.angle >> 3;
             }
             // State 1 (`10:51C1` S / `11:515E` A): `00:2142` camera-relative screen bounds, fly at `3.0 px/t`.
             _ => {

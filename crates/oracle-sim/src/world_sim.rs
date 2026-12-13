@@ -310,7 +310,7 @@ impl WorldSim {
             entity.state2 = obj.state2;
             entity.counter1 = obj.counter1;
             entity.counter2 = obj.counter2;
-            entity.facing = Facing::from_index(obj.direction);
+            entity.direction = obj.direction;
             entity.angle = obj.angle;
             entity.z_subpx = -((i32::from(obj.z) << 8) | i32::from(obj.z_sub));
             entity.vel_z = -i32::from(obj.speed_z);
@@ -552,6 +552,45 @@ impl WorldSim {
         &mut self.entities
     }
 
+    /// Looks up a live entity by `EntityId`.
+    pub fn entity(&self, id: EntityId) -> Option<&Entity> {
+        self.entities.iter().find(|e| e.id == id && e.alive)
+    }
+
+    /// Looks up a mutable live entity by `EntityId`.
+    pub fn entity_mut(&mut self, id: EntityId) -> Option<&mut Entity> {
+        self.entities.iter_mut().find(|e| e.id == id && e.alive)
+    }
+
+    /// Links `parent.related_obj2 = Some(child_id)` and `child.related_obj1 = Some(parent_id)`.
+    pub fn link_parent_child(&mut self, parent_id: EntityId, child_id: EntityId) {
+        if let Some(parent) = self.entity_mut(parent_id) {
+            parent.related_obj2 = Some(child_id);
+        }
+        if let Some(child) = self.entity_mut(child_id) {
+            child.related_obj1 = Some(parent_id);
+        }
+    }
+
+    /// Clears `related_obj1` / `related_obj2` references to any entity in `dead_ids`.
+    fn clear_links_to_dead(&mut self, dead_ids: &[EntityId]) {
+        if dead_ids.is_empty() {
+            return;
+        }
+        for ent in &mut self.entities {
+            if let Some(id) = ent.related_obj1 {
+                if dead_ids.contains(&id) {
+                    ent.related_obj1 = None;
+                }
+            }
+            if let Some(id) = ent.related_obj2 {
+                if dead_ids.contains(&id) {
+                    ent.related_obj2 = None;
+                }
+            }
+        }
+    }
+
     pub fn active_room_count(&self) -> usize {
         self.active_rooms.len()
     }
@@ -618,15 +657,18 @@ impl WorldSim {
 
         // Despawn entities whose home room AND current room have both left the streaming window.
         let scripts = &mut self.scripts;
+        let mut despawned_ids: Vec<EntityId> = Vec::new();
         self.entities.retain(|e| {
             let keep = e.alive
                 && (desired_set.contains(&e.home_room)
                     || desired_set.contains(&e.current_room(region)));
             if !keep {
                 scripts.remove(&e.id);
+                despawned_ids.push(e.id);
             }
             keep
         });
+        self.clear_links_to_dead(&despawned_ids);
 
         // Remove rooms no longer in the window from `active_rooms`.
         self.active_rooms.retain(|r| desired_set.contains(r));
@@ -805,9 +847,24 @@ impl WorldSim {
         world: &impl CollisionWorld,
         data: &dyn SimDataProvider,
     ) -> EntityId {
+        self.spawn_entity_with_parent_internal(req, has_position, None, region, link, world, data)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_entity_with_parent_internal(
+        &mut self,
+        req: EntitySpawnRequest,
+        has_position: bool,
+        parent_id: Option<EntityId>,
+        region: WorldRegion,
+        link: &LinkState,
+        world: &impl CollisionWorld,
+        data: &dyn SimDataProvider,
+    ) -> EntityId {
         let id = EntityId(self.next_entity_id);
         self.next_entity_id = self.next_entity_id.wrapping_add(1).max(1);
         let mut entity = Entity::new(id, req, has_position);
+        entity.related_obj1 = parent_id;
         if matches!(entity.kind, EntityKind::Enemy) && entity.rom_id != 0x59 {
             if let Some(stats) = data.enemy_stats(entity.rom_id, entity.subid) {
                 entity.apply_enemy_stats(stats);
@@ -828,6 +885,7 @@ impl WorldSim {
             world,
             data,
             rng: &self.rng,
+            entities: crate::entity::EntityLookup::from_slice(&self.entities),
         };
         let behavior = self.registry.resolve(&entity);
         behavior.on_spawn(&mut entity, &ctx);
@@ -837,7 +895,34 @@ impl WorldSim {
             }
         }
         self.entities.push(entity);
+        if let Some(pid) = parent_id {
+            if let Some(parent) = self.entity_mut(pid) {
+                parent.related_obj2 = Some(id);
+            }
+        }
         id
+    }
+
+    /// Spawns a child entity and links `parent.related_obj2 = Some(child_id)` and
+    /// `child.related_obj1 = Some(parent_id)`.
+    pub fn spawn_linked_child(
+        &mut self,
+        parent_id: EntityId,
+        req: EntitySpawnRequest,
+        region: WorldRegion,
+        link: &LinkState,
+        world: &impl CollisionWorld,
+        data: &dyn SimDataProvider,
+    ) -> EntityId {
+        self.spawn_entity_with_parent_internal(
+            req,
+            true,
+            Some(parent_id),
+            region,
+            link,
+            world,
+            data,
+        )
     }
 
     /// Spawns a runtime entity directly using `DefaultSimProvider`.
@@ -972,13 +1057,13 @@ impl WorldSim {
                 // Face the NPC toward Link (`turntofacelink`)
                 let dx = link.pos.pixel_x() - ent.pos.pixel_x();
                 let dy = link.pos.pixel_y() - ent.pos.pixel_y();
-                ent.facing = if dx.abs() > dy.abs() {
+                ent.set_facing(if dx.abs() > dy.abs() {
                     if dx >= 0 { Facing::Right } else { Facing::Left }
                 } else if dy >= 0 {
                     Facing::Down
                 } else {
                     Facing::Up
-                };
+                });
 
                 if let Some(script) = self.scripts.get_mut(&npc_id) {
                     script.a_pressed = true;
@@ -1350,18 +1435,13 @@ impl WorldSim {
         //    immediately so it executes its State 0 init in the same frame (`10:61DC`), followed
         //    by all remaining non-Enemy entities.
         {
-            let ctx = SimContext {
-                tick: self.tick,
-                frame_counter: self.frame_counter,
-                room_size_px: self.active_room_size_px(region),
-                region,
-                link,
-                world,
-                data,
-                rng: &self.rng,
-            };
+            let room_size_px = self.active_room_size_px(region);
             let mut enemy_events: Vec<SimEvent> = Vec::new();
-            for entity in &mut self.entities {
+            for i in 0..self.entities.len() {
+                let (before, rest) = self.entities.split_at_mut(i);
+                let Some((entity, after)) = rest.split_first_mut() else {
+                    break;
+                };
                 if !entity.alive || entity.kind != EntityKind::Enemy {
                     continue;
                 }
@@ -1369,6 +1449,17 @@ impl WorldSim {
                 if entity.invuln_timer > 0 {
                     entity.invuln_timer -= 1;
                 }
+                let ctx = SimContext {
+                    tick: self.tick,
+                    frame_counter: self.frame_counter,
+                    room_size_px,
+                    region,
+                    link,
+                    world,
+                    data,
+                    rng: &self.rng,
+                    entities: crate::entity::EntityLookup { before, after },
+                };
                 let behavior = self.registry.resolve(entity);
                 behavior.step(entity, &ctx, &mut enemy_events);
             }
@@ -1379,22 +1470,22 @@ impl WorldSim {
                     {
                         self.spawn_entity_internal(req, true, region, link, world, data);
                     }
+                    SimEvent::SpawnLinkedChild { parent_id, request }
+                        if matches!(request.kind, EntityKind::Part | EntityKind::Projectile) =>
+                    {
+                        self.spawn_linked_child(parent_id, request, region, link, world, data);
+                    }
                     other => emitted.push(other),
                 }
             }
         }
         {
-            let ctx = SimContext {
-                tick: self.tick,
-                frame_counter: self.frame_counter,
-                room_size_px: self.active_room_size_px(region),
-                region,
-                link,
-                world,
-                data,
-                rng: &self.rng,
-            };
-            for entity in &mut self.entities {
+            let room_size_px = self.active_room_size_px(region);
+            for i in 0..self.entities.len() {
+                let (before, rest) = self.entities.split_at_mut(i);
+                let Some((entity, after)) = rest.split_first_mut() else {
+                    break;
+                };
                 if !entity.alive || entity.kind == EntityKind::Enemy {
                     continue;
                 }
@@ -1407,6 +1498,17 @@ impl WorldSim {
                 if entity.invuln_timer > 0 {
                     entity.invuln_timer -= 1;
                 }
+                let ctx = SimContext {
+                    tick: self.tick,
+                    frame_counter: self.frame_counter,
+                    room_size_px,
+                    region,
+                    link,
+                    world,
+                    data,
+                    rng: &self.rng,
+                    entities: crate::entity::EntityLookup { before, after },
+                };
                 let behavior = self.registry.resolve(entity);
                 behavior.step(entity, &ctx, &mut emitted);
             }
@@ -1485,6 +1587,9 @@ impl WorldSim {
                 if !entity.deals_contact_damage() {
                     continue;
                 }
+                if !z_heights_overlap(link.z_subpx, entity.z_subpx) {
+                    continue;
+                }
                 if entity.hitbox.overlaps(entity.pos, link_box, link.pos) {
                     if link.is_blocked_by_shield(entity.pos) {
                         emitted.push(SimEvent::PlaySfx(0x58));
@@ -1522,6 +1627,19 @@ impl WorldSim {
             match ev {
                 SimEvent::SpawnEntity(req) => {
                     self.spawn_entity_internal(req, true, region, link, world, data);
+                }
+                SimEvent::SpawnLinkedChild { parent_id, request } => {
+                    self.spawn_linked_child(parent_id, request, region, link, world, data);
+                }
+                SimEvent::SetRelatedObj1 { target_id, related } => {
+                    if let Some(ent) = self.entity_mut(target_id) {
+                        ent.related_obj1 = related;
+                    }
+                }
+                SimEvent::SetRelatedObj2 { target_id, related } => {
+                    if let Some(ent) = self.entity_mut(target_id) {
+                        ent.related_obj2 = related;
+                    }
                 }
                 SimEvent::DamageLink {
                     quarter_hearts,
@@ -1563,8 +1681,17 @@ impl WorldSim {
             }
         }
 
-        // 7. Reap dead entities.
-        self.entities.retain(|e| e.alive);
+        // 7. Reap dead entities and clear any `related_obj1`/`related_obj2` handles pointing to them.
+        if self.entities.iter().any(|e| !e.alive) {
+            let dead_ids: Vec<EntityId> = self
+                .entities
+                .iter()
+                .filter(|e| !e.alive)
+                .map(|e| e.id)
+                .collect();
+            self.entities.retain(|e| e.alive);
+            self.clear_links_to_dead(&dead_ids);
+        }
         self.frame_counter = self.frame_counter.wrapping_add(1);
 
         // Flush any SpawnEntity events from step 2b/2c/4 before exiting, and clean dead entities.
@@ -2182,7 +2309,7 @@ impl WorldSim {
                             ent.timer = burst_timer;
                             emitted.push(SimEvent::PlaySfx(burst_sfx));
                             if rom_id == crate::entity::ITEM_ENT_MYSTERY_SEED && ent.subid == 0 {
-                                mystery_bonus.push((ent.home_room, ent.pos, ent.facing));
+                                mystery_bonus.push((ent.home_room, ent.pos, ent.facing()));
                             }
                         } else if ent.timer > 1 {
                             ent.timer -= 1;
@@ -2658,6 +2785,16 @@ fn pick_random_spawn_tile(
         return Some((tx, ty));
     }
     None
+}
+
+/// Exact SM83 Bank `00` (`00:1CAE..00:1CCE` S / `00:1CE8..00:1D08` A) Z-height overlap check
+/// between Link (`$D00F`) and an enemy/object (`$Dx8F`):
+/// `((link_zh - 3) - obj_zh + 7) as u8 < 0x0E`, where `zh = (-z_subpx) >> 8`.
+#[inline]
+pub const fn z_heights_overlap(link_z_subpx: i32, obj_z_subpx: i32) -> bool {
+    let link_zh = ((-link_z_subpx) >> 8) as u8;
+    let obj_zh = ((-obj_z_subpx) >> 8) as u8;
+    link_zh.wrapping_sub(3).wrapping_sub(obj_zh).wrapping_add(7) < 0x0E
 }
 
 /// Exact Bank `07` (`07:6270`) thrown-object bounce speed reduction table.

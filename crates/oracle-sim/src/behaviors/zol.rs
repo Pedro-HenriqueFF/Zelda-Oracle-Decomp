@@ -11,7 +11,7 @@ use oracle_rom::sprites::Facing;
 
 use crate::behaviors::{
     apply_speed_32dir, ecom_apply_velocity_topdown, ecom_bounce_off_screen_boundary,
-    object_get_angle_toward_point, step_knockback, ENEMY_GEL,
+    object_get_angle_toward_point, object_manhattan_within, step_knockback, ENEMY_GEL,
 };
 use crate::entity::{
     DamageEvent, DamageSource, Entity, EntityBehavior, EntityKind, EntitySpawnRequest, SimContext,
@@ -28,12 +28,6 @@ fn zol_angle_toward_link(entity: &Entity, ctx: &SimContext<'_>) -> u8 {
     let dst_x = (ctx.link.pos.pixel_x() - ox) as u8;
     let dst_y = (ctx.link.pos.pixel_y() - oy) as u8;
     object_get_angle_toward_point(src_y, src_x, dst_y, dst_x)
-}
-
-fn zol_manhattan_within(entity: &Entity, ctx: &SimContext<'_>, dist: i32) -> bool {
-    let dx = (ctx.link.pos.pixel_x() - entity.pos.pixel_x()).abs();
-    let dy = (ctx.link.pos.pixel_y() - entity.pos.pixel_y()).abs();
-    dx + dy <= dist
 }
 
 fn zol_update_z(entity: &mut Entity, gravity: i32) -> bool {
@@ -127,7 +121,7 @@ impl EntityBehavior for ZolBehavior {
             match entity.state {
                 0x08 => {
                     entity.contact_damage = 0;
-                    if zol_manhattan_within(entity, ctx, 0x28) {
+                    if object_manhattan_within(entity, ctx, 0x28) {
                         entity.vel_z = 512; // -$0200 upward
                         entity.state = 0x09;
                         entity.counter2 = 0x04;

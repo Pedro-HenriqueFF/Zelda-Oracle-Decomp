@@ -197,7 +197,7 @@ pub fn step_entity_script(
         let spd = script.speed_subpx();
         entity.pos.x_subpx += dx * spd;
         entity.pos.y_subpx += dy * spd;
-        entity.facing = ScriptState::angle_to_facing(script.angle);
+        entity.set_facing(ScriptState::angle_to_facing(script.angle));
         entity.anim_frame = (script.move_ticks / 8) & 1;
         if script.move_ticks > 0 {
             return;
@@ -307,7 +307,7 @@ pub fn step_entity_script(
             ScriptInstruction::SetAngle(angle) => {
                 script.angle = angle;
                 entity.angle = angle;
-                entity.facing = ScriptState::angle_to_facing(angle);
+                entity.set_facing(ScriptState::angle_to_facing(angle));
             }
             ScriptInstruction::TurnToFaceLink => {
                 let dx = host.link_pos.pixel_x() - entity.pos.pixel_x();
@@ -323,7 +323,7 @@ pub fn step_entity_script(
                 } else {
                     Facing::Up
                 };
-                entity.facing = facing;
+                entity.set_facing(facing);
                 script.angle = match facing {
                     Facing::Up => 0x00,
                     Facing::Right => 0x08,
@@ -379,7 +379,7 @@ pub fn step_entity_script(
             }
             ScriptInstruction::SetAngleAndAnimation(angle) => {
                 script.angle = angle;
-                entity.facing = ScriptState::angle_to_facing(angle);
+                entity.set_facing(ScriptState::angle_to_facing(angle));
                 continue_loop = true;
             }
             ScriptInstruction::RunScriptSetText { group, index } => {
@@ -665,7 +665,7 @@ pub fn step_entity_script(
             }
             ScriptInstruction::MoveDir { angle, ticks } => {
                 script.angle = angle;
-                entity.facing = ScriptState::angle_to_facing(angle);
+                entity.set_facing(ScriptState::angle_to_facing(angle));
                 script.move_ticks = ticks;
                 script.pc = next_pc;
                 return;

@@ -892,7 +892,7 @@ fn run_declarative_scenario(spec_path: &Path) {
                         se.state,
                         se.counter1,
                         se.angle,
-                        se.facing.index() as u8,
+                        se.direction,
                         sx_px,
                         sx_sub,
                         sy_px,

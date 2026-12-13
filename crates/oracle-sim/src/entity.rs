@@ -145,6 +145,22 @@ pub struct EntitySpawnRequest {
 #[derive(Debug, Clone)]
 pub enum SimEvent {
     SpawnEntity(EntitySpawnRequest),
+    /// Spawns a linked child entity and links `parent.related_obj2 = Some(child_id)` and
+    /// `child.related_obj1 = Some(parent_id)` (SM83 `0C:46F5`/`4789` S, `0D:46D6`/`476A` A).
+    SpawnLinkedChild {
+        parent_id: EntityId,
+        request: EntitySpawnRequest,
+    },
+    /// Explicitly sets or clears `related_obj1` on `target_id`.
+    SetRelatedObj1 {
+        target_id: EntityId,
+        related: Option<EntityId>,
+    },
+    /// Explicitly sets or clears `related_obj2` on `target_id`.
+    SetRelatedObj2 {
+        target_id: EntityId,
+        related: Option<EntityId>,
+    },
     DamageLink {
         quarter_hearts: u8,
         knockback_vx: i32,
@@ -206,7 +222,15 @@ pub struct Entity {
     /// Vertical height above ground in 24.8 subpixels (for jumps, bouncing drops, flying enemies).
     pub z_subpx: i32,
     pub vel_z: i32,
-    pub facing: Facing,
+    /// Raw SM83 `$Dx88` (`direction`) byte: `0..=3` cardinal, `4..=7` charge/special animations
+    /// (e.g. Lynel `0x0D`), or `0xFF` unset (e.g. Rope `0x10` before first horizontal move).
+    pub direction: u8,
+    /// GBC `relatedObj1` (`$96..$97` Enemy / `$D6..$D7` Part / `$56..$57` Interaction):
+    /// stable handle to a linked parent/peer entity.
+    pub related_obj1: Option<EntityId>,
+    /// GBC `relatedObj2` (`$98..$99` Enemy / `$D8..$D9` Part / `$58..$59` Interaction):
+    /// stable handle to a linked child/peer entity.
+    pub related_obj2: Option<EntityId>,
     pub hp: i16,
     pub max_hp: i16,
     /// Contact damage dealt to Link in quarter-hearts (populated from Bank `3F` `enemyStatTable`).
@@ -269,7 +293,9 @@ impl Entity {
             vel_y: 0,
             z_subpx: 0,
             vel_z: 0,
-            facing: req.facing,
+            direction: req.facing.index() as u8,
+            related_obj1: None,
+            related_obj2: None,
             hp: default_hp,
             max_hp: default_hp,
             contact_damage: if matches!(req.kind, EntityKind::Enemy | EntityKind::Projectile) {
@@ -298,6 +324,23 @@ impl Entity {
             vars_30_3f: [0; 16],
             wram_addr: 0,
         }
+    }
+
+    /// Cardinal `Facing` derived from the raw SM83 `direction` byte (`$88`).
+    /// Maps `0..=3` and `4..=7` via `direction & 3`; `0xFF` (unset) defaults to `Facing::Down`.
+    #[inline]
+    pub const fn facing(&self) -> Facing {
+        if self.direction == 0xFF {
+            Facing::Down
+        } else {
+            Facing::from_index(self.direction)
+        }
+    }
+
+    /// Sets `direction` from a cardinal `Facing` (`0..=3`).
+    #[inline]
+    pub const fn set_facing(&mut self, facing: Facing) {
+        self.direction = facing.index() as u8;
     }
 
     /// Interpolated world pixel position `(x, y)` for high-refresh-rate rendering.
@@ -394,6 +437,38 @@ impl Entity {
     }
 }
 
+/// Zero-allocation read-only lookup across live entities in `WorldSim` during a tick.
+#[derive(Clone, Copy)]
+pub struct EntityLookup<'a> {
+    pub before: &'a [Entity],
+    pub after: &'a [Entity],
+}
+
+impl<'a> EntityLookup<'a> {
+    pub const EMPTY: Self = Self {
+        before: &[],
+        after: &[],
+    };
+
+    pub const fn from_slice(entities: &'a [Entity]) -> Self {
+        Self {
+            before: entities,
+            after: &[],
+        }
+    }
+
+    pub fn get(&self, id: EntityId) -> Option<&'a Entity> {
+        self.before
+            .iter()
+            .chain(self.after.iter())
+            .find(|e| e.id == id && e.alive)
+    }
+
+    pub fn is_alive(&self, id: EntityId) -> bool {
+        self.get(id).is_some()
+    }
+}
+
 /// Read-only context passed into every `EntityBehavior` callback during a 60 Hz tick.
 pub struct SimContext<'a> {
     pub tick: u64,
@@ -404,9 +479,34 @@ pub struct SimContext<'a> {
     pub world: &'a dyn CollisionWorld,
     pub data: &'a dyn SimDataProvider,
     pub rng: &'a Cell<OracleRng>,
+    pub entities: EntityLookup<'a>,
 }
 
-impl SimContext<'_> {
+impl<'a> SimContext<'a> {
+    /// Looks up a live entity by `EntityId`.
+    #[inline]
+    pub fn entity(&self, id: EntityId) -> Option<&'a Entity> {
+        self.entities.get(id)
+    }
+
+    /// Returns `true` if `id` refers to a currently live entity.
+    #[inline]
+    pub fn is_entity_alive(&self, id: EntityId) -> bool {
+        self.entities.is_alive(id)
+    }
+
+    /// Returns the live entity referenced by `entity.related_obj1`, if any.
+    #[inline]
+    pub fn related_obj1(&self, entity: &Entity) -> Option<&'a Entity> {
+        entity.related_obj1.and_then(|id| self.entities.get(id))
+    }
+
+    /// Returns the live entity referenced by `entity.related_obj2`, if any.
+    #[inline]
+    pub fn related_obj2(&self, entity: &Entity) -> Option<&'a Entity> {
+        entity.related_obj2.and_then(|id| self.entities.get(id))
+    }
+
     /// Advances the shared Bank `00` SM83 RNG (`$FF94/$FF95`) and returns the next random byte.
     #[inline]
     pub fn next_random_byte(&self) -> u8 {

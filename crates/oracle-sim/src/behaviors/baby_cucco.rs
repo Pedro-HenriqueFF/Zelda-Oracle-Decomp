@@ -1,9 +1,8 @@
 //! SM83-exact Baby Cucco (`0x33`, `0D:488D` S / `0E:486E` A).
 
-use oracle_rom::sprites::Facing;
-
 use crate::behaviors::{
-    ecom_apply_velocity_topdown, object_get_angle_toward_point, step_knockback,
+    ecom_apply_velocity_topdown, object_get_angle_toward_point, object_manhattan_within,
+    step_knockback,
 };
 use crate::entity::{Entity, EntityBehavior, SimContext, SimEvent};
 
@@ -21,16 +20,7 @@ fn baby_cucco_angle_toward_link(entity: &Entity, ctx: &SimContext<'_>) -> u8 {
 /// `0D:4939` (S) / `0E:491A` (A): horizontal facing from 32-dir `angle` (`< 0x10` -> `1`, else `0`).
 #[inline]
 fn baby_cucco_update_facing(entity: &mut Entity) {
-    let dir = if entity.angle < 0x10 { 1 } else { 0 };
-    entity.facing = Facing::from_index(dir);
-}
-
-/// `00:1F60` (S) / `00:1FA2` (A): returns true when `|lx - ex| + |ly - ey| < dist` (`cp c; ret nc`).
-#[inline]
-fn baby_cucco_manhattan_within(entity: &Entity, ctx: &SimContext<'_>, dist: i32) -> bool {
-    let dx = (ctx.link.pos.pixel_x() - entity.pos.pixel_x()).abs();
-    let dy = (ctx.link.pos.pixel_y() - entity.pos.pixel_y()).abs();
-    dx + dy < dist
+    entity.direction = if entity.angle < 0x10 { 1 } else { 0 };
 }
 
 /// `00:1F04` (S) / `00:1F46` (A): `objectUpdateSpeedZ` with gravity `c = $12` (`18`).
@@ -72,7 +62,7 @@ impl EntityBehavior for BabyCuccoBehavior {
             0x08 => {
                 entity.angle = baby_cucco_angle_toward_link(entity, ctx);
                 baby_cucco_update_facing(entity);
-                if baby_cucco_manhattan_within(entity, ctx, 0x10) {
+                if object_manhattan_within(entity, ctx, 0x10) {
                     if (ctx.next_random_byte() & 0x3F) == 0 {
                         entity.state = 0x09;
                         // `0D:4920` (S) / `0E:4901` (A): `speedZ = -$00C0` (`$FF40`).

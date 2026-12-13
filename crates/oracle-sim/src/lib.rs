@@ -13,7 +13,7 @@ pub mod world_sim;
 pub use behaviors::register_core_behaviors;
 pub use entity::{
     BehaviorRegistry, DamageEvent, DamageSource, Entity, EntityBehavior, EntityId, EntityKind,
-    EntitySpawnRequest, Hitbox, SimContext, SimEvent,
+    EntityLookup, EntitySpawnRequest, Hitbox, SimContext, SimEvent,
 };
 pub use rng::OracleRng;
 pub use script_vm::{
@@ -1977,5 +1977,181 @@ mod tests {
         assert_eq!(apply_ages_wall_post_filter(0xDB), 0xC3);
         assert_eq!(apply_ages_wall_post_filter(0xEE), 0xCC);
         assert_eq!(apply_ages_wall_post_filter(0x80), 0x80);
+    }
+
+    #[test]
+    fn related_obj_parent_child_lifecycle() {
+        struct ParentBehavior;
+        impl EntityBehavior for ParentBehavior {
+            fn step(&self, entity: &mut Entity, _ctx: &SimContext<'_>, events: &mut Vec<SimEvent>) {
+                if entity.state == 0 {
+                    entity.state = 1;
+                    events.push(SimEvent::SpawnLinkedChild {
+                        parent_id: entity.id,
+                        request: EntitySpawnRequest {
+                            kind: EntityKind::Part,
+                            game: entity.game,
+                            rom_id: 0x1A,
+                            subid: 0,
+                            var03: 0,
+                            home_room: entity.home_room,
+                            pos: entity.pos,
+                            facing: Facing::Down,
+                            flags: Default::default(),
+                        },
+                    });
+                }
+            }
+        }
+
+        struct ChildBehavior;
+        impl EntityBehavior for ChildBehavior {
+            fn step(&self, entity: &mut Entity, ctx: &SimContext<'_>, _events: &mut Vec<SimEvent>) {
+                if let Some(parent) = ctx.related_obj1(entity) {
+                    entity.custom[0] = parent.pos.pixel_x();
+                    entity.custom[1] = parent.pos.pixel_y();
+                }
+            }
+        }
+
+        let region = WorldRegion::Holodrum(oracle_world::Season::Spring);
+        let mut sim = WorldSim::new();
+        sim.registry.register_shared(EntityKind::Enemy, 0x0A, ParentBehavior);
+        sim.registry.register_shared(EntityKind::Part, 0x1A, ChildBehavior);
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(20, 20));
+        let world = OpenWorld;
+
+        let parent_id = sim.spawn_entity(
+            EntitySpawnRequest {
+                kind: EntityKind::Enemy,
+                game: oracle_rom::GameId::Seasons,
+                rom_id: 0x0A,
+                subid: 0,
+                var03: 0,
+                home_room: RoomCoord::new(0, 0),
+                pos: WorldPos::from_pixels(64, 48),
+                facing: Facing::Down,
+                flags: Default::default(),
+            },
+            region,
+            &link,
+            &world,
+        );
+
+        // Tick 1: Parent spawns linked child Part, which runs on the same frame and reads parent's coords.
+        sim.step(&mut link, PlayerInput::default(), region, &world);
+        let parent = sim.entity(parent_id).expect("parent alive");
+        let child_id = parent.related_obj2.expect("parent.related_obj2 set");
+        let child = sim.entity(child_id).expect("child alive");
+        assert_eq!(child.related_obj1, Some(parent_id));
+        assert_eq!((child.custom[0], child.custom[1]), (64, 48));
+
+        // Kill child -> parent.related_obj2 is automatically cleared on reap.
+        sim.entity_mut(child_id).unwrap().alive = false;
+        sim.step(&mut link, PlayerInput::default(), region, &world);
+        assert!(sim.entity(child_id).is_none());
+        assert_eq!(sim.entity(parent_id).unwrap().related_obj2, None);
+
+        // Spawn a second linked child, kill parent -> child.related_obj1 is automatically cleared on reap.
+        let child2_id = sim.spawn_linked_child(
+            parent_id,
+            EntitySpawnRequest {
+                kind: EntityKind::Part,
+                game: oracle_rom::GameId::Seasons,
+                rom_id: 0x1A,
+                subid: 0,
+                var03: 0,
+                home_room: RoomCoord::new(0, 0),
+                pos: WorldPos::from_pixels(64, 48),
+                facing: Facing::Down,
+                flags: Default::default(),
+            },
+            region,
+            &link,
+            &world,
+            &DefaultSimProvider,
+        );
+        assert_eq!(sim.entity(parent_id).unwrap().related_obj2, Some(child2_id));
+        assert_eq!(sim.entity(child2_id).unwrap().related_obj1, Some(parent_id));
+
+        sim.entity_mut(parent_id).unwrap().alive = false;
+        sim.step(&mut link, PlayerInput::default(), region, &world);
+        assert!(sim.entity(parent_id).is_none());
+        assert_eq!(sim.entity(child2_id).unwrap().related_obj1, None);
+    }
+
+    #[test]
+    fn entity_direction_preserves_raw_u8_values() {
+        let req = EntitySpawnRequest {
+            kind: EntityKind::Enemy,
+            game: oracle_rom::GameId::Seasons,
+            rom_id: 0x0D,
+            subid: 0,
+            var03: 0,
+            home_room: RoomCoord::new(0, 0),
+            pos: WorldPos::from_pixels(64, 64),
+            facing: Facing::Right,
+            flags: Default::default(),
+        };
+        let mut ent = Entity::new(EntityId(1), req, true);
+        assert_eq!(ent.direction, 1);
+        assert_eq!(ent.facing(), Facing::Right);
+
+        ent.direction = 0xFF;
+        assert_eq!(ent.direction, 0xFF);
+        assert_eq!(ent.facing(), Facing::Down);
+
+        for (raw, expected) in [
+            (4u8, Facing::Up),
+            (5u8, Facing::Right),
+            (6u8, Facing::Down),
+            (7u8, Facing::Left),
+        ] {
+            ent.direction = raw;
+            assert_eq!(ent.direction, raw);
+            assert_eq!(ent.facing(), expected);
+        }
+    }
+
+    #[test]
+    fn airborne_enemy_contact_damage_immunity() {
+        assert!(world_sim::z_heights_overlap(0, 0));
+        assert!(!world_sim::z_heights_overlap(0, 10 << 8));
+        assert!(!world_sim::z_heights_overlap(8 << 8, 0));
+        assert!(world_sim::z_heights_overlap(12 << 8, 12 << 8));
+
+        let region = WorldRegion::Holodrum(oracle_world::Season::Spring);
+        let mut sim = WorldSim::new();
+        let mut link = LinkState::spawn_at(WorldPos::from_pixels(64, 64));
+        let initial_hearts = link.hearts_quarter;
+        let world = OpenWorld;
+
+        let enemy_id = sim.spawn_entity(
+            EntitySpawnRequest {
+                kind: EntityKind::Enemy,
+                game: oracle_rom::GameId::Seasons,
+                rom_id: 0x30,
+                subid: 0,
+                var03: 0,
+                home_room: RoomCoord::new(0, 0),
+                pos: WorldPos::from_pixels(64, 64),
+                facing: Facing::Down,
+                flags: Default::default(),
+            },
+            region,
+            &link,
+            &world,
+        );
+
+        // Airborne enemy (`z_subpx = 12 px`) does not damage grounded Link (`z_subpx = 0`).
+        sim.entity_mut(enemy_id).unwrap().z_subpx = 12 << 8;
+        sim.step(&mut link, PlayerInput::default(), region, &world);
+        assert_eq!(link.hearts_quarter, initial_hearts);
+        assert_eq!(link.invuln_timer, 0);
+
+        // Grounded enemy (`z_subpx = 0`) deals contact damage.
+        sim.entity_mut(enemy_id).unwrap().z_subpx = 0;
+        sim.step(&mut link, PlayerInput::default(), region, &world);
+        assert!(link.hearts_quarter < initial_hearts);
     }
 }

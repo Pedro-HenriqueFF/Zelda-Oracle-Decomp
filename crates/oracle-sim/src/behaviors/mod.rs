@@ -313,6 +313,15 @@ pub fn object_check_centered_with_link(entity: &Entity, ctx: &SimContext<'_>, ra
     lx.wrapping_sub(ex).wrapping_add(radius) < c
 }
 
+/// Exact `00:1F60` (S) / `00:1FA2` (A): returns `true` when Manhattan distance to Link
+/// satisfies strict `<`: `|link_x - entity_x| + |link_y - entity_y| < dist` (`cp c; ret nc`).
+#[inline]
+pub fn object_manhattan_within(entity: &Entity, ctx: &SimContext<'_>, dist: i32) -> bool {
+    let dx = (ctx.link.pos.pixel_x() - entity.pos.pixel_x()).abs();
+    let dy = (ctx.link.pos.pixel_y() - entity.pos.pixel_y()).abs();
+    dx + dy < dist
+}
+
 /// Exact `ecom_updateCardinalAngleTowardTarget` (`0C:43B4` S / `0D:43B4` A).
 pub fn ecom_cardinal_angle_toward_link(entity: &Entity, ctx: &SimContext<'_>) -> u8 {
     let (rw, rh) = ctx.room_size_px;

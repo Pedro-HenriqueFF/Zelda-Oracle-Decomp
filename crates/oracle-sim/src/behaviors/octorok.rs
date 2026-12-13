@@ -29,7 +29,7 @@ fn init_octorok(entity: &mut Entity, ctx: &SimContext<'_>) {
     entity.counter1 = WAIT_TIMERS[usize::from(a & mask)];
     entity.angle = h & 0x18;
     entity.vars_30_3f[0] = WALK_TIMERS[usize::from(l & 0x03)];
-    entity.facing = Facing::from_index(entity.angle >> 3);
+    entity.direction = entity.angle >> 3;
 }
 
 pub struct OctorokBehavior;
@@ -56,7 +56,7 @@ impl EntityBehavior for OctorokBehavior {
                     entity.counter1 = 0x10;
                     if entity.subid >= 2 {
                         entity.angle = ecom_cardinal_angle_toward_link(entity, ctx);
-                        entity.facing = Facing::from_index(entity.angle >> 3);
+                        entity.direction = entity.angle >> 3;
                     }
                 } else {
                     entity.state = 0x09;
@@ -74,7 +74,7 @@ impl EntityBehavior for OctorokBehavior {
                     if (h & 0x03) == 0 {
                         entity.angle = ecom_cardinal_angle_toward_link(entity, ctx);
                     }
-                    entity.facing = Facing::from_index(entity.angle >> 3);
+                    entity.direction = entity.angle >> 3;
                 }
             }
             // State 0x0A (`0C:46BA` S / `0D:469B` A): walk in cardinal direction.
@@ -85,7 +85,7 @@ impl EntityBehavior for OctorokBehavior {
                 } else {
                     if !ecom_apply_velocity_topdown_no_holes(entity, ctx) {
                         entity.angle = ctx.next_random_byte() & 0x18;
-                        entity.facing = Facing::from_index(entity.angle >> 3);
+                        entity.direction = entity.angle >> 3;
                     }
                     entity.timer = entity.timer.wrapping_add(1);
                     entity.anim_frame = ((entity.timer / 8) & 1) as u8;
@@ -123,7 +123,7 @@ pub struct OctorokRockBehavior;
 impl EntityBehavior for OctorokRockBehavior {
     fn on_spawn(&self, entity: &mut Entity, _ctx: &SimContext<'_>) {
         if entity.angle == 0xFF {
-            entity.angle = (entity.facing.index() as u8) << 3;
+            entity.angle = (entity.facing().index() as u8) << 3;
         }
         if entity.contact_damage == 0 {
             entity.contact_damage = 2;
