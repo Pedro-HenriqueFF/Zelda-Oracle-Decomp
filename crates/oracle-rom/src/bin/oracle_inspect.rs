@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use oracle_rom::{chests, coverage, objects, sm83, text, ui_assets, warps, world_data};
+use oracle_rom::{chests, coverage, enemies, objects, sm83, text, ui_assets, warps, world_data};
 use oracle_rom::{BankAddr, GameId, OracleRom, RomSet, BANK_SIZE};
 
 fn print_usage() {
@@ -21,6 +21,8 @@ fn print_usage() {
     println!("  oracle-inspect dump-map --game <seasons|ages> --group <0..5> [--season <0..3>] [--room <hex>] --out <file.png> [--dir <path>]");
     println!("  oracle-inspect objects --game <seasons|ages> --group <0..7> --room <hex> [--dir <path>]");
     println!("  oracle-inspect find-enemy --id <hex> [--subid <hex>] [--game <seasons|ages|both>] [--limit <n>] [--dir <path>]");
+    println!("  oracle-inspect enemy-brief --id <hex> [--subid <hex>] [--count <n>] [--limit <n>] [--dir <path>]");
+    println!("  oracle-inspect scaffold-scenario --name <name> --id <hex> [--subid <hex>] [--out <path|->] [--force] [--dir <path>]");
     println!("  oracle-inspect room --game <seasons|ages> --group <0..5> --room <hex> [--season <0..3>] [--dir <path>]");
     println!("  oracle-inspect text --game <seasons|ages> --group <hex> --index <hex> [--dir <path>]");
     println!("  oracle-inspect font --game <seasons|ages> --out <file.png> [--dir <path>]");
@@ -954,6 +956,267 @@ fn cmd_find_enemy(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone)]
+struct EnemyRoomCandidate {
+    group: u8,
+    room: u8,
+    subid: u8,
+    opcode: u8,
+    position: objects::ObjectPosition,
+    condition_mask: u8,
+    event_phase: objects::EventPhase,
+    total_spawns: usize,
+}
+
+fn find_enemy_rooms(
+    rom: &OracleRom,
+    target_id: u8,
+    subid_filter: Option<u8>,
+) -> Vec<EnemyRoomCandidate> {
+    let mut out = Vec::new();
+    for group in 0u8..=7 {
+        for room in 0x00u8..=0xFF {
+            let Ok(list) = objects::load_room_objects(rom, group, room) else {
+                continue;
+            };
+            for s in &list.spawns {
+                if s.kind == objects::ObjectKind::Enemy
+                    && s.id == target_id
+                    && subid_filter.is_none_or(|sub| s.subid == sub)
+                {
+                    out.push(EnemyRoomCandidate {
+                        group,
+                        room,
+                        subid: s.subid,
+                        opcode: s.source_opcode,
+                        position: s.position,
+                        condition_mask: s.condition_mask,
+                        event_phase: s.event_phase,
+                        total_spawns: list.spawns.len(),
+                    });
+                }
+            }
+        }
+    }
+    // Prefer unconditional spawns (`condition_mask == 0` -> sort key 0), non-intro groups (`group != 0` -> 0),
+    // and uncluttered rooms (`total_spawns` ascending).
+    out.sort_by_key(|c| {
+        (
+            u8::from(c.condition_mask != 0),
+            u8::from(c.group == 0),
+            c.total_spawns,
+            c.group,
+            c.room,
+        )
+    });
+    out
+}
+
+fn cmd_enemy_brief(args: &[String]) -> Result<(), String> {
+    let dir = get_flag(args, "--dir")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let id_str = get_flag(args, "--id").ok_or("missing required flag --id <hex>")?;
+    let target_id = u8::try_from(parse_num(&id_str)?)
+        .map_err(|_| format!("--id out of 0..=0xFF range: {id_str}"))?;
+    let subid_filter = match get_flag(args, "--subid") {
+        Some(s) => Some(
+            u8::try_from(parse_num(&s)?)
+                .map_err(|_| format!("--subid out of 0..=0xFF range: {s}"))?,
+        ),
+        None => None,
+    };
+    let count = match get_flag(args, "--count") {
+        Some(s) => parse_num(&s)?,
+        None => 60,
+    };
+    let limit = match get_flag(args, "--limit") {
+        Some(s) => parse_num(&s)?,
+        None => 8,
+    };
+
+    let roms = RomSet::discover(&dir).map_err(|e| e.to_string())?;
+    let stat_subid = subid_filter.unwrap_or(0);
+
+    for game in [GameId::Seasons, GameId::Ages] {
+        let rom = roms
+            .get(game)
+            .ok_or_else(|| format!("{} ROM not found in {}", game.display_name(), dir.display()))?;
+        let stats = enemies::lookup_enemy_stats(rom, target_id, stat_subid)
+            .map_err(|e| e.to_string())?;
+        let entry = coverage::resolve_enemy_code_addr(rom, target_id).map_err(|e| e.to_string())?;
+        let rooms = find_enemy_rooms(rom, target_id, subid_filter);
+
+        println!("=== {} (enemy 0x{:02X}, subid 0x{:02X}) ===", rom.game_id().display_name(), target_id, stat_subid);
+        println!(
+            "  Entry: {}  |  Stats: hp={} dmg={}q rx={} ry={} gfx=0x{:02X} coll={} oam_flags=0x{:02X} tile_base=0x{:02X}",
+            entry,
+            stats.health,
+            stats.contact_damage_quarter_hearts,
+            stats.collision_radius_x,
+            stats.collision_radius_y,
+            stats.gfx_id,
+            stats.collision_mode,
+            stats.oam_flags,
+            stats.oam_tile_base
+        );
+        println!("  Spawns ({} total, showing up to {}):", rooms.len(), limit);
+        for c in rooms.iter().take(limit) {
+            println!(
+                "    g{} r0x{:02X}  sub=0x{:02X} op=0x{:02X} pos={:?} cond=0x{:02X} phase={:?} total_spawns={}",
+                c.group, c.room, c.subid, c.opcode, c.position, c.condition_mask, c.event_phase, c.total_spawns
+            );
+        }
+        println!("  Disassembly ({count} insns from {entry}):");
+        let slice = rom.slice_to_bank_end(entry).map_err(|e| e.to_string())?;
+        for insn in sm83::disassemble_range(entry, slice, count) {
+            let hex_bytes: String = insn
+                .bytes
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            println!("    {}  {:<9}  {}", insn.addr, hex_bytes, insn.text);
+        }
+        println!();
+    }
+    Ok(())
+}
+
+fn format_scenario_game_block(
+    game_key: &str,
+    target_id: u8,
+    cand: &EnemyRoomCandidate,
+) -> String {
+    let (wx, wy) = match cand.position {
+        objects::ObjectPosition::Exact { x, y } => {
+            // Place Link 24px away on the horizontal axis, clamped inside room bounds.
+            let lx = if i32::from(x) >= 48 {
+                i32::from(x) - 24
+            } else {
+                i32::from(x) + 24
+            };
+            (lx, i32::from(y))
+        }
+        objects::ObjectPosition::Random { .. } | objects::ObjectPosition::None => (80, 64),
+    };
+    format!(
+        "  \"{game_key}\": {{\n\
+         \x20   \"warp\": {{\n\
+         \x20     \"group\": {},\n\
+         \x20     \"room\": \"0x{:02X}\",\n\
+         \x20     \"x\": {wx},\n\
+         \x20     \"y\": {wy},\n\
+         \x20     \"settle_frames\": 2\n\
+         \x20   }},\n\
+         \x20   \"inject\": {{\n\
+         \x20     \"link_facing\": 2,\n\
+         \x20     \"clear_interactions\": true,\n\
+         \x20     \"keep_enemy_ids\": [{target_id}],\n\
+         \x20     \"settle_frames\": 20,\n\
+         \x20     \"rng\": [47, 91]\n\
+         \x20   }},\n\
+         \x20   \"inputs\": [\n\
+         \x20     {{ \"frames\": 240, \"buttons\": [] }}\n\
+         \x20   ]\n\
+         \x20 }}",
+        cand.group, cand.room
+    )
+}
+
+fn cmd_scaffold_scenario(args: &[String]) -> Result<(), String> {
+    let dir = get_flag(args, "--dir")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let name = get_flag(args, "--name").ok_or("missing required flag --name <scenario_name>")?;
+    let id_str = get_flag(args, "--id").ok_or("missing required flag --id <hex>")?;
+    let target_id = u8::try_from(parse_num(&id_str)?)
+        .map_err(|_| format!("--id out of 0..=0xFF range: {id_str}"))?;
+    let subid_filter = match get_flag(args, "--subid") {
+        Some(s) => Some(
+            u8::try_from(parse_num(&s)?)
+                .map_err(|_| format!("--subid out of 0..=0xFF range: {s}"))?,
+        ),
+        None => None,
+    };
+    let force = args.iter().any(|a| a == "--force");
+    let out_flag = get_flag(args, "--out");
+
+    let roms = RomSet::discover(&dir).map_err(|e| e.to_string())?;
+    let mut game_blocks = Vec::new();
+    for (game, key) in [(GameId::Seasons, "seasons"), (GameId::Ages, "ages")] {
+        let rom = roms
+            .get(game)
+            .ok_or_else(|| format!("{} ROM not found in {}", game.display_name(), dir.display()))?;
+        let rooms = find_enemy_rooms(rom, target_id, subid_filter);
+        if let Some(best) = rooms.first() {
+            game_blocks.push(format_scenario_game_block(key, target_id, best));
+        } else {
+            eprintln!(
+                "warning: no room in {} spawns enemy 0x{:02X}; omitting \"{key}\" block",
+                rom.game_id().display_name(),
+                target_id
+            );
+        }
+    }
+    if game_blocks.is_empty() {
+        return Err(format!(
+            "no room in Seasons or Ages spawns enemy 0x{target_id:02X}"
+        ));
+    }
+
+    let json = format!(
+        "{{\n\
+         \x20 \"name\": \"{name}\",\n\
+         \x20 \"covers\": [\n\
+         \x20   \"enemies.0x{target_id:02X}\"\n\
+         \x20 ],\n\
+         {},\n\
+         \x20 \"diff\": {{\n\
+         \x20   \"check_rng\": \"exact\",\n\
+         \x20   \"min_rng_transitions\": 4,\n\
+         \x20   \"check_enemies\": [{target_id}],\n\
+         \x20   \"unmapped_allowlist\": [\n\
+         \x20     \"anim_counter\",\n\
+         \x20     \"anim_param\",\n\
+         \x20     \"invincibility\",\n\
+         \x20     \"knockback\",\n\
+         \x20     \"oam_flags\",\n\
+         \x20     \"oam_tile_base\",\n\
+         \x20     \"var03\",\n\
+         \x20     \"state2\",\n\
+         \x20     \"counter2\",\n\
+         \x20     \"vars_30_3f_other\"\n\
+         \x20   ]\n\
+         \x20 }}\n\
+         }}\n",
+        game_blocks.join(",\n")
+    );
+
+    if out_flag.as_deref() == Some("-") {
+        print!("{json}");
+        return Ok(());
+    }
+
+    let out_path = match out_flag {
+        Some(p) => PathBuf::from(p),
+        None => dir.join("tests").join("scenarios").join(format!("{name}.json")),
+    };
+    if out_path.exists() && !force {
+        return Err(format!(
+            "refusing to overwrite existing {} (pass --force to overwrite)",
+            out_path.display()
+        ));
+    }
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+    }
+    fs::write(&out_path, &json)
+        .map_err(|e| format!("failed to write {}: {e}", out_path.display()))?;
+    println!("Wrote {}", out_path.display());
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let Some(cmd) = args.get(1).map(String::as_str) else {
@@ -972,6 +1235,8 @@ fn main() -> ExitCode {
         "dump-ui" => cmd_dump_ui(&args[2..]),
         "objects" => cmd_objects(&args[2..]),
         "find-enemy" => cmd_find_enemy(&args[2..]),
+        "enemy-brief" => cmd_enemy_brief(&args[2..]),
+        "scaffold-scenario" => cmd_scaffold_scenario(&args[2..]),
         "room" => cmd_room(&args[2..]),
         "tileset" => cmd_tileset(&args[2..]),
         "text" => cmd_text(&args[2..]),
