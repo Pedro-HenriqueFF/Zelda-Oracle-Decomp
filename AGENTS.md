@@ -35,8 +35,11 @@ Clean-room, **bit-exact** native PC engine written in **Rust** hosting both *The
    - Follow `.agents/skills/unattended-port/SKILL.md` for unattended `/goal` runs on `auto/<scope>` branches: one atomic, `xtask verify`-clean commit per item/mechanic, 3-strike `blocked` status on stubborn failures, and morning run logs in `docs/run_logs/`.
    - Before merging or completing a milestone, run an independent adversarial review verifying SM83 citations against actual ROM bytes, both ROMs, visual gates (`target/visual_gate/`), and zero placeholder physics.
 7. **Multi-Session & Token-Efficiency Hygiene:**
-   - Scope each conversation to **one focused session milestone** from `docs/ROADMAP.md` rather than compounding a single mega-session.
-   - Batch ROM inspection commands and use quiet test output (`cargo test --workspace -q`) to keep context lean.
+   - **Strict 1-Milestone Sessions:** Scope each conversation to **one focused session milestone** (1–2 enemies or ~10–15 turns / ~100k–150k tokens), then start a fresh session or run `/compact`. Batch 2–3 similar simple enemies into one focused session instead of repeating full workspace discovery.
+   - **Pre-Scoped Prompts & Lean ROM Reads:** Check `docs/ROM_SPEC.md` first before disassembling, read only targeted line ranges of `dumps/asm/*.asm` (never whole banks), and batch ROM inspection lookups.
+   - **Fast Iteration, Single Final Gate:** Use quiet targeted checks (`cargo test -p oracle-sim -q` or `cargo test -p oracle-sim --test diff_oracle <filter> -q`) while iterating, and run `cargo run -p xtask -- verify` **once** at the end before committing. Do not regenerate PyBoy traces unless a scenario or `tools/gbc_oracle.py` changed.
+   - **Visual-Gate Subagent Isolation:** In sessions past ~100k–150k tokens (or bulk visual audits), never load `.png` screenshots directly into the main session; delegate `target/visual_gate/*.png` inspection to a short `research` subagent (`Model: "flash"`) returning text-only findings so images don't bloat prompt history or break cache.
+   - **Model-Tiering / Execution Split:** Reserve stronger models for SM83 disassembly, state-machine design, and `diff_oracle` desync debugging; delegate well-specified, compiler/test-verified edits, unit tests, and boilerplate to faster/cheaper execution models.
 
 ## Key Reference Docs
 - `docs/ROM_SPEC.md` — Verified SM83 routines, ROM table addresses, and hardware invariants for both `AZ7E` and `AZ8E`.
